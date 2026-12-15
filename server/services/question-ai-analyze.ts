@@ -52,11 +52,27 @@ async function analyzeOne(ownerId: string, profileId: string | undefined, questi
   return { ...parsed, questionId: question.id, number: question.number };
 }
 
-export async function analyzeQuestion(ownerId: string, questionId: string, profileId?: string): Promise<AiAnalyzeOutcome> {
+export type AiAnalyzeDraft = {
+  type?: string;
+  stem?: string;
+  options?: Array<{ key: string; content: string }>;
+  answer?: string;
+  analysis?: string;
+};
+
+export async function analyzeQuestion(ownerId: string, questionId: string, profileId?: string, draft?: AiAnalyzeDraft): Promise<AiAnalyzeOutcome> {
   await ensureDatabase();
   const question = loadQuestion(ownerId, questionId);
   if (!question) throw new Error("题目不存在");
-  return analyzeOne(ownerId, profileId, question);
+  const merged: QuestionRow = draft ? {
+    ...question,
+    type: typeof draft.type === "string" && ["single", "multiple", "fill", "answer"].includes(draft.type) ? draft.type : question.type,
+    stem: typeof draft.stem === "string" && draft.stem.trim() ? draft.stem : question.stem,
+    optionsJson: Array.isArray(draft.options) ? JSON.stringify(draft.options) : question.optionsJson,
+    answer: typeof draft.answer === "string" ? draft.answer : question.answer,
+    analysis: typeof draft.analysis === "string" ? draft.analysis : question.analysis,
+  } : question;
+  return analyzeOne(ownerId, profileId, merged);
 }
 
 /** 对整套的题目逐题做 AI 分析（可限制只分析指定题号）。 */

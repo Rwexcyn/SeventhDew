@@ -1205,7 +1205,12 @@ export function ReviewWorkspace({
             patchActive({ analysis: active.analysis.slice(0, start) + `\n[[image:${index + 1}]]\n` + active.analysis.slice(end) });
           }}>插入答案图 {index + 1}</button>)}</div>
           </ReviewContentField>
-          <AiAnalyzePanel questionId={active.id} onAdopt={(patch) => patchActive(patch)} />
+          <AiAnalyzePanel
+            key={active.id}
+            questionId={active.id}
+            draft={{ type: active.type, stem: active.stem, options: active.options ?? [], answer: active.answer, analysis: active.analysis }}
+            onAdopt={(patch) => patchActive(patch)}
+          />
           <div className="image-studio-entry">
             <button type="button" className="btn btn-small" onClick={() => setImageStudioOpen(true)}><ImageIcon size={13} /> 题目图片（裁剪 / AI 绘图 / 3D）</button>
             <small>{active.assets.length ? `已有 ${active.assets.length} 张图` : "还没有题图"}</small>

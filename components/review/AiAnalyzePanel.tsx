@@ -29,8 +29,17 @@ type AnalyzeResult = {
   confidence: number;
 };
 
-export function AiAnalyzePanel({ questionId, onAdopt }: {
+type DraftInput = {
+  type?: string;
+  stem?: string;
+  options?: Array<{ key: string; content: string }>;
+  answer?: string;
+  analysis?: string;
+};
+
+export function AiAnalyzePanel({ questionId, draft, onAdopt }: {
   questionId: string;
+  draft?: DraftInput;
   onAdopt: (patch: { answer?: string; analysis?: string }) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -39,6 +48,10 @@ export function AiAnalyzePanel({ questionId, onAdopt }: {
 
   async function analyze() {
     if (busy) return;
+    if (draft && (!draft.stem?.trim() || draft.stem.trim() === "请在此输入题干")) {
+      setMessage("题干还是空的，请先框选识别或输入题干后再点分析");
+      return;
+    }
     setBusy(true);
     setMessage("");
     setResult(null);
@@ -46,7 +59,7 @@ export function AiAnalyzePanel({ questionId, onAdopt }: {
       const response = await fetch(`/api/questions/${questionId}/ai-analyze`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify(draft ? { draft } : {}),
       });
       const data = await response.json().catch(() => ({})) as AnalyzeResult & { error?: string };
       if (!response.ok) throw new Error(data.error ?? "AI 分析失败");
