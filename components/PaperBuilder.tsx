@@ -5,7 +5,7 @@ import { teachingDistribution } from "../lib/teaching-draft";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Download, Eye, GripVertical, ImageIcon, LayoutTemplate, ListPlus, LoaderCircle, Plus, Save, Settings2, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Download, Eye, GripVertical, ImageIcon, LayoutTemplate, ListPlus, LoaderCircle, Plus, Presentation, Save, Settings2, Trash2, X } from "lucide-react";
 import type { QuestionWithSource } from "../lib/types";
 import { stageFromGrade, stageLabel } from "../lib/education-taxonomy";
 import { defaultAssetLayout, paperStyleFromTemplate, paperStyleToLatex, sectionsFromTemplate, type PaperAssetLayout, type PaperSection, type PaperSettings, type PaperStyleConfig, type PaperTemplate } from "../lib/paper-templates";
@@ -14,6 +14,7 @@ import { resolveInitialPaperQuestions } from "../lib/paper-draft";
 import { validatePaperSubtitle } from "../lib/paper-display";
 import { useEducationScope } from "./AppShell";
 import { PaperPrintable } from "./PaperPrintable";
+import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
 
 function orderedIds(sections: PaperSection[]) { return sections.flatMap((section) => section.questionIds); }
 
@@ -256,6 +257,13 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
     } catch (error) { setPdfError(error instanceof Error ? error.message : `${label} 生成失败`); } finally { setDownloading(null); }
   }
 
+  async function downloadBothVersions() {
+    await downloadPaper(false);
+    await downloadPaper(true);
+  }
+
+  const [presenterOpen, setPresenterOpen] = useState(false);
+
   function chooseDownloadFormat(format: "pdf" | "docx") {
     setDownloadNote("");
     window.localStorage.setItem(DOWNLOAD_FORMAT_KEY, format);
@@ -272,7 +280,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
               <input type="checkbox" checked={showAnswers} onChange={(event) => setShowAnswers(event.target.checked)} />
               <span>{showAnswers ? "已配上解析" : "配上解析"}</span>
             </label>
-            <button type="button" className="btn btn-small" onClick={() => setShowAnswers(!showAnswers)}><Eye size={14} /> {showAnswers ? "隐藏解析" : "解析预览"}</button><select className="paper-download-format" aria-label="下载格式" value={downloadFormat} disabled={Boolean(downloading)} onChange={(event) => chooseDownloadFormat(event.target.value === "docx" ? "docx" : "pdf")}><option value="pdf">PDF</option><option value="docx">Word</option></select><button type="button" className="btn btn-dark btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(false)}>{downloading === "paper" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "paper" ? "生成中…" : "下载试卷"}</button><button type="button" className="btn btn-small answer-download" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(true)} title="下载带答案与解析的完整卷">{downloading === "answers" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "answers" ? "生成中…" : "下载含解析版"}</button></div>
+            <button type="button" className="btn btn-small" disabled={!selected.length} onClick={() => setPresenterOpen(true)} title="课堂全屏投屏讲评本卷"><Presentation size={14} /> 投屏讲评</button><button type="button" className="btn btn-small" onClick={() => setShowAnswers(!showAnswers)}><Eye size={14} /> {showAnswers ? "隐藏解析" : "解析预览"}</button><select className="paper-download-format" aria-label="下载格式" value={downloadFormat} disabled={Boolean(downloading)} onChange={(event) => chooseDownloadFormat(event.target.value === "docx" ? "docx" : "pdf")}><option value="pdf">PDF</option><option value="docx">Word</option></select><button type="button" className="btn btn-dark btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(false)}>{downloading === "paper" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "paper" ? "生成中…" : "学生卷"}</button><button type="button" className="btn btn-small answer-download" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(true)} title="下载带答案与解析的教师版">{downloading === "answers" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "answers" ? "生成中…" : "教师解析版"}</button><button type="button" className="btn btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadBothVersions()} title="连续下载学生卷与教师解析版">双版连下</button></div>
       </header>
       <div className="paper-workspace">
         <aside className="paper-settings no-print">
@@ -410,6 +418,25 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
         </aside>
         <main className={`paper-preview-wrap${selected.length ? "" : " empty"}`}>{selected.length ? <PaperPrintable title={title} subtitle={subtitle} questions={selected} settings={settings} includeAnswers={showAnswers} /> : <section className="paper-empty-state no-print"><div><ListPlus size={28} /></div><h2>还没有选择题目</h2><p>先去题库勾选需要的题目，再回来调整题序、分值和版式。未点击“保存试卷”前，不会写入试卷库。</p><Link className="btn btn-primary" href="/bank">去题库选题</Link></section>}</main>
       </div>
+      {presenterOpen && selected.length > 0 && (
+        <ClassroomPresenter
+          title={title || "试卷课堂讲评"}
+          questions={selected.map<PresenterQuestion>((q) => ({
+            id: q.id,
+            number: q.number,
+            type: q.type,
+            stem: q.stem,
+            options: q.options,
+            answer: q.answer,
+            analysis: q.analysis,
+            difficulty: q.difficulty,
+            tags: q.tags,
+            sourceLabel: q.source.documentName,
+            assets: q.assets,
+          }))}
+          onClose={() => setPresenterOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -1,9 +1,18 @@
-import type { BoundingBox, Question } from "./types";
+import type { BoundingBox, Question, QuestionDifficulty } from "./types";
 
 const questionTypes = new Set(["single", "multiple", "fill", "answer"]);
+const questionDifficulties = new Set(["easy", "medium", "hard", "challenge"]);
 const questionStatuses = new Set(["pending", "approved", "needs_attention"]);
 const assetKinds = new Set(["figure", "table", "graph"]);
 const assetRoles = new Set(["question", "answer"]);
+
+function isValidOptionalDifficulty(value: unknown) {
+  return value === undefined || value === null || value === "" || (typeof value === "string" && questionDifficulties.has(value));
+}
+
+export function normalizeDifficulty(value: unknown): QuestionDifficulty | null {
+  return typeof value === "string" && questionDifficulties.has(value) ? (value as QuestionDifficulty) : null;
+}
 
 function isBoundedString(value: unknown, maxLength: number, allowEmpty = true) {
   return typeof value === "string" && value.length <= maxLength && (allowEmpty || value.trim().length > 0);
@@ -24,6 +33,7 @@ export function validateQuestionPayload(value: Record<string, unknown>): string 
   if (value.imageIssuesResolved !== undefined && typeof value.imageIssuesResolved !== "boolean") return "缺图处理状态无效";
   if (!isBoundedString(value.number, 20, false)) return "题号格式无效";
   if (typeof value.type !== "string" || !questionTypes.has(value.type)) return "题型无效";
+  if (!isValidOptionalDifficulty(value.difficulty)) return "难度值无效";
   if (!isBoundedString(value.stem, 50_000, false)) return "题干为空或过长";
   if (!isBoundedString(value.answer, 50_000) || !isBoundedString(value.analysis, 100_000)) return "答案或解析格式无效";
   if (!isPage(value.page) || !isBoundingBox(value.bbox)) return "题目页码或范围无效";
@@ -71,10 +81,13 @@ export type QuestionPatchPayload = {
   answer: string;
   analysis: string;
   tags?: string[];
+  difficulty?: QuestionDifficulty | null;
+  hasDifficulty?: boolean;
 };
 
 export function validateQuestionPatchPayload(value: Record<string, unknown>): string | null {
   if (typeof value.type !== "string" || !questionTypes.has(value.type)) return "题型无效";
+  if (!isValidOptionalDifficulty(value.difficulty)) return "难度值无效";
   if (!isBoundedString(value.stem, 50_000, false)) return "题干为空或过长";
   if (!isBoundedString(value.answer, 50_000) || !isBoundedString(value.analysis, 100_000)) return "答案或解析格式无效";
   if (value.options !== undefined && (!Array.isArray(value.options) || value.options.length > 20
@@ -103,5 +116,63 @@ export function asQuestionPatchPayload(value: Record<string, unknown>): Question
     answer: String(value.answer),
     analysis: String(value.analysis),
     tags: Array.isArray(value.tags) ? value.tags.map((tag) => String(tag).trim()).filter(Boolean) : undefined,
+    difficulty: normalizeDifficulty(value.difficulty),
+    hasDifficulty: Object.prototype.hasOwnProperty.call(value, "difficulty"),
+  };
+}
+
+export type ManualQuestionPayload = {
+  type: Question["type"];
+  stem: string;
+  options: Array<{ key: string; content: string }>;
+  answer: string;
+  analysis: string;
+  difficulty: QuestionDifficulty | null;
+  tags: string[];
+  subject: string;
+  grade: string;
+  sourceLabel?: string;
+  imageDataUrl?: string;
+  imageLabel?: string;
+};
+
+export function validateManualQuestionPayload(value: Record<string, unknown>): string | null {
+  const baseError = validateQuestionPatchPayload({
+    ...value,
+    answer: value.answer ?? "",
+    analysis: value.analysis ?? "",
+  });
+  if (baseError) return baseError;
+  if (value.subject !== undefined && !isBoundedString(value.subject, 32, false)) return "学科无效";
+  if (value.grade !== undefined && !isBoundedString(value.grade, 32, false)) return "年级无效";
+  if (value.sourceLabel !== undefined && !isBoundedString(value.sourceLabel, 80, true)) return "来源名称过长";
+  if (value.imageLabel !== undefined && !isBoundedString(value.imageLabel, 120, true)) return "图片说明过长";
+  if (value.imageDataUrl !== undefined && value.imageDataUrl !== "") {
+    if (typeof value.imageDataUrl !== "string" || !value.imageDataUrl.startsWith("data:image/") || value.imageDataUrl.length > 16_000_000) {
+      return "题图格式无效或图片过大（需小于 12MB）";
+    }
+  }
+  return null;
+}
+
+export function asManualQuestionPayload(value: Record<string, unknown>): ManualQuestionPayload {
+  const base = asQuestionPatchPayload({
+    ...value,
+    answer: value.answer ?? "",
+    analysis: value.analysis ?? "",
+  });
+  return {
+    type: base.type,
+    stem: base.stem,
+    options: base.options ?? [],
+    answer: base.answer,
+    analysis: base.analysis,
+    difficulty: normalizeDifficulty(value.difficulty),
+    tags: base.tags ?? [],
+    subject: typeof value.subject === "string" && value.subject.trim() ? value.subject.trim() : "数学",
+    grade: typeof value.grade === "string" && value.grade.trim() ? value.grade.trim() : "高一",
+    sourceLabel: typeof value.sourceLabel === "string" && value.sourceLabel.trim() ? value.sourceLabel.trim() : undefined,
+    imageDataUrl: typeof value.imageDataUrl === "string" && value.imageDataUrl.startsWith("data:image/") ? value.imageDataUrl : undefined,
+    imageLabel: typeof value.imageLabel === "string" && value.imageLabel.trim() ? value.imageLabel.trim() : undefined,
   };
 }

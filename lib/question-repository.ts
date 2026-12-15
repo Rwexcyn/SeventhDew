@@ -21,6 +21,7 @@ import type {
   BoundingBox,
   Question,
   QuestionAsset,
+  QuestionDifficulty,
   QuestionType,
   QuestionWithSource,
   ReviewDocument,
@@ -46,6 +47,8 @@ type QuestionRow = {
   extractionIssuesJson: string;
   aiReviewJson: string | null;
   confidence: number;
+  difficulty: string | null;
+  markedWrong: number | null;
   folderId: string | null;
   parentQuestionId: string | null;
   parentExternalId: string | null;
@@ -54,6 +57,7 @@ type QuestionRow = {
   variationReviewJson: string | null;
   documentName: string;
   sourceKind: string;
+  mimeType?: string | null;
   subject: string | null;
   grade: string | null;
   sourceYear: number | null;
@@ -166,6 +170,8 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
       assets: questionAssets,
       lastUsed: usage?.get(row.id) ?? null,
       tags: tagRows.filter((tag) => tag.questionId === row.id).map((tag) => tag.name),
+      difficulty: (row.difficulty === "easy" || row.difficulty === "medium" || row.difficulty === "hard" || row.difficulty === "challenge" ? row.difficulty : null) as QuestionDifficulty | null,
+      markedWrong: Boolean(row.markedWrong),
       folderId: row.folderId,
       parentQuestionId: row.parentQuestionId,
       parentExternalId: row.parentExternalId,
@@ -192,11 +198,13 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
         textbook: row.sourceTextbook,
         school: row.sourceSchool,
         sourceRemoved: Boolean(row.sourceRemovedAt),
-        origin: row.sourceKind === "imported"
-          ? "imported"
-          : row.sourceKind === "generated"
-            ? "generated"
-            : "original",
+        origin: row.mimeType === "application/x-jianti-manual"
+          ? "manual"
+          : row.sourceKind === "imported"
+            ? "imported"
+            : row.sourceKind === "generated"
+              ? "generated"
+              : "original",
       },
     };
   });
@@ -206,12 +214,13 @@ const questionSelect = `
   SELECT q.id, q.document_id AS documentId, q.number, q.type, q.stem,
          q.options_json AS optionsJson, q.answer, q.analysis, q.page_number AS pageNumber,
          q.bbox_json AS bboxJson, q.status, q.needs_human_review AS needsHumanReview, q.confidence,
+         q.difficulty, q.marked_wrong AS markedWrong,
          q.missing_images_json AS missingImagesJson,
          q.extraction_issues_json AS extractionIssuesJson,
          q.ai_review_json AS aiReviewJson,
          q.folder_id AS folderId, q.parent_question_id AS parentQuestionId, q.parent_external_id AS parentExternalId, q.variation_kind AS variationKind,
          q.variation_review_status AS variationReviewStatus, q.variation_review_json AS variationReviewJson,
-         d.name AS documentName, d.source_kind AS sourceKind, d.subject, d.grade, d.source_year AS sourceYear,
+         d.name AS documentName, d.source_kind AS sourceKind, d.mime_type AS mimeType, d.subject, d.grade, d.source_year AS sourceYear,
          d.source_exam_type AS sourceExamType, d.source_region AS sourceRegion,
          d.source_textbook AS sourceTextbook, d.source_school AS sourceSchool, d.source_removed_at AS sourceRemovedAt
     FROM questions q JOIN documents d ON d.id = q.document_id`;
@@ -355,6 +364,7 @@ export type QuestionSearchOptions = {
   sourceKind?: string;
   query?: string;
   type?: string;
+  difficulty?: string;
   tag?: string;
   documentId?: string;
   subject?: string;
@@ -382,7 +392,16 @@ export async function searchApprovedQuestions(ownerId: string, options: Question
   if (options.type && ["single", "multiple", "fill", "answer"].includes(options.type)) {
     clauses.push("q.type = ?"); params.push(options.type);
   }
-  if (options.sourceKind && ["uploaded", "imported", "generated"].includes(options.sourceKind)) { clauses.push("d.source_kind = ?"); params.push(options.sourceKind); }
+  if (options.difficulty && ["easy", "medium", "hard", "challenge"].includes(options.difficulty)) {
+    clauses.push("q.difficulty = ?"); params.push(options.difficulty);
+  }
+  if (options.sourceKind === "manual") {
+    clauses.push("d.mime_type = 'application/x-jianti-manual'");
+  } else if (options.sourceKind === "imported") {
+    clauses.push("d.source_kind = 'imported' AND COALESCE(d.mime_type, '') <> 'application/x-jianti-manual'");
+  } else if (options.sourceKind && ["uploaded", "generated"].includes(options.sourceKind)) {
+    clauses.push("d.source_kind = ?"); params.push(options.sourceKind);
+  }
   if (options.documentId) { clauses.push("d.id = ?"); params.push(options.documentId); }
   if (options.subject) { clauses.push("COALESCE(NULLIF(d.subject, ''), '数学') = ?"); params.push(options.subject); }
   if (options.grade) { clauses.push("d.grade = ?"); params.push(options.grade); }
@@ -459,10 +478,14 @@ export async function getBankData(ownerId: string, scope?: EducationScope) {
     WHERE owner_id = ?${scope ? " AND json_extract(settings_json, '$.subject') = ? AND json_extract(settings_json, '$.stage') = ?" : ""}`)
     .get(...params) as { count: number }).count;
   const tags = sqlite.prepare(
-    `SELECT DISTINCT t.name FROM tags t JOIN question_tags qt ON qt.tag_id = t.id
-      JOIN questions q ON q.id = qt.question_id JOIN documents d ON d.id = q.document_id
-      WHERE d.owner_id = ?${filter.sql} AND q.status = 'approved' ORDER BY t.name`,
-  ).all(...params) as Array<{ name: string }>;
+    `SELECT t.name, COUNT(DISTINCT q.id) AS count
+       FROM tags t JOIN question_tags qt ON qt.tag_id = t.id
+       JOIN questions q ON q.id = qt.question_id JOIN documents d ON d.id = q.document_id
+      WHERE d.owner_id = ?${filter.sql} AND q.status = 'approved'
+      GROUP BY t.name
+      ORDER BY count DESC, t.name`,
+  ).all(...params) as Array<{ name: string; count: number }>;
+  const tagCounts: Record<string, number> = Object.fromEntries(tags.map((item) => [item.name, item.count]));
   const sources = sqlite.prepare(
     `SELECT DISTINCT d.id, d.name, d.source_year AS year, d.source_exam_type AS examType,
             d.source_region AS region, d.source_textbook AS textbook, d.source_school AS school
@@ -501,6 +524,7 @@ export async function getBankData(ownerId: string, scope?: EducationScope) {
     ...result,
     stats,
     tags: tags.map((tag) => tag.name),
+    tagCounts,
     sources,
     folders,
     facets,

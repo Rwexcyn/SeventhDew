@@ -3,7 +3,7 @@ import { educationScopeCookie, normalizeEducationScope, type EducationScope } fr
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import {BarChart3,
   BookOpen,
   BookMarked,
@@ -15,8 +15,10 @@ import {BarChart3,
   House,
   ClipboardCheck,
   Layers,
+  Moon,
   Settings2,
   Menu,
+  Sun,
   X,
   SlidersHorizontal,
   Users, Tag } from "lucide-react";
@@ -60,6 +62,25 @@ const navigation = [
   { href: "/settings/branding", label: "品牌文案", icon: Tag },
 ];
 
+const APPEARANCE_KEY = "jianti-appearance";
+type AppearanceMode = "light" | "paper" | "dark";
+const readAppearance = (): AppearanceMode => {
+  try {
+    const saved = window.localStorage.getItem(APPEARANCE_KEY);
+    return saved === "paper" || saved === "dark" ? saved : "light";
+  } catch {
+    return "light";
+  }
+};
+const subscribeAppearance = (callback: () => void) => {
+  window.addEventListener("storage", callback);
+  window.addEventListener(APPEARANCE_KEY, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(APPEARANCE_KEY, callback);
+  };
+};
+
 export function AppShell({ children, initialMode, initialScope, branding }: { children: React.ReactNode; initialMode: TeacherMode; initialScope: EducationScope; branding?: { title: string; subtitle: string; footnote: string } }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -68,7 +89,18 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
   const [modeError, setModeError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const appearance = useSyncExternalStore<AppearanceMode>(subscribeAppearance, readAppearance, () => "light");
   const { subject, stage } = initialScope;
+
+  useEffect(() => {
+    document.documentElement.dataset.appearance = appearance;
+  }, [appearance]);
+
+  function changeAppearance(next: AppearanceMode) {
+    document.documentElement.dataset.appearance = next;
+    try { window.localStorage.setItem(APPEARANCE_KEY, next); } catch {}
+    window.dispatchEvent(new Event(APPEARANCE_KEY));
+  }
   const [scopeChanging, startScopeTransition] = useTransition();
   const [scopeOpen, setScopeOpen] = useState(false);
   const [subjectOpen, setSubjectOpen] = useState(false);
@@ -211,10 +243,12 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
               </div>
             )}
           </div>
-          <div className="teacher-mode-switch" role="group" aria-label="教师工作模式">
-            <button type="button" aria-pressed={mode === "personal"} className={mode === "personal" ? "active" : ""} disabled={modeChanging} onClick={() => void modeValue.setMode("personal")}>个人教师</button>
-            <button type="button" aria-pressed={mode === "school"} className={mode === "school" ? "active" : ""} disabled={modeChanging} onClick={() => void modeValue.setMode("school")}>学校教师</button>
-          </div>
+          {mode === "school" && (
+            <div className="teacher-mode-switch" role="group" aria-label="教师工作模式">
+              <button type="button" aria-pressed={false} disabled={modeChanging} onClick={() => void modeValue.setMode("personal")}>个人教师</button>
+              <button type="button" aria-pressed={true} className="active" disabled={modeChanging} onClick={() => void modeValue.setMode("school")}>学校教师</button>
+            </div>
+          )}
           {modeError && <p className="shell-mode-error" role="alert">{modeError}</p>}
           <nav className="side-nav" aria-label="主导航">
             {[{ label: "教学工作", settings: false }].map(group => <div className="nav-group" key={group.label}>
@@ -256,12 +290,24 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
                           </Link>
                         ))}
                       </div>
+                      <div className="settings-modal-mode">
+                        <span>工作模式</span>
+                        <div className="settings-mode-pills" role="group" aria-label="切换工作模式">
+                          <button type="button" className={mode === "personal" ? "active" : ""} disabled={modeChanging} onClick={() => void modeValue.setMode("personal")}>个人教师</button>
+                          <button type="button" className={mode === "school" ? "active" : ""} disabled={modeChanging} onClick={() => void modeValue.setMode("school")}>学校教师</button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )}
               </>
             );
           })()}
+          <div className="appearance-switch" role="group" aria-label="界面护眼主题">
+            <button type="button" className={appearance === "light" ? "active" : ""} aria-pressed={appearance === "light"} title="清透白" onClick={() => changeAppearance("light")}><Sun size={13} /><span>清透</span></button>
+            <button type="button" className={appearance === "paper" ? "active" : ""} aria-pressed={appearance === "paper"} title="暖纸护眼模式" onClick={() => changeAppearance("paper")}><BookOpen size={13} /><span>护眼</span></button>
+            <button type="button" className={appearance === "dark" ? "active" : ""} aria-pressed={appearance === "dark"} title="深色夜间模式" onClick={() => changeAppearance("dark")}><Moon size={13} /><span>夜间</span></button>
+          </div>
           <div className="sidebar-footnote">
             {mode === "school" ? "出题 · 批改 · 教学分析" : (branding?.footnote || "从原卷到题库")}
           </div>

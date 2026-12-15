@@ -13,7 +13,9 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Download,
+  Eye,
   FilePlus2,
   Folder,
   FolderOpen,
@@ -21,8 +23,10 @@ import {
   History,
   House,
   ImageIcon,
+  ListChecks,
   LoaderCircle,
   Plus,
+  Presentation,
   SlidersHorizontal,
   PackageOpen,
   Pencil,
@@ -41,9 +45,9 @@ import {
   textbookEditions,
   stageLabel,
 } from "../lib/education-taxonomy";
-import type { BankFacet, QuestionFolder, QuestionType, QuestionWithSource, TeacherProfile, VariationReview } from "../lib/types";
+import type { BankFacet, QuestionDifficulty, QuestionFolder, QuestionType, QuestionWithSource, TeacherProfile, VariationReview } from "../lib/types";
 import type { ValidatedVariation } from "../lib/question-variations";
-import { typeLabels } from "../lib/question-labels";
+import { difficultyLabels, difficultyOrder, typeLabels } from "../lib/question-labels";
 import { moveOrderedItem } from "../lib/ordered-selection";
 import { stripLeadingQuestionNumber } from "../lib/question-text.js";
 import { AnalysisWithImages } from "./AnalysisWithImages";
@@ -52,6 +56,8 @@ import { useQuestionBasket } from "./useQuestionBasket";
 import { SelectionCheckbox } from "./SelectionCheckbox";
 import { MathText } from "./MathText";
 import { QuestionQuickEditDialog, type PatchedQuestionFields } from "./QuestionQuickEditDialog";
+import { QuickAddQuestionDialog } from "./QuickAddQuestionDialog";
+import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
 import { useEducationScope } from "./AppShell";
 
 type BankStats = { total: number; approved: number; withAssets: number; papers: number };
@@ -110,6 +116,7 @@ export function QuestionBank({
   initialPagination,
   stats,
   availableTags,
+  tagCounts,
   sources,
   folders,
   facets,
@@ -121,6 +128,7 @@ export function QuestionBank({
   initialPagination: Pagination;
   stats: BankStats;
   availableTags: string[];
+  tagCounts?: Record<string, number>;
   sources: SourceFacet[];
   folders: QuestionFolder[];
   facets: { grades: BankFacet[]; regions: BankFacet[]; textbooks: BankFacet[] };
@@ -133,23 +141,26 @@ export function QuestionBank({
   const [questions, setQuestions] = useState(initialQuestions);
   const [pagination, setPagination] = useState(initialPagination);
   const [foldersOpen, setFoldersOpen] = useState(false);
-  const [library, setLibrary] = useState<"personal" | "platform">("personal");
   const requestDelete = useUndoDelete();
   const [excludeRecentDays, setExcludeRecentDays] = useState("");
   const [gradeFilter, setGradeFilter] = useState("");
+  const [difficultyFilter, setDifficultyFilter] = useState<"" | QuestionDifficulty>("");
+  const [showOptionsInline, setShowOptionsInline] = useState(true);
+  const [expandAllAnswers, setExpandAllAnswers] = useState(false);
   const [regionFilter, setRegionFilter] = useState("");
   const [textbookFilter, setTextbookFilter] = useState("");
   const [originFilter, setOriginFilter] = useState("");
   const [yearFilter, setYearFilter] = useState("");
   const [schoolFilter, setSchoolFilter] = useState("");
   const [examFilter, setExamFilter] = useState("");
-  const [platformCategory, setPlatformCategory] = useState<"model" | "school">("model");
   const [query, setQuery] = useState("");
   const [type, setType] = useState<"all" | QuestionType>("all");
   const [selectedQuestions, setSelectedQuestions] = useState<QuestionWithSource[]>([]);
   const [basketOpen, setBasketOpen] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, true>>({});
   const [activeTag, setActiveTag] = useState("全部");
+  const [bankTags, setBankTags] = useState(availableTags);
+  const [bankTagCounts, setBankTagCounts] = useState<Record<string, number>>(tagCounts ?? {});
   const [source, setSource] = useState(requestedDocumentId ?? "全部");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -195,9 +206,12 @@ export function QuestionBank({
   const [variationDiscarding, setVariationDiscarding] = useState(false);
   const [variationError, setVariationError] = useState("");
   const [editingQuestion, setEditingQuestion] = useState<QuestionWithSource | null>(null);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [presenterState, setPresenterState] = useState<{ title: string; questions: PresenterQuestion[]; initialIndex?: number } | null>(null);
+  const [wrongBusyId, setWrongBusyId] = useState("");
 
   // Clear immediately on scope changes, before stale results can be selected.
-  const selectionScope = JSON.stringify([library, query, type, activeTag, source, page, selection, stage, subject, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
+  const selectionScope = JSON.stringify([query, type, difficultyFilter, activeTag, source, page, selection, stage, subject, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
   const [previousScope, setPreviousScope] = useState(selectionScope);
   if (previousScope !== selectionScope) {
     setPreviousScope(selectionScope);
@@ -226,6 +240,7 @@ export function QuestionBank({
         if (excludeRecentDays) params.set("excludeRecentDays", excludeRecentDays);
         if (query.trim()) params.set("q", query.trim());
         if (type !== "all") params.set("type", type);
+        if (difficultyFilter) params.set("difficulty", difficultyFilter);
         if (activeTag !== "全部") params.set("tag", activeTag);
         if (source !== "全部") params.set("documentId", source);
         if (gradeFilter) params.set("grade", gradeFilter);
@@ -254,7 +269,7 @@ export function QuestionBank({
       }
     }, 220);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [excludeRecentDays, activeTag, page, query, refreshKey, selection, source, stage, subject, type, requestedDocumentId, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter, library]);
+  }, [excludeRecentDays, activeTag, page, query, refreshKey, selection, source, stage, subject, type, difficultyFilter, requestedDocumentId, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
 
   useEffect(() => {
     if (!variationTarget) return;
@@ -280,6 +295,28 @@ export function QuestionBank({
     return () => controller.abort();
   }, [variationTarget, variationProfilesRefresh]);
 
+  function toPresenterQuestion(question: QuestionWithSource): PresenterQuestion {
+    const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || question.source.documentName;
+    return {
+      id: question.id,
+      number: question.number,
+      type: question.type,
+      stem: question.stem,
+      options: question.options,
+      answer: question.answer,
+      analysis: question.analysis,
+      difficulty: question.difficulty,
+      tags: question.tags,
+      sourceLabel,
+      assets: question.assets,
+    };
+  }
+
+  function openPresenter(items: QuestionWithSource[], title: string, initialIndex = 0) {
+    if (!items.length) return;
+    setPresenterState({ title, questions: items.map(toPresenterQuestion), initialIndex });
+  }
+
   function handleQuestionPatched(updated: PatchedQuestionFields) {
     setQuestions((items) =>
       items.map((item) =>
@@ -291,6 +328,7 @@ export function QuestionBank({
               options: updated.options,
               answer: updated.answer,
               analysis: updated.analysis,
+              difficulty: updated.difficulty,
               tags: updated.tags,
             }
           : item,
@@ -307,6 +345,7 @@ export function QuestionBank({
                 options: updated.options,
                 answer: updated.answer,
                 analysis: updated.analysis,
+                difficulty: updated.difficulty,
                 tags: updated.tags,
               }
             : item,
@@ -315,6 +354,49 @@ export function QuestionBank({
     }
     setEditingQuestion(null);
     setNotice("题目修改已保存");
+  }
+
+  function handleManualQuestionCreated(created: QuestionWithSource) {
+    setQuickAddOpen(false);
+    setQuestions((items) => [created, ...items]);
+    setBankStats((value) => ({
+      ...value,
+      total: value.total + 1,
+      approved: value.approved + 1,
+      withAssets: value.withAssets + (created.assets.length > 0 ? 1 : 0),
+    }));
+    if (created.tags.length) {
+      setBankTags((cur) => Array.from(new Set([...cur, ...created.tags])));
+      setBankTagCounts((cur) => {
+        const next = { ...cur };
+        for (const tag of created.tags) next[tag] = (next[tag] ?? 0) + 1;
+        return next;
+      });
+    }
+    setNotice("新题目已直接入库");
+    setRefreshKey((value) => value + 1);
+  }
+
+  async function toggleSingleWrong(question: QuestionWithSource) {
+    if (wrongBusyId) return;
+    const nextMarked = !question.markedWrong;
+    setWrongBusyId(question.id);
+    setDeleteError("");
+    try {
+      const response = await fetch("/api/questions/wrong-mark", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: [question.id], marked: nextMarked }),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "错题标记失败");
+      setQuestions((items) => items.map((item) => item.id === question.id ? { ...item, markedWrong: nextMarked } : item));
+      setNotice(nextMarked ? "已加入错题本" : "已从错题本移除");
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "错题标记失败");
+    } finally {
+      setWrongBusyId("");
+    }
   }
 
   function chooseLocation(next: ExplorerSelection) {
@@ -372,7 +454,7 @@ export function QuestionBank({
 
   function clearFilters() {
     setExcludeRecentDays("");
-    setGradeFilter(""); setRegionFilter(""); setTextbookFilter(""); setOriginFilter("");
+    setGradeFilter(""); setDifficultyFilter(""); setRegionFilter(""); setTextbookFilter(""); setOriginFilter("");
     setYearFilter(""); setSchoolFilter(""); setExamFilter("");
     setQuery("");
     setType("all");
@@ -382,7 +464,7 @@ export function QuestionBank({
   }
 
   async function deleteSelectedQuestions() {
-    if (library !== "personal" || !selected.length || selectionBusy) return;
+    if (!selected.length || selectionBusy) return;
     if (!await requestDelete(`已选 ${selected.length} 道题`)) return;
     setDeleting(true);
     setDeleteError("");
@@ -417,7 +499,7 @@ export function QuestionBank({
   }
 
   async function markSelectedAsWrong() {
-    if (library !== "personal" || !selected.length || selectionBusy) return;
+    if (!selected.length || selectionBusy) return;
     const ids = selected.map((question) => question.id);
     setDeleteError("");
     try {
@@ -475,7 +557,7 @@ export function QuestionBank({
   }
 
   async function moveQuestions(folderId: string | null) {
-    if (library !== "personal" || !selected.length || selectionBusy) return;
+    if (!selected.length || selectionBusy) return;
     setMoving(true); setOperationError("");
     try {
       const response = await fetch("/api/questions/folder", {
@@ -708,7 +790,7 @@ export function QuestionBank({
   const basketExportIds = "?ids=" + encodeURIComponent(basket.items.map(question => question.id).join(",")) + "&";
   const exportIds = selected.length ? "?ids=" + encodeURIComponent(orderedSelectedIds.join(",")) + "&" : "?";
   const allPageSelected = questions.length > 0 && questions.every((question) => selectedIds.has(question.id));
-  const activeFilterCount = Number(Boolean(excludeRecentDays)) + Number(Boolean(query.trim())) + Number(type !== "all") + Number(activeTag !== "全部") + Number(source !== "全部") + Number(!!gradeFilter) + Number(!!regionFilter) + Number(!!textbookFilter) + Number(!!originFilter) + Number(!!yearFilter) + Number(!!schoolFilter) + Number(!!examFilter);
+  const activeFilterCount = Number(Boolean(excludeRecentDays)) + Number(Boolean(query.trim())) + Number(type !== "all") + Number(Boolean(difficultyFilter)) + Number(activeTag !== "全部") + Number(source !== "全部") + Number(!!gradeFilter) + Number(!!regionFilter) + Number(!!textbookFilter) + Number(!!originFilter) + Number(!!yearFilter) + Number(!!schoolFilter) + Number(!!examFilter);
   const smartLabel = selection.kind === "grade" ? ["按年级", selection.value]
     : selection.kind === "region" ? ["按地区", selection.value]
       : selection.kind === "textbook" ? ["按教材", selection.value]
@@ -719,11 +801,13 @@ export function QuestionBank({
     <div className="page-shell bank-page bank-explorer-page">
       <header className="bank-page-header">
         <div className="bank-title-row">
-          <h1>{library === "personal" ? "我的题库" : "基础题库"}</h1>
+          <h1>我的题库</h1>
           <span className="bank-scope-label">{stageLabel(stage)} · {subject}</span>
-          {library === "personal" && <span className="bank-count-summary"><strong>{bankStats.approved}</strong> 道已入库{bankStats.withAssets > 0 && " · " + bankStats.withAssets + " 道含图"}</span>}
+          <span className="bank-count-summary"><strong>{bankStats.approved}</strong> 道已入库{bankStats.withAssets > 0 && " · " + bankStats.withAssets + " 道含图"}</span>
         </div>
-        <div className="bank-header-actions"><Link className="btn btn-primary" href="/?import=1">导入试卷题目</Link>
+        <div className="bank-header-actions">
+          <button type="button" className="btn btn-primary" onClick={() => setQuickAddOpen(true)}><ClipboardPaste size={15} /> 随手录单题</button>
+          <Link className="btn" href="/?import=1">导入试卷</Link>
           <input ref={importInput} type="file" accept=".jianti" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importPackage(file); }} />
           <button type="button" className="btn" disabled={importing} onClick={() => importInput.current?.click()}>{importing ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />} 导入共享包</button>
           <details className="export-menu"><summary className="btn"><Download size={15} /> 导出 <ChevronDown size={13} /></summary><div>
@@ -735,22 +819,28 @@ export function QuestionBank({
         </div>
       </header>
 
-      <div className="bank-tabbar">
-        <div className="resource-tabs" role="tablist" aria-label="题库范围"><button role="tab" aria-selected={library === "platform"} onClick={() => setLibrary("platform")}>基础题库</button><button role="tab" aria-selected={library === "personal"} onClick={() => setLibrary("personal")}>我的题库</button>{library === "personal" && <button className="resource-folder-toggle" aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><Folder size={15} /> 文件夹管理</button>}</div>
+      <div className="bank-tabbar bank-tabbar-clean">
+        <div className="bank-tabbar-left">
+          <button type="button" className={`resource-folder-toggle${foldersOpen ? " active" : ""}`} aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><Folder size={15} /> 文件夹管理</button>
+          {(selected.length > 0 || basket.items.length > 0) && (
+            <button
+              type="button"
+              className="btn bank-present-trigger"
+              onClick={() => openPresenter(selected.length ? selected : basket.items, selected.length ? `已选 ${selected.length} 题 · 课堂讲评` : `选题篮 ${basket.items.length} 题 · 课堂讲评`)}
+            >
+              <Presentation size={15} /> 投屏讲题 ({selected.length || basket.items.length})
+            </button>
+          )}
+        </div>
         <button type="button" className="bank-open-basket" aria-label={"打开选题篮，" + basket.items.length + " 道题"} aria-expanded={basketOpen} onClick={() => setBasketOpen(true)}>
           <ShoppingBasket size={16} />选题篮 <b>{basket.items.length}</b>
         </button>
       </div>
-      {library === "platform" && <section className="resource-unavailable">
-        <div className="bank-platform-categories" role="tablist" aria-label="平台资源分类"><button role="tab" aria-selected={platformCategory === "model"} onClick={() => setPlatformCategory("model")}>模卷</button><button role="tab" aria-selected={platformCategory === "school"} onClick={() => setPlatformCategory("school")}>名校试卷</button></div>
-        <h2>平台精选资源尚未开放</h2><p>{platformCategory === "model" ? "模卷将按教学与考试场景组织。" : "名校试卷将按学校与试卷来源组织。"}目前还没有可供浏览的已发布资源。</p><p>个人上传、共享包和 AI 变式保存在「我的题库」，已有选题篮会继续保留。</p><button className="btn" onClick={() => setLibrary("personal")}>浏览我的题库</button>
-      </section>}
-      {library === "personal" && <>
       {(notice || operationError) && <div className={`bank-notice ${operationError ? "error" : "success"}`}><span>{operationError || notice}</span><button type="button" onClick={() => { setNotice(""); setOperationError(""); }}><X size={13} /></button></div>}
 
       <div className="bank-explorer card with-knowledge">
         <div className="bank-browse-pane">
-          <KnowledgeFilter tags={availableTags} value={activeTag} onChange={tag => { setActiveTag(tag); setPage(1); }} />
+          <KnowledgeFilter tags={bankTags} tagCounts={bankTagCounts} totalCount={bankStats.approved} value={activeTag} onChange={tag => { setActiveTag(tag); setPage(1); }} />
         {foldersOpen && <aside className="bank-folder-pane" aria-label="题库文件夹">
           <div className="folder-pane-heading"><strong>个人文件夹</strong><button type="button" title="新建文件夹" onClick={() => void createFolder()}><FolderPlus size={15} /></button></div>
           <nav className="bank-quick-links">
@@ -775,31 +865,55 @@ export function QuestionBank({
         <main className="bank-explorer-main">
           {selection.kind !== "all" && <nav className="explorer-addressbar" aria-label="当前位置"><button type="button" onClick={() => chooseLocation(defaultSelection)}><House size={13} /> 题库</button>{trail.map((folder) => <span key={folder.id}><ChevronRight size={12} /><button type="button" onClick={() => chooseLocation({ kind: "folder", value: folder.id })}>{folder.name}</button></span>)}{smartLabel.map((label) => <span key={label}><ChevronRight size={12} /><b>{label}</b></span>)}</nav>}
 
-          <section className="bank-toolbar explorer-toolbar" aria-label="筛选题目">
-            <div className="bank-search-row">
-              <label className="search-box"><Search size={17} /><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="搜索题干、答案、知识点或来源" />{query && <button type="button" onClick={() => { setQuery(""); setPage(1); }} aria-label="清空搜索"><X size={14} /></button>}</label>
-              <button className="clear-filter" disabled={!activeFilterCount} type="button" onClick={clearFilters}>重置筛选{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+          <section className="bank-toolbar explorer-toolbar bank-toolbar-v2" aria-label="筛选题目">
+            <div className="bank-search-row bank-search-row-v2">
+              <label className="search-box"><Search size={16} /><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="搜索题干、答案、知识点或来源试卷…" />{query && <button type="button" onClick={() => { setQuery(""); setPage(1); }} aria-label="清空搜索"><X size={14} /></button>}</label>
+              <div className="bank-display-toggles">
+                <button type="button" className={`bank-toggle-chip${showOptionsInline ? " active" : ""}`} aria-pressed={showOptionsInline} onClick={() => setShowOptionsInline((value) => !value)}>
+                  <ListChecks size={14} /> 显示选项
+                </button>
+                <button type="button" className={`bank-toggle-chip${expandAllAnswers ? " active" : ""}`} aria-pressed={expandAllAnswers} onClick={() => setExpandAllAnswers((value) => !value)}>
+                  <Eye size={14} /> 展开解析
+                </button>
+                <button className="clear-filter" disabled={!activeFilterCount} type="button" onClick={clearFilters}>重置{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+              </div>
             </div>
-            <div className="bank-filter-row bank-source-row"><span>题型</span><div className="bank-type-options" role="group" aria-label="筛选题型">{[["all", "全部"], ...Object.entries(typeLabels)].map(([value, label]) => <button type="button" key={value} aria-pressed={type === value} onClick={() => { setType(value as "all" | QuestionType); setPage(1); }}>{label}</button>)}</div>
-              <label><span className="sr-only">年级</span><select aria-label="筛选年级" value={gradeFilter} onChange={event => { setGradeFilter(event.target.value); setPage(1); }}><option value="">全部年级</option>{bankFacets.grades.filter(f => f.value !== "未设置年级").map(f => <option key={f.value}>{f.value}</option>)}</select></label>
-              <details className="bank-more-filters"><summary><SlidersHorizontal size={14} />更多筛选{excludeRecentDays || source !== "全部" || originFilter || regionFilter || textbookFilter || yearFilter || schoolFilter || examFilter ? " · 已应用" : ""}</summary><div>
-              <label>近期使用<select aria-label="排除近期用题" value={excludeRecentDays} onChange={event => { setExcludeRecentDays(event.target.value); setPage(1); }}><option value="">不限</option><option value="7">排除近 7 天</option><option value="30">排除近 30 天</option><option value="90">排除近 90 天</option></select></label>
-                <label>来源试卷<select aria-label="来源试卷" value={source} onChange={event => { setSource(event.target.value); setPage(1); }}><option value="全部">全部来源试卷</option>{bankSources.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-                <label>题目来源<select aria-label="题目来源类型" value={originFilter} onChange={event => { setOriginFilter(event.target.value); setPage(1); }}><option value="">全部个人资源</option><option value="uploaded">上传原卷识别</option><option value="imported">共享包导入副本</option><option value="generated">AI 变式</option></select></label>
-                {bankFacets.regions.some(f => f.value !== "未设置地区") && <label>地区<select aria-label="筛选地区" value={regionFilter} onChange={event => { setRegionFilter(event.target.value); setPage(1); }}><option value="">全部地区</option>{bankFacets.regions.filter(f => f.value !== "未设置地区").map(f => <option key={f.value}>{f.value}</option>)}</select></label>}
-                {!!years.length && <label>年份<select aria-label="筛选年份" value={yearFilter} onChange={event => { setYearFilter(event.target.value); setPage(1); }}><option value="">全部年份</option>{years.map(year => <option key={year}>{year}</option>)}</select></label>}
-                {!!schools.length && <label>学校<select aria-label="筛选学校" value={schoolFilter} onChange={event => { setSchoolFilter(event.target.value); setPage(1); }}><option value="">全部学校</option>{schools.map(school => <option key={school}>{school}</option>)}</select></label>}
-                {!!exams.length && <label>考试类型<select aria-label="筛选考试类型" value={examFilter} onChange={event => { setExamFilter(event.target.value); setPage(1); }}><option value="">全部考试类型</option>{exams.map(exam => <option key={exam}>{exam}</option>)}</select></label>}
-                {bankFacets.textbooks.some(f => f.value !== "未设置教材") && <label>教材<select aria-label="筛选教材" value={textbookFilter} onChange={event => { setTextbookFilter(event.target.value); setPage(1); }}><option value="">全部教材</option>{bankFacets.textbooks.filter(f => f.value !== "未设置教材").map(f => <option key={f.value}>{f.value}</option>)}</select></label>}
-              </div></details>
+            <div className="bank-filter-row bank-source-row bank-filter-row-v2">
+              <div className="bank-filter-group">
+                <span>题型</span>
+                <div className="bank-type-options" role="group" aria-label="筛选题型">{[["all", "全部"], ...Object.entries(typeLabels)].map(([value, label]) => <button type="button" key={value} aria-pressed={type === value} onClick={() => { setType(value as "all" | QuestionType); setPage(1); }}>{label}</button>)}</div>
+              </div>
+              <div className="bank-filter-group">
+                <span>难度</span>
+                <div className="bank-type-options bank-difficulty-options" role="group" aria-label="筛选难度">
+                  <button type="button" aria-pressed={!difficultyFilter} onClick={() => { setDifficultyFilter(""); setPage(1); }}>全部</button>
+                  {difficultyOrder.map((key) => (
+                    <button type="button" key={key} className={`diff-opt-${key}`} aria-pressed={difficultyFilter === key} onClick={() => { setDifficultyFilter(difficultyFilter === key ? "" : key); setPage(1); }}>{difficultyLabels[key]}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="bank-filter-selects">
+                <label><span className="sr-only">年级</span><select aria-label="筛选年级" value={gradeFilter} onChange={event => { setGradeFilter(event.target.value); setPage(1); }}><option value="">全部年级</option>{bankFacets.grades.filter(f => f.value !== "未设置年级").map(f => <option key={f.value}>{f.value}</option>)}</select></label>
+                <details className="bank-more-filters"><summary><SlidersHorizontal size={14} />更多筛选{excludeRecentDays || source !== "全部" || originFilter || regionFilter || textbookFilter || yearFilter || schoolFilter || examFilter ? " · 已应用" : ""}</summary><div>
+                  <label>近期使用<select aria-label="排除近期用题" value={excludeRecentDays} onChange={event => { setExcludeRecentDays(event.target.value); setPage(1); }}><option value="">不限</option><option value="7">排除近 7 天</option><option value="30">排除近 30 天</option><option value="90">排除近 90 天</option></select></label>
+                  <label>来源试卷<select aria-label="来源试卷" value={source} onChange={event => { setSource(event.target.value); setPage(1); }}><option value="全部">全部来源试卷</option>{bankSources.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                  <label>题目来源<select aria-label="题目来源类型" value={originFilter} onChange={event => { setOriginFilter(event.target.value); setPage(1); }}><option value="">全部个人资源</option><option value="uploaded">上传原卷识别</option><option value="manual">随手录单题</option><option value="imported">共享包导入副本</option><option value="generated">AI 变式</option></select></label>
+                  {bankFacets.regions.some(f => f.value !== "未设置地区") && <label>地区<select aria-label="筛选地区" value={regionFilter} onChange={event => { setRegionFilter(event.target.value); setPage(1); }}><option value="">全部地区</option>{bankFacets.regions.filter(f => f.value !== "未设置地区").map(f => <option key={f.value}>{f.value}</option>)}</select></label>}
+                  {!!years.length && <label>年份<select aria-label="筛选年份" value={yearFilter} onChange={event => { setYearFilter(event.target.value); setPage(1); }}><option value="">全部年份</option>{years.map(year => <option key={year}>{year}</option>)}</select></label>}
+                  {!!schools.length && <label>学校<select aria-label="筛选学校" value={schoolFilter} onChange={event => { setSchoolFilter(event.target.value); setPage(1); }}><option value="">全部学校</option>{schools.map(school => <option key={school}>{school}</option>)}</select></label>}
+                  {!!exams.length && <label>考试类型<select aria-label="筛选考试类型" value={examFilter} onChange={event => { setExamFilter(event.target.value); setPage(1); }}><option value="">全部考试类型</option>{exams.map(exam => <option key={exam}>{exam}</option>)}</select></label>}
+                  {bankFacets.textbooks.some(f => f.value !== "未设置教材") && <label>教材<select aria-label="筛选教材" value={textbookFilter} onChange={event => { setTextbookFilter(event.target.value); setPage(1); }}><option value="">全部教材</option>{bankFacets.textbooks.filter(f => f.value !== "未设置教材").map(f => <option key={f.value}>{f.value}</option>)}</select></label>}
+                </div></details>
+              </div>
             </div>
             {activeFilterCount > 0 && <div className="bank-applied-filters" aria-label="已应用筛选"><span>当前条件</span>{[
               { label: excludeRecentDays && `排除近 ${excludeRecentDays} 天用题`, clear: () => setExcludeRecentDays("") },
               { label: query.trim(), clear: () => setQuery("") }, { label: type !== "all" ? typeLabels[type] : "", clear: () => setType("all") },
+              { label: difficultyFilter ? `难度：${difficultyLabels[difficultyFilter]}` : "", clear: () => setDifficultyFilter("") },
               { label: activeTag !== "全部" ? activeTag : "", clear: () => setActiveTag("全部") }, { label: source !== "全部" ? bankSources.find(s => s.id === source)?.name ?? "指定来源试卷" : "", clear: () => setSource("全部") },
               { label: gradeFilter, clear: () => setGradeFilter("") }, { label: regionFilter, clear: () => setRegionFilter("") }, { label: textbookFilter, clear: () => setTextbookFilter("") },
               { label: yearFilter, clear: () => setYearFilter("") }, { label: schoolFilter, clear: () => setSchoolFilter("") }, { label: examFilter, clear: () => setExamFilter("") },
-              { label: originFilter === "uploaded" ? "上传原卷识别" : originFilter === "imported" ? "共享包导入副本" : originFilter === "generated" ? "AI 变式" : "", clear: () => setOriginFilter("") },
+              { label: originFilter === "uploaded" ? "上传原卷识别" : originFilter === "manual" ? "随手录单题" : originFilter === "imported" ? "共享包导入副本" : originFilter === "generated" ? "AI 变式" : "", clear: () => setOriginFilter("") },
             ].filter(item => item.label).map((item, index) => <button type="button" key={index} title={item.label} aria-label={`移除筛选 ${item.label}`} onClick={() => { item.clear(); setPage(1); }}>{item.label}<X size={12} /></button>)}</div>}
           </section>
 
@@ -821,7 +935,7 @@ export function QuestionBank({
               {questions.map((question) => {
                 const checked = selectedIds.has(question.id);
                 const inBasket = basketIds.has(question.id);
-                const expanded = question.id in expandedIds;
+                const expanded = expandAllAnswers || (question.id in expandedIds);
                 const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || question.source.documentName;
                 const used = question.lastUsed;
                 const usageLabel = used ? [used.paperTitle, used.className, new Date(used.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })].filter(Boolean).join(" · ") : undefined;
@@ -830,10 +944,12 @@ export function QuestionBank({
                   <div className="question-card-main">
                     <div className="question-meta">
                       <span className="pill gray">{typeLabels[question.type]}</span>
+                      {question.difficulty && <span className={`pill difficulty-pill diff-${question.difficulty}`}>{difficultyLabels[question.difficulty]}</span>}
                       <span className="question-grade">{question.source.grade} · {question.source.subject}</span>
                       <button type="button" className="question-source-link" title={question.source.documentName} aria-label={"按来源筛选：" + question.source.documentName} onClick={() => { setSource(question.source.documentId); setPage(1); }}>{sourceLabel}</button>
                       <span className="source-question-number">原题号 {question.number}</span>
                       {isVariationQuestion(question) && <span className="variation-badge"><WandSparkles size={11} /> AI 变式</span>}
+                      {question.source.origin === "manual" && <span className="manual-badge"><ClipboardPaste size={11} /> 随手录</span>}
                       {question.variationReview?.mode === "multi_agent" && <span className={"variation-review-badge " + question.variationReview.status}><Check size={10} /> {question.variationReview.status === "revised" ? "审校后修订" : "双 Agent 审校"}</span>}
                       {question.variationReview?.mode === "rules" && <span className="variation-review-badge rules"><Check size={10} /> 规则校验</span>}
                       {question.source.origin === "imported" && <span className="shared-badge"><PackageOpen size={11} /> 共享包</span>}
@@ -845,17 +961,40 @@ export function QuestionBank({
                     <button type="button" className="question-stem" onClick={() => toggleExpanded(question.id)} aria-expanded={expanded}>
                       <span className="question-stem-text"><MathText text={stripLeadingQuestionNumber(question.stem, question.number)} /></span>
                     </button>
+                    {showOptionsInline && !expanded && viewMode === "list" && Boolean(question.options?.length) && (
+                      <div className="bank-options bank-options-inline">
+                        {question.options!.map(option => <span key={option.key}><b>{option.key}</b><MathText text={option.content} /></span>)}
+                      </div>
+                    )}
                   </div>
                   <div className="question-actions" role="group" aria-label="题目操作">
-                    {!isVariationQuestion(question) && !question.needsHumanReview
-                      ? <button type="button" className="row-action" title="生成变式" aria-label="生成变式" onClick={() => openVariation(question)}><WandSparkles size={15} /><span>变式</span></button>
-                      : question.needsHumanReview && <span className="source-removed">待复核</span>}
-                    <button type="button" className="row-action expand-action" onClick={() => toggleExpanded(question.id)} aria-expanded={expanded} aria-label={expanded ? "收起答案解析" : "查看答案解析"} title={expanded ? "收起答案解析" : "查看选项、答案与解析"}>
-                      <ChevronDown size={15} /><span>{expanded ? "收起" : "展开"}</span>
-                    </button>
-                    {question.source.origin === "original" && !question.source.sourceRemoved
-                      ? <Link className="row-action" title="编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={14} /><span>编辑</span></Link>
-                      : <button type="button" className="row-action" title="编辑题目" aria-label="编辑" onClick={() => setEditingQuestion(question)}><Pencil size={14} /><span>编辑</span></button>}
+                    <div className="question-secondary-actions">
+                      <button
+                        type="button"
+                        className={`row-action row-action-icon${question.markedWrong ? " is-wrong" : ""}`}
+                        disabled={wrongBusyId === question.id}
+                        title={question.markedWrong ? "移出错题本" : "标为错题"}
+                        aria-label={question.markedWrong ? "移出错题本" : "标为错题"}
+                        aria-pressed={Boolean(question.markedWrong)}
+                        onClick={() => void toggleSingleWrong(question)}
+                      ><BookMarked size={14} /></button>
+                      <button
+                        type="button"
+                        className="row-action row-action-icon"
+                        title="投屏讲这道题"
+                        aria-label="投屏讲这道题"
+                        onClick={() => openPresenter([question], `第 ${question.number} 题 · 课堂讲评`)}
+                      ><Presentation size={14} /></button>
+                      {!isVariationQuestion(question) && !question.needsHumanReview
+                        ? <button type="button" className="row-action" title="生成变式" aria-label="生成变式" onClick={() => openVariation(question)}><WandSparkles size={14} /><span>变式</span></button>
+                        : question.needsHumanReview && <span className="source-removed">待复核</span>}
+                      <button type="button" className="row-action expand-action" onClick={() => toggleExpanded(question.id)} aria-expanded={expanded} aria-label={expanded ? "收起答案解析" : "查看答案解析"} title={expanded ? "收起答案解析" : "查看选项、答案与解析"}>
+                        <ChevronDown size={14} /><span>{expanded ? "收起" : "展开"}</span>
+                      </button>
+                      {question.source.origin === "original" && !question.source.sourceRemoved
+                        ? <Link className="row-action" title="对照原卷编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={13} /><span>编辑</span></Link>
+                        : <button type="button" className="row-action" title="编辑题目" aria-label="编辑" onClick={() => setEditingQuestion(question)}><Pencil size={13} /><span>编辑</span></button>}
+                    </div>
                     <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basket.ready} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={() => inBasket ? basket.replace(basket.items.filter(item => item.id !== question.id)) : addToBasket([question])}>
                       {inBasket ? <Check size={15} /> : <Plus size={15} />}<span>{inBasket ? "已选" : "选题"}</span>
                     </button>
@@ -888,8 +1027,6 @@ export function QuestionBank({
           </div>
         </main>
       </div>
-
-      </>}
       {(basket.error || basket.message) && <p className="bank-basket-message" role={basket.error ? "alert" : "status"}>{basket.error || basket.message}</p>}
       {basketOpen && <button type="button" className="question-basket-backdrop" aria-label="收起选题篮" onClick={() => setBasketOpen(false)} />}
       {basketOpen && <aside ref={basketPanel} className="question-basket persistent-basket" role="dialog" aria-modal="true" aria-labelledby="basket-title">
@@ -899,7 +1036,7 @@ export function QuestionBank({
         {!basket.ready && !basket.error && <p className="basket-empty" role="status">正在校验选题篮…</p>}
         {basket.ready && !basket.items.length && <p className="basket-empty">还没有选题。点击每题的加号，或勾选后批量加入。</p>}
         <ol>{basket.items.map((question, index) => <li key={question.id}><b>{index + 1}</b><div><span>{typeLabels[question.type]} · {question.source.grade}</span><p><MathText text={question.stem} /></p><small>{question.source.documentName}</small></div><div className="basket-item-actions"><button type="button" aria-label={`上移第 ${index + 1} 题`} disabled={!basket.ready || index === 0} onClick={() => basket.replace(moveOrderedItem(basket.items, index, -1))}><ArrowUp size={13} /></button><button type="button" aria-label={`下移第 ${index + 1} 题`} disabled={!basket.ready || index === basket.items.length - 1} onClick={() => basket.replace(moveOrderedItem(basket.items, index, 1))}><ArrowDown size={13} /></button><button type="button" aria-label={`移出选题篮第 ${index + 1} 题`} disabled={!basket.ready} onClick={() => basket.replace(basket.items.filter(item => item.id !== question.id))}><X size={13} /></button></div></li>)}</ol>
-        <footer><button type="button" className="btn" disabled={!basket.items.length && !basket.error} onClick={async () => { if (await requestDelete("选题篮中的选题")) basket.replace([]); }}>清空选题篮</button><div>{basket.ready && basket.items.length > 0 && <><a href={`/api/exports/questions${basketExportIds}format=package`}><PackageOpen size={13} />导出选题</a><Link href={basketHref} className="btn btn-primary"><FilePlus2 size={15} />进入组卷</Link></>}</div></footer>
+        <footer><button type="button" className="btn" disabled={!basket.items.length && !basket.error} onClick={async () => { if (await requestDelete("选题篮中的选题")) basket.replace([]); }}>清空选题篮</button><div>{basket.ready && basket.items.length > 0 && <><button type="button" className="btn" onClick={() => { setBasketOpen(false); openPresenter(basket.items, `选题篮 ${basket.items.length} 题 · 课堂讲评`); }}><Presentation size={14} />投屏讲题</button><a href={`/api/exports/questions${basketExportIds}format=package`}><PackageOpen size={13} />导出选题</a><Link href={basketHref} className="btn btn-primary"><FilePlus2 size={15} />进入组卷</Link></>}</div></footer>
       </aside>}
 
 
@@ -978,9 +1115,27 @@ export function QuestionBank({
       {editingQuestion && (
         <QuestionQuickEditDialog
           question={editingQuestion}
-          availableTags={availableTags}
+          availableTags={bankTags}
           onClose={() => setEditingQuestion(null)}
           onSaved={handleQuestionPatched}
+        />
+      )}
+      {quickAddOpen && (
+        <QuickAddQuestionDialog
+          subject={subject}
+          stage={stage}
+          availableTags={bankTags}
+          defaultGrade={gradeFilter || profile.grades[0]}
+          onClose={() => setQuickAddOpen(false)}
+          onCreated={handleManualQuestionCreated}
+        />
+      )}
+      {presenterState && (
+        <ClassroomPresenter
+          title={presenterState.title}
+          questions={presenterState.questions}
+          initialIndex={presenterState.initialIndex}
+          onClose={() => setPresenterState(null)}
         />
       )}
     </div>

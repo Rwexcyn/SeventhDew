@@ -5,6 +5,9 @@ import { ensureDatabase } from "../../../../db/bootstrap";
 import { deleteFile } from "../../../../lib/file-storage";
 import { deleteQuestions, normalizeQuestionIds, QuestionBulkActionError } from "../../../../lib/question-bulk-actions";
 import { now, requestOwner } from "../../../../lib/server";
+import { readJsonPayload } from "../../../../lib/request-payload";
+import { createManualQuestion } from "../../../services/question-review";
+import { toResponse } from "../../../core/result";
 
 
 export async function GET(request: Request) {
@@ -15,6 +18,7 @@ export async function GET(request: Request) {
     sourceKind: url.searchParams.get("sourceKind") ?? undefined,
     query: url.searchParams.get("q") ?? undefined,
     type: url.searchParams.get("type") ?? undefined,
+    difficulty: url.searchParams.get("difficulty") ?? undefined,
     tag: url.searchParams.get("tag") ?? undefined,
     documentId: url.searchParams.get("documentId") ?? undefined,
     subject: requestEducationScope(request).subject,
@@ -30,6 +34,12 @@ export async function GET(request: Request) {
     pageSize: Number(url.searchParams.get("pageSize")) || 30,
   });
   return Response.json(result, { headers: { "cache-control": "no-store" } });
+}
+
+export async function POST(request: Request) {
+  const payload = await readJsonPayload<Record<string, unknown>>(request);
+  if (!payload.ok) return payload.response;
+  return toResponse(await createManualQuestion(requestOwner(request), payload.value));
 }
 
 export async function DELETE(request: Request) {

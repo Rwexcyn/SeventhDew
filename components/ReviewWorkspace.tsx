@@ -97,7 +97,9 @@ export function ReviewWorkspace({
   const requestDelete = useUndoDelete();
   const [questions, setQuestions] = useState(initialQuestions);
   const { sourceDocument, pageStates, setPageStates, job, setJob, recognition, setRecognition, newResultsAvailable, processorAvailable } = useReviewProgress(initialDocument, pages);
-  const initialActive = initialQuestions.find((question) => question.id === initialActiveId) ?? initialQuestions[0];
+  const initialActive = initialQuestions.find((question) => question.id === initialActiveId)
+    ?? initialQuestions.find((question) => question.status !== "approved")
+    ?? initialQuestions[0];
   const [activeId, setActiveId] = useState(initialActive?.id ?? "");
   const [bigEditOpen, setBigEditOpen] = useState(false);
   const [imageStudioOpen, setImageStudioOpen] = useState(false);

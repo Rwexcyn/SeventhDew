@@ -13,6 +13,7 @@ import "./workbench.css";
 import "./select-controls.css";
 import "./teacher-workflow.css";
 import "./theme-blue.css";
+import "./teacher-polish.css";
 import { UndoDeleteProvider } from "../components/UndoDelete";
 
 export const metadata: Metadata = {

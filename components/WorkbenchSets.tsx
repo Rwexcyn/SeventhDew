@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight, FilePlus2, FileStack, FileText, LoaderCircle, RefreshCw, ScanText, Search, Trash2, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronRight, Ellipsis, FilePlus2, FileStack, FileText, LoaderCircle, RefreshCw, ScanText, Search, Trash2, TriangleAlert } from "lucide-react";
 import { gradeMismatch } from "../lib/grade-from-filename";
 import type { WorkbenchSetRecord } from "../lib/workbench-sets";
 import { AutomaticAiReviewToggle } from "./AutomaticAiReviewToggle";
@@ -12,15 +12,21 @@ import { UploadWorkbench } from "./UploadWorkbench";
 
 const WORKBENCH_EXPANDED_KEY = "jianti-workbench-sets-expanded";
 
-type Group = "all" | "preprocessing" | "pending_review" | "reviewed";
-type Sort = "updated" | "name";
+type Group = "all" | "preprocessing" | "pending_review" | "almost_done" | "reviewed";
+type Sort = "updated" | "remaining" | "name";
 
 const groups: Array<{ id: Group; title: string }> = [
   { id: "all", title: "全部" },
   { id: "preprocessing", title: "待处理" },
   { id: "pending_review", title: "待审核" },
+  { id: "almost_done", title: "差≤3题收尾" },
   { id: "reviewed", title: "已入库" },
 ];
+
+function isAlmostDone(set: WorkbenchSetRecord) {
+  const remaining = Math.max(0, set.questionCount - set.approvedCount);
+  return set.group === "pending_review" && set.questionCount > 0 && remaining > 0 && remaining <= 3;
+}
 
 function formatTime(value: string) {
   return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
@@ -69,15 +75,24 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
     all: sets.length,
     preprocessing: sets.filter((set) => set.group === "preprocessing").length,
     pending_review: sets.filter((set) => set.group === "pending_review").length,
+    almost_done: sets.filter(isAlmostDone).length,
     reviewed: sets.filter((set) => set.group === "reviewed").length,
   }), [sets]);
 
   const visibleSets = useMemo(() => {
     const query = search.trim().toLocaleLowerCase("zh-CN");
     return sets
-      .filter((set) => group === "all" || set.group === group)
+      .filter((set) => group === "all" || (group === "almost_done" ? isAlmostDone(set) : set.group === group))
       .filter((set) => !query || `${set.name} ${set.subject} ${set.grade} ${set.files.map((file) => file.name).join(" ")}`.toLocaleLowerCase("zh-CN").includes(query))
-      .toSorted((left, right) => sort === "name" ? left.name.localeCompare(right.name, "zh-CN") : right.updatedAt.localeCompare(left.updatedAt));
+      .toSorted((left, right) => {
+        if (sort === "name") return left.name.localeCompare(right.name, "zh-CN");
+        if (sort === "remaining") {
+          const leftRem = left.questionCount > left.approvedCount ? left.questionCount - left.approvedCount : 9999;
+          const rightRem = right.questionCount > right.approvedCount ? right.questionCount - right.approvedCount : 9999;
+          return leftRem - rightRem || right.updatedAt.localeCompare(left.updatedAt);
+        }
+        return right.updatedAt.localeCompare(left.updatedAt);
+      });
   }, [sets, group, search, sort]);
 
   const nextReview = sets.find((set) => set.group === "pending_review" && set.primaryDocumentId);
@@ -95,9 +110,9 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
 
   function statusOf(set: WorkbenchSetRecord) {
     if (set.recognitionStatus === "failed") return { text: "识别异常", tone: "bad" as const };
-    if (set.recognitionStatus === "processing") return { text: "识别中", tone: "muted" as const };
+    if (set.recognitionStatus === "processing") return { text: "识别中", tone: "info" as const };
     if (set.group === "reviewed") return { text: "已入库", tone: "good" as const };
-    if (set.group === "pending_review") return { text: "待审核", tone: "muted" as const };
+    if (set.group === "pending_review") return { text: "待审核", tone: "warn" as const };
     return { text: "待处理", tone: "muted" as const };
   }
 
@@ -133,7 +148,7 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
         </div>
         <div className="wb-tools">
           <label className="wb-search"><Search size={15} /><input type="search" aria-label="搜索套名或文件名" placeholder="搜索套名 / 文件名" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-          <select className="wb-sort" aria-label="按套排序" value={sort} onChange={(event) => setSort(event.target.value as Sort)}><option value="updated">最近更新</option><option value="name">套名</option></select>
+          <select className="wb-sort" aria-label="按套排序" value={sort} onChange={(event) => setSort(event.target.value as Sort)}><option value="updated">最近更新</option><option value="remaining">待审最少优先</option><option value="name">按套名排序</option></select>
         </div>
       </div>
 
@@ -157,7 +172,7 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
 
 function SetRow({ set, status, expanded, pagePercent, reviewPercent, onToggle }: {
   set: WorkbenchSetRecord;
-  status: { text: string; tone: "good" | "muted" | "bad" };
+  status: { text: string; tone: "good" | "warn" | "info" | "muted" | "bad" };
   expanded: boolean;
   pagePercent: number;
   reviewPercent: number;
@@ -165,11 +180,49 @@ function SetRow({ set, status, expanded, pagePercent, reviewPercent, onToggle }:
 }) {
   const router = useRouter();
   const requestDelete = useUndoDelete();
-  const [rowBusy, setRowBusy] = useState<"" | "retry" | "delete">("");
+  const [rowBusy, setRowBusy] = useState<"" | "retry" | "delete" | "recognize">("");
   const [rowError, setRowError] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const reviewUrl = set.primaryDocumentId ? `/review/${set.primaryDocumentId}` : null;
   const previewUrl = set.primaryDocumentId ? `/papers/uploaded/${set.primaryDocumentId}` : null;
   const mismatch = gradeMismatch(set.name, set.grade);
+  const remainingCount = Math.max(0, set.questionCount - set.approvedCount);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  async function recognizeSet() {
+    if (rowBusy || !set.setId) return;
+    setMenuOpen(false);
+    setRowBusy("recognize");
+    setRowError("");
+    try {
+      const response = await fetch(`/api/paper-sets/${set.setId}/recognize`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "按套识别失败");
+      router.refresh();
+    } catch (caught) {
+      setRowError(caught instanceof Error ? caught.message : "按套识别失败");
+    } finally {
+      setRowBusy("");
+    }
+  }
 
   async function retryFailed() {
     if (rowBusy) return;
@@ -247,14 +300,27 @@ function SetRow({ set, status, expanded, pagePercent, reviewPercent, onToggle }:
           <div role="progressbar" aria-label={`${set.name} 审核进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={reviewPercent}><i style={{ width: `${reviewPercent}%` }} /></div>
         </div>
       </td>
-      <td><span className={`wb-set-status ${status.tone}`}>{status.text}</span></td>
+      <td><span className={`wb-set-status wb-status-pill ${status.tone}`}><i aria-hidden="true" />{status.text}</span></td>
       <td><time dateTime={set.updatedAt}>{formatTime(set.updatedAt)}</time></td>
-      <td><div className="wb-row-actions">
-        {reviewUrl && <Link href={reviewUrl}>{set.questionCount && set.approvedCount < set.questionCount ? "审核" : "查看"}</Link>}
-        {previewUrl && <Link href={previewUrl}>重建原卷</Link>}
-        {set.setId && set.fileCount > 1 && <SetRecognizeControl setId={set.setId} />}
-        {set.recognitionStatus === "failed" && <button type="button" className="wb-set-action" disabled={Boolean(rowBusy)} title="重新加入识别队列" onClick={() => void retryFailed()}><RefreshCw size={12} /> {rowBusy === "retry" ? "重试中…" : "重试失败"}</button>}
-        {(set.setId || set.primaryDocumentId) && <button type="button" className="wb-set-action wb-set-danger" disabled={Boolean(rowBusy)} title="删除这套原文件（保留已入库题目）" onClick={() => void removeSet()}><Trash2 size={12} /> {rowBusy === "delete" ? "删除中…" : "删除"}</button>}
+      <td><div className="wb-row-actions wb-row-actions-clean">
+        {reviewUrl && (
+          <Link className={`wb-row-primary ${remainingCount > 0 ? "is-review" : "is-view"}`} href={reviewUrl}>
+            {remainingCount > 0 ? `审核 (${remainingCount})` : "查看"}
+          </Link>
+        )}
+        <div ref={menuRef} className={`wb-more-wrap${menuOpen ? " open" : ""}`}>
+          <button type="button" className="wb-more-trigger" aria-label={`更多操作 · ${set.name}`} aria-expanded={menuOpen} aria-haspopup="menu" disabled={Boolean(rowBusy)} onClick={() => setMenuOpen((value) => !value)}>
+            {rowBusy ? <LoaderCircle size={14} className="spin" /> : <Ellipsis size={15} />}
+          </button>
+          {menuOpen && (
+            <div className="wb-more-menu" role="menu">
+              {previewUrl && <Link role="menuitem" href={previewUrl} onClick={() => setMenuOpen(false)}><FileText size={13} /> 重建原卷</Link>}
+              {set.setId && set.fileCount > 1 && <button type="button" role="menuitem" onClick={() => void recognizeSet()}><ScanText size={13} /> 按套重新识别</button>}
+              {set.recognitionStatus === "failed" && <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void retryFailed(); }}><RefreshCw size={13} /> 重试失败</button>}
+              {(set.setId || set.primaryDocumentId) && <button type="button" role="menuitem" className="danger" onClick={() => { setMenuOpen(false); void removeSet(); }}><Trash2 size={13} /> 删除原文件（保留题目）</button>}
+            </div>
+          )}
+        </div>
         {rowError && <small role="alert" title={rowError}>{rowError.slice(0, 18)}</small>}
       </div></td>
     </tr>
@@ -268,32 +334,4 @@ function SetRow({ set, status, expanded, pagePercent, reviewPercent, onToggle }:
       </ul>
     </td></tr>}
   </>;
-}
-
-
-function SetRecognizeControl({ setId }: { setId: string }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function recognize() {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/paper-sets/${setId}/recognize`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}),
-      });
-      const result = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(result.error ?? "按套识别失败");
-      router.refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "按套识别失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return <span className="wb-set-recognize">
-    <button type="button" className="wb-set-action" disabled={busy} title="重新识别套内全部文档，按内容判原卷/解析并对齐" onClick={() => void recognize()}>{busy ? "识别中…" : "按套识别"}</button>
-    {error && <small role="alert" title={error}>{error.slice(0, 18)}</small>}
-  </span>;
 }

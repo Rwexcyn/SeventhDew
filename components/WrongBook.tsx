@@ -1,8 +1,10 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BookMarked, LoaderCircle, RefreshCcw, Users } from "lucide-react";
+import { BookMarked, LoaderCircle, Presentation, RefreshCcw, Users } from "lucide-react";
 import { useEducationScope } from "./AppShell";
 import { typeLabels } from "../lib/question-labels";
+import { MathText } from "./MathText";
+import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
 import styles from "./DuplicateFinder.module.css";
 
 type WrongQuestion = {
@@ -29,16 +31,6 @@ type WrongBookStats = {
 
 type Payload = { mode: "self" | "student"; questions: WrongQuestion[]; stats: WrongBookStats };
 
-function plain(stem: string, max = 180) {
-  const text = (stem || "")
-    .replace(/\$\$?/g, "")
-    .replace(/\\[a-zA-Z]+/g, " ")
-    .replace(/[{}]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return text.length > max ? `${text.slice(0, max)}…` : text;
-}
-
 export function WrongBook() {
   const { subject, stage } = useEducationScope();
   const [mode, setMode] = useState<"self" | "student">("self");
@@ -46,6 +38,7 @@ export function WrongBook() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [presenterOpen, setPresenterOpen] = useState<number | null>(null);
 
   const load = useCallback(async (nextMode: "self" | "student") => {
     setLoading(true);
@@ -123,8 +116,13 @@ export function WrongBook() {
         {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCcw size={15} />}
         {loading ? "读取中…" : "刷新"}
       </button>
+      {data && data.questions.length > 0 && (
+        <button type="button" className={`${styles.button} btn-primary`} onClick={() => setPresenterOpen(0)}>
+          <Presentation size={15} /> 投屏讲错题 ({data.questions.length})
+        </button>
+      )}
       <span className={styles.hint}>
-        {mode === "self" ? "在题库勾选题目后点「标记为错题」即可收录" : "数据来自「作业批改」里保存的逐题得分"}
+        {mode === "self" ? "在题库点书签图标或勾选后「标记为错题」即可收录" : "数据来自「作业批改」里保存的逐题得分"}
       </span>
     </div>
 
@@ -150,11 +148,11 @@ export function WrongBook() {
     </div> : null}
 
     {data && data.questions.length ? <div className={styles.groupList}>
-      {data.questions.map(question => <article key={question.id} className={styles.group}>
+      {data.questions.map((question, idx) => <article key={question.id} className={styles.group}>
         <div className={styles.item}>
           <span className={`${styles.itemTag} ${styles.itemTagKeep}`}>第 {question.number} 题</span>
           <div className={styles.itemBody}>
-            <div className={styles.itemStem}>{plain(question.stem)}</div>
+            <div className={styles.itemStem}><MathText text={question.stem} /></div>
             <div className={styles.itemMeta}>
               <span>{typeLabels[question.type as keyof typeof typeLabels] ?? question.type}</span>
               <a className={styles.itemLink} href={`/bank?documentId=${encodeURIComponent(question.documentId)}`}>{question.documentName}</a>
@@ -163,6 +161,11 @@ export function WrongBook() {
               {question.answer?.trim() ? <span>含答案</span> : <span>无答案</span>}
             </div>
           </div>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonGhost}`}
+            onClick={() => setPresenterOpen(idx)}
+          ><Presentation size={14} /> 讲评</button>
           {mode === "self" ? <button
             type="button"
             className={`${styles.button} ${styles.buttonGhost}`}
@@ -172,5 +175,21 @@ export function WrongBook() {
         </div>
       </article>)}
     </div> : null}
+    {presenterOpen !== null && data && data.questions.length > 0 && (
+      <ClassroomPresenter
+        title={mode === "self" ? "我的错题 · 课堂讲评" : "学生错题 · 课堂讲评"}
+        initialIndex={presenterOpen}
+        questions={data.questions.map<PresenterQuestion>((q) => ({
+          id: q.id,
+          number: q.number,
+          type: q.type,
+          stem: q.stem,
+          answer: q.answer,
+          analysis: q.analysis,
+          sourceLabel: q.documentName,
+        }))}
+        onClose={() => setPresenterOpen(null)}
+      />
+    )}
   </section>;
 }

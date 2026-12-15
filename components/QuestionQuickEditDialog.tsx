@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Check, ExternalLink, LoaderCircle, Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import type { QuestionType, QuestionWithSource } from "../lib/types";
-import { typeLabels } from "../lib/question-labels";
+import type { QuestionDifficulty, QuestionType, QuestionWithSource } from "../lib/types";
+import { difficultyLabels, difficultyOrder, typeLabels } from "../lib/question-labels";
 import { stageFromGrade } from "../lib/education-taxonomy";
 import { MathText } from "./MathText";
 
@@ -18,6 +18,7 @@ export type PatchedQuestionFields = {
   options: QuestionOption[];
   answer: string;
   analysis: string;
+  difficulty: QuestionDifficulty | null;
   tags: string[];
 };
 
@@ -48,6 +49,7 @@ export function QuestionQuickEditDialog({
   onSaved: (updated: PatchedQuestionFields) => void;
 }) {
   const [type, setType] = useState<QuestionType>(question.type);
+  const [difficulty, setDifficulty] = useState<QuestionDifficulty | "">(question.difficulty ?? "");
   const [stem, setStem] = useState(question.stem);
   const [options, setOptions] = useState<QuestionOption[]>(() =>
     question.options?.length
@@ -168,6 +170,7 @@ export function QuestionQuickEditDialog({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           type,
+          difficulty: difficulty || null,
           stem,
           options: normalizedOptions,
           answer,
@@ -235,12 +238,21 @@ export function QuestionQuickEditDialog({
         </header>
 
         <div className="bank-edit-body">
-          <div className="bank-edit-meta-row">
+          <div className="bank-edit-meta-row bank-edit-meta-4">
             <label className="bank-edit-type-field">
               <span>题型</span>
               <select value={type} onChange={(event) => handleTypeChange(event.target.value as QuestionType)}>
                 {Object.entries(typeLabels).map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="bank-edit-type-field">
+              <span>难度</span>
+              <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as QuestionDifficulty | "")}>
+                <option value="">未标注</option>
+                {difficultyOrder.map((key) => (
+                  <option key={key} value={key}>{difficultyLabels[key]}</option>
                 ))}
               </select>
             </label>

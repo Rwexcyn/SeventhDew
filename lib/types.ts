@@ -16,6 +16,8 @@ export type QuestionRegion = {
 
 export type QuestionType = "single" | "multiple" | "fill" | "answer";
 
+export type QuestionDifficulty = "easy" | "medium" | "hard" | "challenge";
+
 export type VariationReview = {
   mode: "rules" | "multi_agent";
   status: "rules_passed" | "passed" | "revised";
@@ -69,6 +71,8 @@ export type Question = {
   regions: QuestionRegion[];
   assets: QuestionAsset[];
   tags: string[];
+  difficulty?: QuestionDifficulty | null;
+  markedWrong?: boolean;
   folderId?: string | null;
   parentQuestionId?: string | null;
   parentExternalId?: string | null;
@@ -140,7 +144,7 @@ export type QuestionSource = {
   textbook?: string | null;
   school?: string | null;
   sourceRemoved?: boolean;
-  origin?: "original" | "imported" | "generated";
+  origin?: "original" | "imported" | "generated" | "manual";
 };
 
 export type QuestionFolder = {

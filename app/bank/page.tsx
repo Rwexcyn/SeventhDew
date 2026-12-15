@@ -16,6 +16,7 @@ export default async function BankPage({ searchParams }: { searchParams: Promise
     initialPagination={data.pagination}
     stats={data.stats}
     availableTags={data.tags}
+    tagCounts={data.tagCounts}
     sources={data.sources}
     folders={data.folders}
     facets={data.facets}

@@ -885,6 +885,33 @@ function initialize() {
         }
       },
     },
+    {
+      version: 26,
+      name: "question-difficulty-and-tag-merge",
+      checksum: "question-difficulty-and-tag-merge-v1",
+      // 1) 为题目增加难度字段（easy/medium/hard/challenge），支持按难度筛选与标注；
+      // 2) 归并同义重复标签「概率统计」→「统计与概率」，让题库知识点树更整洁。
+      up: sqlite => {
+        const columns = sqlite.prepare("PRAGMA table_info(questions)").all() as Array<{ name: string }>;
+        if (!columns.some((column) => column.name === "difficulty")) {
+          sqlite.exec("ALTER TABLE questions ADD COLUMN difficulty TEXT;");
+        }
+        const legacy = sqlite.prepare("SELECT id FROM tags WHERE name = '概率统计'").get() as { id: string } | undefined;
+        if (legacy) {
+          let canonical = sqlite.prepare("SELECT id FROM tags WHERE name = '统计与概率'").get() as { id: string } | undefined;
+          if (!canonical) {
+            const newId = randomUUID();
+            sqlite.prepare("INSERT INTO tags (id, name, created_at) VALUES (?, '统计与概率', ?)").run(newId, new Date().toISOString());
+            canonical = { id: newId };
+          }
+          sqlite.prepare("INSERT OR IGNORE INTO question_tags (question_id, tag_id) SELECT question_id, ? FROM question_tags WHERE tag_id = ?")
+            .run(canonical.id, legacy.id);
+          sqlite.prepare("DELETE FROM question_tags WHERE tag_id = ?").run(legacy.id);
+          sqlite.prepare("DELETE FROM tags WHERE id = ?").run(legacy.id);
+        }
+        sqlite.prepare("DELETE FROM tag_catalog WHERE name = '概率统计'").run();
+      },
+    },
   ]);
   initialized = true;
 }

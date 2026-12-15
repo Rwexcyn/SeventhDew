@@ -9,7 +9,8 @@ import { getTagCatalog } from "../../lib/tag-catalog";
 import type { BoundingBox, Question } from "../../lib/types";
 import { getDocumentIntegrity, integrityError, missingPositiveNumbers } from "../../lib/document-integrity";
 import { isValidQuestionNumber } from "../../lib/question-number-source";
-import { asQuestionPatchPayload, asQuestionPayload, validateQuestionPatchPayload, validateQuestionPayload } from "../../lib/question-payload";
+import { asManualQuestionPayload, asQuestionPatchPayload, asQuestionPayload, normalizeDifficulty, validateManualQuestionPayload, validateQuestionPatchPayload, validateQuestionPayload } from "../../lib/question-payload";
+import { getApprovedQuestions } from "../../lib/question-repository";
 import { extractionConfidence } from "../../lib/extraction-confidence";
 import { questionReviewContentKey } from "../../lib/question-ai-review";
 import { loadQuestionForAiReview, reviewExtractedQuestion } from "./question-ai-review";
@@ -197,15 +198,28 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
         reviewIntegrity.reviewReady = reviewIntegrity.pagesComplete && reviewIntegrity.questionsComplete;
         if (!reviewIntegrity.reviewReady) throw new QuestionIntegrityError(integrityError(reviewIntegrity));
       }
-      transaction.prepare(
-        `UPDATE questions SET number = ?, type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?,
-           page_number = ?, bbox_json = ?, status = ?, needs_human_review = ?, confidence = ?, score = ?, content_hash = NULL, updated_at = ? WHERE id = ?`,
-      ).run(
-        payload.number, payload.type, payload.stem, JSON.stringify(payload.options ?? []), payload.answer,
-        payload.analysis, primaryRegion.page, JSON.stringify(primaryRegion.bbox), payload.status,
-        payload.status === "approved" || payload.needsHumanReview === false ? 0 : 1,
-        payload.confidence, 0, timestamp, questionId,
-      );
+      const difficultyToSave = Object.prototype.hasOwnProperty.call(value, "difficulty") ? normalizeDifficulty(value.difficulty) : undefined;
+      if (difficultyToSave !== undefined) {
+        transaction.prepare(
+          `UPDATE questions SET number = ?, type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?,
+             difficulty = ?, page_number = ?, bbox_json = ?, status = ?, needs_human_review = ?, confidence = ?, score = ?, content_hash = NULL, updated_at = ? WHERE id = ?`,
+        ).run(
+          payload.number, payload.type, payload.stem, JSON.stringify(payload.options ?? []), payload.answer,
+          payload.analysis, difficultyToSave, primaryRegion.page, JSON.stringify(primaryRegion.bbox), payload.status,
+          payload.status === "approved" || payload.needsHumanReview === false ? 0 : 1,
+          payload.confidence, 0, timestamp, questionId,
+        );
+      } else {
+        transaction.prepare(
+          `UPDATE questions SET number = ?, type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?,
+             page_number = ?, bbox_json = ?, status = ?, needs_human_review = ?, confidence = ?, score = ?, content_hash = NULL, updated_at = ? WHERE id = ?`,
+        ).run(
+          payload.number, payload.type, payload.stem, JSON.stringify(payload.options ?? []), payload.answer,
+          payload.analysis, primaryRegion.page, JSON.stringify(primaryRegion.bbox), payload.status,
+          payload.status === "approved" || payload.needsHumanReview === false ? 0 : 1,
+          payload.confidence, 0, timestamp, questionId,
+        );
+      }
       transaction.prepare("DELETE FROM question_regions WHERE question_id = ?").run(questionId);
       for (const region of preparedRegions) {
         transaction.prepare(
@@ -310,11 +324,11 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
   const payload = asQuestionPatchPayload(value);
   const sqlite = getSqlite();
   const ownedQuestion = sqlite.prepare(
-    `SELECT q.id, q.document_id AS documentId, q.options_json AS optionsJson, d.subject, d.grade
+    `SELECT q.id, q.document_id AS documentId, q.options_json AS optionsJson, q.difficulty, d.subject, d.grade
        FROM questions q
        JOIN documents d ON d.id = q.document_id
       WHERE q.id = ? AND d.owner_id = ?`,
-  ).get(questionId, ownerId) as { id: string; documentId: string; optionsJson: string; subject: string | null; grade: string | null } | undefined;
+  ).get(questionId, ownerId) as { id: string; documentId: string; optionsJson: string; difficulty: string | null; subject: string | null; grade: string | null } | undefined;
   if (!ownedQuestion) return result({ error: "题目不存在" }, { status: 404 });
 
   let nextTags: string[] | null = null;
@@ -342,6 +356,8 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
     }
   }
 
+  const nextDifficulty = payload.hasDifficulty ? (payload.difficulty ?? null) : normalizeDifficulty(ownedQuestion.difficulty);
+
   const timestamp = now();
   try {
     sqliteTransaction((transaction) => {
@@ -351,9 +367,9 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
       if (!stillExists) throw new QuestionIntegrityError("题目已不存在");
       transaction.prepare(
         `UPDATE questions
-            SET type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?, content_hash = NULL, updated_at = ?
+            SET type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?, difficulty = ?, content_hash = NULL, updated_at = ?
           WHERE id = ?`,
-      ).run(payload.type, payload.stem, JSON.stringify(nextOptions), payload.answer, payload.analysis, timestamp, questionId);
+      ).run(payload.type, payload.stem, JSON.stringify(nextOptions), payload.answer, payload.analysis, nextDifficulty, timestamp, questionId);
 
       if (nextTags !== null) {
         transaction.prepare("DELETE FROM question_tags WHERE question_id = ?").run(questionId);
@@ -382,8 +398,113 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
       options: nextOptions,
       answer: payload.answer,
       analysis: payload.analysis,
+      difficulty: nextDifficulty,
       tags: savedTags,
     },
     saved: true,
   });
+}
+
+/**
+ * 随手录单题：不走整卷上传，支持手打或粘贴截图直接入库。
+ * 自动归入同 (ownerId, subject, grade, sourceLabel) 的 manual 来源文档，不污染工作台与试卷库。
+ */
+export async function createManualQuestion(ownerId: string, value: Record<string, unknown>) {
+  await ensureDatabase();
+  const validationError = validateManualQuestionPayload(value);
+  if (validationError) return result({ error: validationError }, { status: 400 });
+  const payload = asManualQuestionPayload(value);
+  const sqlite = getSqlite();
+
+  const tagNames = Array.from(new Set(payload.tags.map((tag) => tag.trim()).filter(Boolean)));
+  const stage = stageFromGrade(payload.grade);
+  const allowedTags = new Set((await getTagCatalog(ownerId, payload.subject, stage)).map((item) => item.name));
+  const unknownTags = tagNames.filter((tag) => !allowedTags.has(tag));
+  if (unknownTags.length) {
+    // 随手录单题时如含新标签，自动加入当前学科自定义标签库，避免打断老师录题
+    const ts = now();
+    for (const tag of unknownTags) {
+      sqlite.prepare(
+        "INSERT OR IGNORE INTO tag_catalog (id, owner_id, subject, stage, name, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ).run(crypto.randomUUID(), ownerId, payload.subject, stage, tag, ts);
+    }
+  }
+
+  const docName = payload.sourceLabel || `随手录单题 · ${payload.grade}`;
+  let uploadedImageKey: string | null = null;
+  let assetId: string | null = null;
+  const questionId = crypto.randomUUID();
+  const timestamp = now();
+
+  try {
+    if (payload.imageDataUrl) {
+      const match = /^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/.exec(payload.imageDataUrl);
+      if (!match) return result({ error: "题图数据格式无效" }, { status: 400 });
+      const rawBytes = Buffer.from(match[2], "base64");
+      const pngBytes = await sharp(rawBytes, { failOn: "error" }).rotate().png({ compressionLevel: 8 }).toBuffer();
+      assetId = crypto.randomUUID();
+      uploadedImageKey = `manual-questions/${ownerId}/${questionId}/${assetId}.png`;
+      await putFile(uploadedImageKey, pngBytes);
+    }
+
+    const docId = sqliteTransaction((transaction) => {
+      const existing = transaction.prepare(
+        `SELECT id FROM documents
+          WHERE owner_id = ? AND source_kind = 'imported' AND mime_type = 'application/x-jianti-manual' AND name = ?
+            AND COALESCE(subject, '数学') = ? AND COALESCE(grade, '') = ?
+            AND source_removed_at IS NULL
+          ORDER BY created_at DESC LIMIT 1`,
+      ).get(ownerId, docName, payload.subject, payload.grade) as { id: string } | undefined;
+
+      let targetDocId = existing?.id;
+      if (!targetDocId) {
+        targetDocId = crypto.randomUUID();
+        transaction.prepare(
+          `INSERT INTO documents
+             (id, owner_id, name, source_kind, mime_type, status, page_count, subject, grade, source_role, created_at, updated_at)
+           VALUES (?, ?, ?, 'imported', 'application/x-jianti-manual', 'complete', 0, ?, ?, 'paper', ?, ?)`,
+        ).run(targetDocId, ownerId, docName, payload.subject, payload.grade, timestamp, timestamp);
+      } else {
+        transaction.prepare("UPDATE documents SET updated_at = ? WHERE id = ?").run(timestamp, targetDocId);
+      }
+
+      const maxNumRow = transaction.prepare(
+        "SELECT COALESCE(MAX(CAST(number AS INTEGER)), 0) AS maxNum FROM questions WHERE document_id = ?",
+      ).get(targetDocId) as { maxNum: number };
+      const nextNumber = String((maxNumRow?.maxNum ?? 0) + 1);
+
+      transaction.prepare(
+        `INSERT INTO questions
+           (id, document_id, number, type, stem, options_json, answer, analysis, difficulty, page_number, bbox_json,
+            status, needs_human_review, confidence, score, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '{"x":0,"y":0,"width":100,"height":100}', 'approved', 0, 1, 0, ?, ?)`,
+      ).run(
+        questionId, targetDocId, nextNumber, payload.type, payload.stem,
+        JSON.stringify(payload.options), payload.answer, payload.analysis, payload.difficulty,
+        timestamp, timestamp,
+      );
+
+      if (uploadedImageKey && assetId) {
+        transaction.prepare(
+          `INSERT INTO question_assets
+             (id, question_id, page_id, kind, role, label, source_key, crop_key, bbox_json, position, created_at, generated_kind)
+           VALUES (?, ?, NULL, 'figure', 'question', ?, ?, ?, '{"x":0,"y":0,"width":100,"height":100}', 0, ?, 'crop')`,
+        ).run(assetId, questionId, payload.imageLabel || "粘贴题图", uploadedImageKey, uploadedImageKey, timestamp);
+      }
+
+      for (const name of tagNames) {
+        transaction.prepare("INSERT OR IGNORE INTO tags (id, name, created_at) VALUES (?, ?, ?)").run(crypto.randomUUID(), name, timestamp);
+        transaction.prepare(
+          "INSERT OR IGNORE INTO question_tags (question_id, tag_id) SELECT ?, id FROM tags WHERE name = ?",
+        ).run(questionId, name);
+      }
+      return targetDocId;
+    });
+
+    const [created] = await getApprovedQuestions(ownerId, [questionId]);
+    return result({ question: created, documentId: docId, created: true }, { status: 201 });
+  } catch (error) {
+    if (uploadedImageKey) await deleteFile(uploadedImageKey).catch(() => undefined);
+    return result({ error: error instanceof Error ? error.message : "单题录入失败" }, { status: 500 });
+  }
 }
