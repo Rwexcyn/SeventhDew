@@ -53,7 +53,10 @@ body {
 }
 
 .btn-primary,
+.btn.btn-primary,
+:is(.paper-library-page, .bank-explorer-page, .skill-page) .btn-primary,
 .btn-dark,
+.btn.btn-dark,
 .wb-button.wb-primary,
 button.wb-button.wb-primary,
 .wb-upload-trigger,
@@ -74,6 +77,8 @@ button.wb-button.wb-primary,
 }
 
 .btn-primary:hover:not(:disabled),
+.btn.btn-primary:hover:not(:disabled),
+:is(.paper-library-page, .bank-explorer-page, .skill-page) .btn-primary:hover:not(:disabled),
 .btn-dark:hover:not(:disabled),
 .wb-button.wb-primary:hover:not(:disabled),
 .presenter-primary:hover:not(:disabled) {
