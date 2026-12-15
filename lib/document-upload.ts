@@ -18,6 +18,8 @@ export type ReusableDocument = {
   originalKey: string | null;
   pageCount: number;
   status: string;
+  /** 当前角色，复用时若本次指定了新角色需要据此判断 */
+  sourceRole?: string | null;
 };
 
 /** Soft-deleted sources must never capture a later upload of the same PDF. */
@@ -29,7 +31,8 @@ export function findReusableDocument(
 ): ReusableDocument | undefined {
   const filter = documentScopeSql(scope, "documents");
   return sqlite.prepare(
-    `SELECT id, original_key AS originalKey, page_count AS pageCount, status
+    `SELECT id, original_key AS originalKey, page_count AS pageCount, status,
+            COALESCE(source_role,'paper') AS sourceRole
        FROM documents
       WHERE owner_id = ? AND checksum = ? AND source_removed_at IS NULL${filter.sql}
       ORDER BY created_at DESC LIMIT 1`,

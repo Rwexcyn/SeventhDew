@@ -5,25 +5,25 @@ import { selectDocumentWindow } from '../lib/document-list.ts';
 
 test('100,001 papers remain searchable and pageable; totals are global and hydration stays bounded', () => {
   const db = new Database(':memory:');
-  db.exec(`CREATE TABLE documents(id TEXT PRIMARY KEY,owner_id TEXT,name TEXT,status TEXT,page_count INTEGER,source_removed_at TEXT,created_at TEXT);
+  db.exec(`CREATE TABLE documents(id TEXT PRIMARY KEY,owner_id TEXT,name TEXT,status TEXT,page_count INTEGER,source_removed_at TEXT,created_at TEXT,source_role TEXT DEFAULT 'paper');
     CREATE TABLE extraction_runs(document_id TEXT,page_number INTEGER,status TEXT);
     CREATE TABLE document_jobs(document_id TEXT PRIMARY KEY,status TEXT);
     CREATE TABLE questions(document_id TEXT,status TEXT);
     CREATE INDEX documents_visible_created_idx ON documents(owner_id,created_at,id) WHERE source_removed_at IS NULL;
     CREATE INDEX runs_document_status_page_idx ON extraction_runs(document_id,status,page_number);
     CREATE INDEX questions_document_status_idx ON questions(document_id,status);`);
-  const insert=db.prepare('INSERT INTO documents VALUES(?,?,?,?,1,NULL,?)');
+  const insert=db.prepare('INSERT INTO documents VALUES(?,?,?,?,1,NULL,?,?)');
   const question=db.prepare('INSERT INTO questions VALUES(?,?)');
   const run=db.prepare("INSERT INTO extraction_runs VALUES(?,1,'complete')");
   db.transaction(()=>{
     for(let i=0;i<100001;i++) {
       const id=String(i).padStart(6,'0'), status=['complete','reviewing','extracting'][i%3];
-      insert.run(id,'teacher',i===0?'2023一模_100%原卷':`试卷${id}`,status,'2026-10-13T00:00:00Z');
+      insert.run(id,'teacher',i===0?'2023一模_100%原卷':`试卷${id}`,status,'2026-10-13T00:00:00Z','paper');
       question.run(id,status==='complete'?'approved':'pending');
       if(status!=='extracting')run.run(id);
     }
-    insert.run('foreign','other','2025一模','complete','2026-10-14T00:00:00Z');
-    insert.run('removed','teacher','已删除来源','complete','2026-10-14T00:00:00Z');
+    insert.run('foreign','other','2025一模','complete','2026-10-14T00:00:00Z','paper');
+    insert.run('removed','teacher','已删除来源','complete','2026-10-14T00:00:00Z','paper');
     db.prepare("UPDATE documents SET source_removed_at='removed' WHERE id='removed'").run();
   })();
   const start=performance.now();

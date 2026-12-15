@@ -1,3 +1,11 @@
+import { normalizeFigureSpec } from "./figure-vector";
+
+/** 图的重绘参数（没有或损坏时返回 null，调用方回退到原图） */
+function parseFigureVector(value?: string | null) {
+  if (!value) return null;
+  try { return normalizeFigureSpec(JSON.parse(value)); } catch { return null; }
+}
+
 import { isWordDocument } from "./word-mime";
 import { loadWordSummary } from "./word-report";
 import { questionUsage, recentUseClause } from "./question-usage";
@@ -64,6 +72,8 @@ type AssetRow = {
   label: string;
   sourceKey: string | null;
   cropKey: string | null;
+  vectorJson?: string | null;
+  generatedKind?: string | null;
   bboxJson: string;
   pageNumber: number | null;
   pageStorageKey: string | null;
@@ -98,7 +108,7 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
   const usage = ownerId ? questionUsage(sqlite, ownerId, ids) : undefined;
   const assets = sqlite.prepare(
     `SELECT a.id, a.question_id AS questionId, a.kind, a.role, a.label, a.source_key AS sourceKey,
-            a.crop_key AS cropKey, a.bbox_json AS bboxJson, p.page_number AS pageNumber,
+            a.crop_key AS cropKey, a.bbox_json AS bboxJson, a.vector_json AS vectorJson, a.generated_kind AS generatedKind, p.page_number AS pageNumber,
             p.storage_key AS pageStorageKey, p.width AS pageWidth, p.height AS pageHeight
        FROM question_assets a
        LEFT JOIN pages p ON p.id = a.page_id
@@ -131,8 +141,10 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
         sourceKey: asset.sourceKey ?? asset.pageStorageKey,
         cropKey: asset.cropKey,
         url: fileUrl(asset.cropKey),
-        width: asset.pageWidth ? Math.max(1, Math.round(asset.pageWidth * bbox.width / 100)) : undefined,
-        height: asset.pageHeight ? Math.max(1, Math.round(asset.pageHeight * bbox.height / 100)) : undefined,
+        vector: parseFigureVector(asset.vectorJson),
+        generatedKind: asset.generatedKind === "vector" ? "vector" : asset.generatedKind === "crop" ? "crop" : asset.generatedKind === "jsxgraph" ? "jsxgraph" : asset.generatedKind === "sculta" ? "sculta" : null,
+        width: asset.generatedKind ? undefined : asset.pageWidth ? Math.max(1, Math.round(asset.pageWidth * bbox.width / 100)) : undefined,
+        height: asset.generatedKind ? undefined : asset.pageHeight ? Math.max(1, Math.round(asset.pageHeight * bbox.height / 100)) : undefined,
       };
     });
     const questionRegions = regions.filter((region) => region.questionId === row.id).map((region) => ({
@@ -277,8 +289,48 @@ export async function getReviewData(documentId: string, ownerId: string) {
       failedPageCount: reviewPages.filter((page) => page.extractionStatus === "failed").length,
     } satisfies ReviewDocument,
     pages: reviewPages,
+    // 同一套里的解析文档页面：审核时要对照原始解析核对，也要在上面框选重新识别。
+    answerPages: await loadAnswerPages(sqlite, documentId),
     questions: await hydrateQuestions(questionRows),
   };
+}
+
+/**
+ * 取出本套解析文档的页面（含「这份是不是解析」的信息）。
+ *
+ * 解析文档现在不再删除，审核页要能把它和原卷页一起列出来供切换、框选。
+ * 返回结构统一成 {documentId, documentName, pages}，前端按文档分组显示。
+ */
+async function loadAnswerPages(
+  sqlite: ReturnType<typeof getSqlite>,
+  paperDocumentId: string,
+) {
+  const answerDocs = sqlite.prepare(
+    `SELECT id, name FROM documents
+      WHERE paper_set_id = (SELECT paper_set_id FROM documents WHERE id = ?)
+        AND id <> ?
+        AND COALESCE(source_role, 'paper') = 'answer'
+        AND source_removed_at IS NULL
+      ORDER BY created_at`,
+  ).all(paperDocumentId, paperDocumentId) as Array<{ id: string; name: string }>;
+
+  return answerDocs.map((doc) => {
+    const rows = sqlite.prepare(
+      `SELECT p.id, p.page_number AS pageNumber, p.storage_key AS storageKey, p.width, p.height
+         FROM pages p WHERE p.document_id = ? ORDER BY p.page_number`,
+    ).all(doc.id) as Array<{ id: string; pageNumber: number; storageKey: string; width: number; height: number }>;
+    return {
+      documentId: doc.id,
+      documentName: doc.name,
+      pages: rows.map((page) => ({
+        id: page.id,
+        pageNumber: page.pageNumber,
+        imageUrl: fileUrl(page.storageKey)!,
+        width: page.width,
+        height: page.height,
+      })).filter((page) => Boolean(page.imageUrl)),
+    };
+  });
 }
 
 export async function getApprovedQuestions(ownerId: string, ids?: string[], scope?: EducationScope) {
@@ -467,7 +519,7 @@ export async function getDocuments(ownerId: string, documentIds?: string[]): Pro
   const rows = getSqlite().prepare(
     `SELECT d.id, d.name, COALESCE(d.subject, '未设置学科') AS subject,
             COALESCE(d.grade, '未设置年级') AS grade, d.page_count AS pageCount,
-            d.status, d.created_at AS createdAt, COUNT(q.id) AS questionCount,
+            d.status, COALESCE(d.source_role,'paper') AS sourceRole, d.created_at AS createdAt, COUNT(q.id) AS questionCount,
             COALESCE(SUM(CASE WHEN q.status = 'approved' THEN 1 ELSE 0 END), 0) AS approvedCount,
             (SELECT COUNT(DISTINCT r.page_number) FROM extraction_runs r WHERE r.document_id = d.id AND r.status = 'complete') AS completedPageCount,
             (SELECT COUNT(DISTINCT r.page_number) FROM extraction_runs r WHERE r.document_id = d.id AND r.status = 'failed') AS failedPageCount,

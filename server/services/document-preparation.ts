@@ -2,6 +2,7 @@ import { getSqlite, sqliteTransaction } from "../../db";
 import { ensureDatabase } from "../../db/bootstrap";
 import { getFile } from "../../lib/file-storage";
 import { enqueueDocumentExtraction } from "../../lib/extraction-queue";
+import { autoAlignSetForDocument } from "../../lib/set-recognition";
 import { ModelConfigurationError, resolveModelProfile } from "../../lib/model-profiles";
 import { now } from "../../lib/server";
 import { readProcessorEvents } from "../contracts/processor";
@@ -13,6 +14,8 @@ import { prepareWordDocument, WordImportError } from "../../lib/word-import";
 const leaseMs = Math.max(3000, Number(process.env.JIANTI_PREPARATION_LEASE_MS) || 90000);
 type Preparation = { document_id: string; owner_id: string; profile_id: string | null; attempt: number; lease_owner: string; original_key: string; mime_type: string | null };
 let running = false;
+// 只提示一次，避免每秒刷屏
+let warnedMissingProcessor = false;
 class PreparationFailure extends Error {
   constructor(message: string, readonly retryable: boolean) { super(message); }
 }
@@ -132,6 +135,13 @@ async function processPreparation(job: Preparation) {
         .run(now(), job.document_id, job.lease_owner);
       if (!modelReady) sqlite.prepare("UPDATE documents SET status='awaiting_model', error=NULL, updated_at=? WHERE id=? AND owner_id=?").run(now(), job.document_id, job.owner_id);
     };
+    // 所有文档一律出题，不再按 source_role 分流。
+    //
+    // 以前「解析」文档只分页、不识题，理由是「题目都在原卷上」。但这样一来：
+    //   · 解析文件本身的质量完全没被利用（很多全解析写得比原卷还完整）；
+    //   · 谁是原卷、谁是解析只能在导入时靠文件名猜，猜错一路错到底。
+    // 现在统一出题，识别完成后由「按套识别」用答案密度判断角色，
+    // 解析文档识别出的题目只作为答案来源，不额外占用题库条目。
     if (modelReady) await enqueueDocumentExtraction({ ownerId: job.owner_id, documentId: job.document_id, profileId: job.profile_id ?? undefined, retry: true, commit });
     else sqliteTransaction(commit);
   } catch (error) {
@@ -148,12 +158,27 @@ async function processPreparation(job: Preparation) {
 }
 
 export async function kickDocumentPreparation() {
-  if (running || !processorConfigured()) return;
+  if (running) return;
+  // 未配置处理服务时不能静默跳过：队列里的任务会永远卡着，看日志也不知道为什么。
+  if (!processorConfigured()) {
+    if (!warnedMissingProcessor) {
+      warnedMissingProcessor = true;
+      try {
+        const waiting = getSqlite().prepare("SELECT COUNT(*) AS count FROM document_preparations WHERE status IN ('queued','retry_wait')").get() as { count: number };
+        if (waiting.count > 0) console.error(`[preparation] 未配置文档处理服务，${waiting.count} 个分页任务无法执行（需设置 JIANTI_DOCUMENT_PROCESSOR_URL）`);
+      } catch {}
+    }
+    return;
+  }
   running = true;
   try {
     await ensureDatabase();
     const job = sqliteTransaction(sqlite => {
       const timestamp = now();
+      // 文档已软删（对齐完成后的解析文档）的分页任务没有意义，直接清掉，
+      // 否则它们会一直躺在队列里，既占位又容易让人误以为「队列卡住了」。
+      sqlite.prepare(`DELETE FROM document_preparations WHERE status IN ('queued','retry_wait','failed')
+        AND document_id IN (SELECT id FROM documents WHERE source_removed_at IS NOT NULL)`).run();
       sqlite.prepare(`UPDATE document_preparations SET status='retry_wait', next_attempt_at=?, lease_owner=NULL,
         lease_expires_at=NULL, last_error='工作进程中断，等待恢复' WHERE status='processing' AND lease_expires_at<=?`).run(timestamp, timestamp);
       const candidate = sqlite.prepare(`SELECT p.*, d.original_key, d.mime_type FROM document_preparations p JOIN documents d ON d.id=p.document_id

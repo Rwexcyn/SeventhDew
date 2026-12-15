@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  BookMarked,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -373,6 +374,25 @@ export function QuestionBank({
       setDeleteError(error instanceof Error ? error.message : "题目删除失败");
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function markSelectedAsWrong() {
+    if (library !== "personal" || !selected.length || selectionBusy) return;
+    const ids = selected.map((question) => question.id);
+    setDeleteError("");
+    try {
+      const response = await fetch("/api/questions/wrong-mark", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids, marked: true }),
+      });
+      const result = await response.json().catch(() => ({})) as { changed?: number; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "标记错题失败");
+      setNotice(`已把 ${result.changed ?? ids.length} 道题加入错题本`);
+      setSelectedQuestions([]);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "标记错题失败");
     }
   }
 
@@ -750,6 +770,7 @@ export function QuestionBank({
               <button className="btn btn-primary" disabled={selectionBusy || !basket.ready} onClick={() => { if (basket.add(selected)) { setNotice(`已将 ${selected.length} 道题加入选题篮`); setSelectedQuestions([]); } }}><ShoppingBasket size={15} />批量加入选题篮</button>
               <a className="btn" href={`/api/exports/questions${exportIds}format=package`}><Download size={14} />导出所选</a>
               <label>移动到<select aria-label="批量移动题目" disabled={selectionBusy} value="" onChange={event => { if (event.target.value) void moveQuestions(event.target.value === "unfiled" ? null : event.target.value); }}><option value="" disabled>选择文件夹</option><option value="unfiled">未分文件夹</option>{bankFolders.map(folder => <option key={folder.id} value={folder.id}>{folderTrail(folder.id).map(item => item.name).join(" / ")}</option>)}</select></label>
+              <button className="btn" disabled={selectionBusy} onClick={() => void markSelectedAsWrong()}><BookMarked size={14} />标记为错题</button>
               <button className="btn resource-danger" disabled={selectionBusy} onClick={() => void deleteSelectedQuestions()}><Trash2 size={14} />{deleting ? "删除中…" : "删除所选题目"}</button>
               <button className="btn" disabled={deleting || moving} onClick={() => setSelectedQuestions([])}>取消选择</button>
               {moving && <span role="status">移动中…</span>}

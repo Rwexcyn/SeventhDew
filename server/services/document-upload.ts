@@ -12,10 +12,30 @@ import { enqueueDocumentPreparation, processorConfigured } from "./document-prep
 import { uploadMetadataSchema } from "../../lib/api-contracts";
 import { DOC_MIME, DOCX_MIME, MAX_WORD_BYTES } from "../../lib/word-mime";
 import { nameImportedDocument } from "./document-naming";
+import { randomUUID } from "node:crypto";
+import { paperSetName, paperTitleKey, yearFromTitle } from "../../lib/paper-pairing";
 
 
 const maxOriginalBytes = 100 * 1024 * 1024;
 const acceptedExtensions = [".pdf", ".docx", ".doc"];
+
+/**
+ * 按年份找（没有则建）文件夹，返回 folder id。年份文件夹统一挂在根（parent_id IS NULL）。
+ * 必须按「科目 + 学段」查找/创建：以前写死 middle，导致高中原卷落进初中的年份文件夹，
+ * 高中范围下看不到文件夹、也移不进去（2026-12-09 修复）。
+ */
+function resolveYearFolder(ownerId: string, folderName: string, subject: string, stage: string): string {
+  const existing = getSqlite().prepare(
+    "SELECT id FROM paper_folders WHERE owner_id = ? AND parent_id IS NULL AND name = ? COLLATE NOCASE AND subject = ? AND stage = ? LIMIT 1",
+  ).get(ownerId, folderName, subject || "数学", stage) as { id: string } | undefined;
+  if (existing) return existing.id;
+  const id = randomUUID();
+  const timestamp = now();
+  getSqlite().prepare(
+    "INSERT INTO paper_folders (id, owner_id, parent_id, name, created_at, updated_at, subject, stage) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)",
+  ).run(id, ownerId, folderName, timestamp, timestamp, subject || "数学", stage);
+  return id;
+}
 
 function hex(bytes: ArrayBuffer) {
   return Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, "0")).join("");
@@ -24,8 +44,13 @@ function hex(bytes: ArrayBuffer) {
 
 export async function uploadDocument(ownerId: string, form: FormData, targetScope?: EducationScope) {
   await ensureDatabase();
-  const file = form.get("file");
-  if (!(file instanceof File)) return result({ error: "缺少文件" }, { status: 400 });
+  const raw = form.get("file");
+  if (!(raw instanceof File)) return result({ error: "缺少文件" }, { status: 400 });
+  // 浏览器「选择文件夹」上传时，文件名可能带着目录前缀（形如「文件夹/试卷.docx」）。
+  // 这里统一剥成纯文件名：否则会存成奇怪的名字、扩展名也可能被截坏，
+  // 后面的卷名归一化、原卷/解析配对都会跟着出错。
+  const baseName = raw.name.split(/[\\/]/).pop()?.trim() || raw.name;
+  const file = baseName === raw.name ? raw : new File([raw], baseName, { type: raw.type, lastModified: raw.lastModified });
   const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
   if (!acceptedExtensions.includes(extension)) return result({ error: "请选择 PDF 或 Word（.docx / .doc）试卷" }, { status: 415 });
   const isLegacyWord = extension === ".doc";
@@ -75,6 +100,17 @@ export async function uploadDocument(ownerId: string, form: FormData, targetScop
   // It must not hijack a later upload of the same PDF; that upload gets a new document.
   const existing = findReusableDocument(getSqlite(), ownerId, checksum, scope);
   if (existing) {
+    // 内容相同就复用已有文档（不重复消耗识别算力）。套名/归入套仍按本次意愿更新；
+    // 角色不再由上传界面指定，统一等套内识别完成后按内容判断。
+    const reuseSetLabel = String(form.get("paperSetName") ?? "").trim().slice(0, 120);
+    const reuseSetId = reuseSetLabel
+      ? (getSqlite().prepare("SELECT id FROM paper_sets WHERE owner_id = ? AND name = ? LIMIT 1").get(ownerId, reuseSetLabel) as { id: string } | undefined)?.id ?? null
+      : null;
+    if (reuseSetId) {
+      getSqlite().prepare(
+        "UPDATE documents SET paper_set_id = COALESCE(?, paper_set_id), updated_at = ? WHERE id = ? AND owner_id = ?",
+      ).run(reuseSetId, now(), existing.id, ownerId);
+    }
     if (pageCount === 0) {
       const preparation = await prepareExisting(existing.id, existing.status);
       if (preparation && preparation.status >= 400) return preparation;
@@ -140,6 +176,82 @@ export async function uploadDocument(ownerId: string, form: FormData, targetScop
     throw error;
   }
   const naming = await nameImportedDocument(ownerId, id, file.name);
+  // 角色不再按文件名判断。
+  //
+  // 以前靠文件名里的「答案/解析」字样决定谁是原卷、谁是解析，问题是：
+  //   · 文件名叫「XX全解析」但其实有完整题目，识别出来反而没被当原卷；
+  //   · 「答案」「参考答案」「小题解析」写法五花八门，词典永远不全；
+  //   · 名字写错一次，整条链路都跟着错。
+  // 现在一律先当「未定」，等套内所有文件都识别完，再用「答案密度」判断
+  // 哪份最适合提供答案（见 lib/set-recognition.ts 的 answernessOfDocument）。
+  //
+  // 上传阶段不再判角色：所有文档一律先当原卷，等套内识别完成后由 set-recognition
+  // 按「答案密度」决定谁是解析。两种导入方式（手动组队 / 文件夹）都走这条链路。
+  const setLabel = String(form.get("paperSetName") ?? "").trim().slice(0, 120);
+  const rawSetMode = String(form.get("paperSetMode") ?? "").trim();
+  const importMode = (rawSetMode === "folder" || rawSetMode === "declared") ? "folder" : null;
+  // 组队信息落库：同名的套复用，否则新建；再把这份文档挂进套里
+  let paperSetId: string | null = null;
+  // 直接用选定的套（"归入已有套"），优先级高于按套名新建
+  const chosenSetId = String(form.get("paperSetId") ?? "").trim();
+  if (chosenSetId) {
+    const owned = getSqlite().prepare("SELECT id FROM paper_sets WHERE id = ? AND owner_id = ? LIMIT 1").get(chosenSetId, ownerId) as { id: string } | undefined;
+    if (owned) {
+      paperSetId = owned.id;
+      if (importMode === "folder") {
+        getSqlite().prepare("UPDATE paper_sets SET import_mode = 'folder', updated_at = ? WHERE id = ? AND owner_id = ?").run(now(), owned.id, ownerId);
+      }
+    }
+  }
+  if (!paperSetId && setLabel) {
+    const existing = getSqlite().prepare(
+      "SELECT id FROM paper_sets WHERE owner_id = ? AND name = ? LIMIT 1",
+    ).get(ownerId, setLabel) as { id: string } | undefined;
+    paperSetId = existing?.id ?? randomUUID();
+    // 即使套名是用户手填/前端预填的，也要按年份落到文件夹里（无年份归「未分年份」）
+    const labelYear = yearFromTitle(setLabel) ?? yearFromTitle(naming.name || file.name);
+    const labelFolder = resolveYearFolder(ownerId, labelYear ?? "未分年份", metadata.subject as string, stageFromGrade(metadata.grade as string));
+    if (!existing) {
+      getSqlite().prepare(
+        "INSERT INTO paper_sets (id, owner_id, name, subject, grade, folder_id, import_mode, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      ).run(paperSetId, ownerId, setLabel, (metadata.subject as string) || null, (metadata.grade as string) || null, labelFolder, importMode ?? "auto", now(), now());
+    } else {
+      getSqlite().prepare(
+        "UPDATE paper_sets SET folder_id = COALESCE(folder_id, ?), import_mode = CASE WHEN ? = 'folder' THEN 'folder' ELSE import_mode END, updated_at = ? WHERE id = ? AND owner_id = ?",
+      ).run(labelFolder, importMode, now(), existing.id, ownerId);
+    }
+  }
+  // 标题自动分组：没手动指定套时，按标题归一化 key 自动挂到同名套（或新建套）。
+  // 这样「原卷」和「解析」即使分开导入，也会落到同一个套里。
+  // 同时按标题年份自动分文件夹（如「2026」→ 2026 文件夹；无年份 → 未分年份）。
+  if (!paperSetId) {
+    const autoSetName = paperSetName(naming.name || file.name);
+    const autoKey = paperTitleKey(naming.name || file.name);
+    const candidates = getSqlite().prepare(
+      "SELECT id, name FROM paper_sets WHERE owner_id = ? ORDER BY created_at DESC LIMIT 200",
+    ).all(ownerId) as Array<{ id: string; name: string }>;
+    const matched = candidates.find((set) => paperTitleKey(set.name) === autoKey);
+    // 按年份找/建文件夹
+    const year = yearFromTitle(naming.name || file.name);
+    const folderName = year ?? "未分年份";
+    const folder = resolveYearFolder(ownerId, folderName, metadata.subject as string, stageFromGrade(metadata.grade as string));
+    if (matched) {
+      paperSetId = matched.id;
+      // 补 folder_id（历史套可能没分文件夹）
+      getSqlite().prepare("UPDATE paper_sets SET folder_id = COALESCE(folder_id, ?) WHERE id = ? AND owner_id = ?").run(folder, matched.id, ownerId);
+    } else {
+      paperSetId = randomUUID();
+      getSqlite().prepare(
+        "INSERT INTO paper_sets (id, owner_id, name, subject, grade, folder_id, import_mode, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      ).run(paperSetId, ownerId, autoSetName.slice(0, 120), (metadata.subject as string) || null, (metadata.grade as string) || null, folder, importMode ?? "auto", now(), now());
+    }
+  }
+
+  getSqlite().prepare("UPDATE documents SET source_role = 'paper', paired_document_id = NULL, paper_set_id = COALESCE(?, paper_set_id) WHERE id = ? AND owner_id = ?")
+    .run(paperSetId, id, ownerId);
+
+  // 不再做「新原卷认领旧解析」：角色不再由文件名决定，谁是原卷要等套内全部识别完
+  // 由 answerness 评分给出。配对关系统一由「按套识别」建立。
   getSqlite().prepare("UPDATE documents SET name=?,updated_at=? WHERE id=? AND owner_id=? AND name=?")
     .run(naming.name, now(), id, ownerId, file.name);
   const preparation = await prepareExisting(id, "uploading");

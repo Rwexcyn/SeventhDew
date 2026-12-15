@@ -18,7 +18,7 @@ function database() {
     CREATE TABLE documents (
       id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, original_key TEXT,
       page_count INTEGER NOT NULL, status TEXT NOT NULL, checksum TEXT,
-      source_removed_at TEXT, created_at TEXT NOT NULL
+      source_removed_at TEXT, created_at TEXT NOT NULL, source_role TEXT DEFAULT 'paper'
     );
   `);
   return sqlite;
@@ -26,7 +26,7 @@ function database() {
 
 test("删除过来源的试卷不会阻止相同 PDF 重新上传", () => {
   const sqlite = database();
-  sqlite.prepare("INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+  sqlite.prepare("INSERT INTO documents (id, owner_id, original_key, page_count, status, checksum, source_removed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run("deleted", "teacher", null, 21, "reviewing", "same-pdf", "2026-08-17", "before");
 
   assert.equal(findReusableDocument(sqlite, "teacher", "same-pdf"), undefined);
@@ -35,7 +35,7 @@ test("删除过来源的试卷不会阻止相同 PDF 重新上传", () => {
 
 test("来源仍存在的相同 PDF 继续复用现有试卷", () => {
   const sqlite = database();
-  sqlite.prepare("INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+  sqlite.prepare("INSERT INTO documents (id, owner_id, original_key, page_count, status, checksum, source_removed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run("active", "teacher", "active.pdf", 21, "extracting", "same-pdf", null, "after");
 
   assert.deepEqual(findReusableDocument(sqlite, "teacher", "same-pdf"), {
@@ -43,13 +43,14 @@ test("来源仍存在的相同 PDF 继续复用现有试卷", () => {
     originalKey: "active.pdf",
     pageCount: 21,
     status: "extracting",
+    sourceRole: "paper",
   });
   sqlite.close();
 });
 
 test("存在历史软删除记录时优先复用当前有效记录", () => {
   const sqlite = database();
-  const insert = sqlite.prepare("INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const insert = sqlite.prepare("INSERT INTO documents (id, owner_id, original_key, page_count, status, checksum, source_removed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   insert.run("deleted", "teacher", null, 21, "reviewing", "same-pdf", "2026-08-17", "before");
   insert.run("active", "teacher", "active.pdf", 21, "complete", "same-pdf", null, "after");
 
@@ -60,7 +61,7 @@ test("存在历史软删除记录时优先复用当前有效记录", () => {
 test("同一 PDF 仅在相同学科和学段中去重", () => {
   const sqlite = database();
   sqlite.exec("ALTER TABLE documents ADD COLUMN subject TEXT; ALTER TABLE documents ADD COLUMN grade TEXT");
-  const insert = sqlite.prepare("INSERT INTO documents VALUES (?, 'teacher', 'paper.pdf', 1, 'complete', 'same-pdf', NULL, 'now', ?, ?)");
+  const insert = sqlite.prepare("INSERT INTO documents (id, owner_id, original_key, page_count, status, checksum, source_removed_at, created_at, subject, grade) VALUES (?, 'teacher', 'paper.pdf', 1, 'complete', 'same-pdf', NULL, 'now', ?, ?)");
   insert.run("middle-math", "数学", "九年级");
   insert.run("high-math", "数学", "高三");
   assert.equal(findReusableDocument(sqlite, "teacher", "same-pdf", {subject:"数学",stage:"middle"})?.id, "middle-math");

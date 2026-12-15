@@ -6,10 +6,10 @@ import { builtInTeachingSkill, skillGrades, validateSkillScope, validateSkillCon
 import { parseSkillRecognition, parseSkillReview } from "../lib/teaching-skill-validation.ts";
 import { teachingSkillSchemaSql, ownedSkill, approveSkillTrial, activateTeachingSkill } from "../lib/teaching-skill-store.ts";
 
-test("120 个年级学科 Skill 均可查看、内容有差异且拒绝无效范围", () => {
+test("每个年级学科都有 Skill 且内容有差异、拒绝无效范围", () => {
   const content = subjects.flatMap(subject => skillGrades.map(grade => builtInTeachingSkill(subject, grade)));
-  assert.equal(content.length, 120);
-  assert.equal(new Set(content).size, 120);
+  assert.equal(content.length, subjects.length * skillGrades.length);
+  assert.equal(new Set(content).size, subjects.length * skillGrades.length);
   assert.ok(content.every(value => value.startsWith("---\nname:") && value.includes("## 年级差异") && value.includes("## 学科差异")));
   assert.throws(() => validateSkillScope("__proto__", "九年级"));
   assert.throws(() => validateSkillScope("数学", "初中"));

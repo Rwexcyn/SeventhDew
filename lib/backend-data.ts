@@ -4,6 +4,7 @@ import { backendUrl } from "./backend-client";
 import type * as Questions from "./question-repository";
 import type * as School from "./school-workflow";
 import type * as PaperLibrary from "./paper-library";
+import type * as WorkbenchSets from "./workbench-sets";
 import type * as PaperTemplates from "./paper-template-repository";
 import { z } from "zod";
 
@@ -31,6 +32,7 @@ export const getApprovedQuestions = (ownerId: string, ids?: string[]): ReturnTyp
 export const getPaperData = (id: string, ownerId: string): ReturnType<typeof Questions.getPaperData> => query("paper", ownerId, { id });
 export const getUploadedPaperData = (id: string, ownerId: string): ReturnType<typeof Questions.getUploadedPaperData> => query("uploaded-paper", ownerId, { id });
 export const getPaperLibrary = (ownerId: string): ReturnType<typeof PaperLibrary.getPaperLibrary> => query("paper-library", ownerId);
+export const getWorkbenchSets = (ownerId: string): ReturnType<typeof WorkbenchSets.getWorkbenchSets> => query("workbench-sets", ownerId);
 export const getPaperTemplates = (...args: Parameters<typeof PaperTemplates.getPaperTemplates>): ReturnType<typeof PaperTemplates.getPaperTemplates> => query("paper-templates", args[0], { subject: args[1], stage: args[2] });
 export const getTeacherMode = (ownerId: string): ReturnType<typeof School.getTeacherMode> => query("teacher-mode", ownerId);
 export const listTeachingClasses = (ownerId: string): ReturnType<typeof School.listTeachingClasses> => query("classes", ownerId);

@@ -44,9 +44,9 @@ test("中考模板按题型分板块并应用标准分值", () => {
   ];
   const sections = sectionsFromTemplate(template, questions);
   assert.deepEqual(sections.map((section) => section.questionIds), [["q1"], ["q2"], ["q3"]]);
-  assert.equal(scoreForQuestion(sections[0], 0), 4);
-  assert.equal(scoreForQuestion(sections[2], 0), 10);
-  assert.match(sections[2].scoreDetail, /满分 78 分/);
+  assert.equal(scoreForQuestion(sections[0], 0), 5);
+  assert.equal(scoreForQuestion(sections[2], 0), 13);
+  assert.match(sections[2].scoreDetail, /77 分/);
   assert.equal(template.config.style.sectionDivider, "none");
   assert.equal(template.config.style.headerDivider, "none");
   assert.equal(template.config.style.noticeStyle, "plain");

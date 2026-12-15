@@ -9,7 +9,8 @@ import type { TeachingClassRecord } from "../lib/school-workflow";
 
 export function AssignmentCreator({ classes, papers, initialPaperId }: { classes: TeachingClassRecord[]; papers: PaperLibraryRecord[]; initialPaperId: string | null }) {
   const router = useRouter();
-  const availablePapers = papers.filter((paper) => paper.questionCount > 0);
+  // 作业只能引用组卷作品（papers 表）；试卷库里的原卷套是 documents，不能直接布置。
+  const availablePapers = papers.filter((paper) => paper.kind === "assembled" && paper.questionCount > 0);
   const initialPaper = availablePapers.find((paper) => paper.id === initialPaperId) ?? availablePapers[0];
   const [paperId, setPaperId] = useState(initialPaper?.id ?? "");
   const [title, setTitle] = useState(initialPaper?.title ?? "");

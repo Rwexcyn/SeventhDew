@@ -82,20 +82,30 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
   }
   const primaryRegion = preparedRegions[0] ?? { page: payload.page, bbox: safeBox(payload.bbox) };
   const previousAssets = sqlite.prepare(
-    "SELECT id, crop_key AS cropKey FROM question_assets WHERE question_id = ?",
-  ).all(questionId) as Array<{ id: string; cropKey: string | null }>;
+    `SELECT id, page_id AS pageId, source_key AS sourceKey, crop_key AS cropKey,
+            generated_kind AS generatedKind
+       FROM question_assets WHERE question_id = ?`,
+  ).all(questionId) as Array<{ id: string; pageId: string | null; sourceKey: string | null; cropKey: string | null; generatedKind: string | null }>;
 
   const preparedAssets: Array<{
     asset: Question["assets"][number];
     box: BoundingBox;
-    pageId: string;
+    pageId: string | null;
     sourceKey: string;
     cropKey: string;
     position: number;
+    generatedKind?: string | null;
   }> = [];
   try {
     for (const [position, asset] of payload.assets.entries()) {
       const box = safeBox(asset.bbox);
+      // 3D 生成图不是原卷裁切：保留已生成的 PNG 与脚本，不能按页码重新裁。
+      const generated = previousAssets.find((candidate) => candidate.id === asset.id && candidate.generatedKind);
+      if (generated?.cropKey) {
+        preparedAssets.push({ asset, box, pageId: null, sourceKey: generated.sourceKey ?? generated.cropKey,
+          cropKey: generated.cropKey, position, generatedKind: generated.generatedKind });
+        continue;
+      }
       const page = sqlite.prepare(
         `SELECT id, storage_key AS storageKey FROM pages WHERE document_id = ? AND page_number = ?`,
       ).get(ownedQuestion.documentId, asset.page) as { id: string; storageKey: string } | undefined;
@@ -111,7 +121,7 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
       const cropBytes = await image.extract({ left, top, width, height }).jpeg({ quality: 92, mozjpeg: true }).toBuffer();
       const cropKey = `documents/${ownedQuestion.documentId}/crops/${questionId}/${asset.id}-${crypto.randomUUID()}.jpg`;
       await putFile(cropKey, cropBytes);
-      preparedAssets.push({ asset, box, pageId: page.id, sourceKey: page.storageKey, cropKey, position });
+      preparedAssets.push({ asset, box, pageId: page.id, sourceKey: page.storageKey, cropKey, position, generatedKind: null });
     }
   } catch (error) {
     await Promise.allSettled(preparedAssets.map((prepared) => deleteFile(prepared.cropKey)));
@@ -205,15 +215,16 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
       for (const prepared of preparedAssets) {
         transaction.prepare(
           `INSERT INTO question_assets
-            (id, question_id, page_id, kind, role, label, source_key, crop_key, bbox_json, position, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, question_id, page_id, kind, role, label, source_key, crop_key, bbox_json, position, created_at, generated_kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET page_id = excluded.page_id, kind = excluded.kind,
              role = excluded.role, label = excluded.label, source_key = excluded.source_key, crop_key = excluded.crop_key,
-             bbox_json = excluded.bbox_json, position = excluded.position`,
+             bbox_json = excluded.bbox_json, position = excluded.position, generated_kind = excluded.generated_kind`,
         ).run(
           prepared.asset.id, questionId, prepared.pageId, prepared.asset.kind,
           prepared.asset.role === "answer" ? "answer" : "question", prepared.asset.label,
           prepared.sourceKey, prepared.cropKey, JSON.stringify(prepared.box), prepared.position, timestamp,
+          prepared.generatedKind ?? null,
         );
       }
       if (preparedAssets.length) {

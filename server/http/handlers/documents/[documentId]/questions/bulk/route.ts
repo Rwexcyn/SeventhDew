@@ -10,19 +10,20 @@ export async function POST(request: Request, context: { params: Promise<{ docume
   const { documentId } = await context.params;
   const ownerId = requestOwner(request);
   const payload = await request.json().catch(() => ({})) as {
-    action?: "approve_without_review" | "remove_all_from_bank";
+    action?: "approve_without_review" | "approve_with_answers" | "remove_all_from_bank";
   };
-  if (!new Set(["approve_without_review", "remove_all_from_bank"]).has(payload.action ?? "")) {
+  if (!new Set(["approve_without_review", "approve_with_answers", "remove_all_from_bank"]).has(payload.action ?? "")) {
     return Response.json({ error: "批量操作无效" }, { status: 400 });
   }
   const timestamp = now();
+  const isApproveAction = payload.action === "approve_without_review" || payload.action === "approve_with_answers";
   const outcome = sqliteTransaction((transaction) => {
     const document = transaction.prepare(
       `SELECT id, source_removed_at AS sourceRemovedAt FROM documents WHERE id = ? AND owner_id = ?`,
     ).get(documentId, ownerId) as { id: string; sourceRemovedAt: string | null } | undefined;
     if (!document) return { error: "试卷不存在", statusCode: 404 } as const;
     if (document.sourceRemovedAt) return { error: "原试卷已删除，题目无法再修改", statusCode: 409 } as const;
-    if (payload.action === "approve_without_review") {
+    if (isApproveAction) {
       const integrity = getDocumentIntegrity(transaction, documentId)!;
       if (!integrity.reviewReady) return { error: integrityError(integrity), statusCode: 409 } as const;
     }
@@ -31,20 +32,28 @@ export async function POST(request: Request, context: { params: Promise<{ docume
           `UPDATE questions SET status = 'approved', needs_human_review = 0, updated_at = ?
             WHERE document_id = ? AND status <> 'approved' AND (? = 1 OR (needs_human_review = 0 AND status = 'pending'))`,
         ).run(timestamp, documentId, automaticAiReviewEnabled(ownerId) ? 0 : 1)
-      : transaction.prepare(
-          `UPDATE questions SET status = 'pending', updated_at = ?
-            WHERE document_id = ? AND status = 'approved'`,
-        ).run(timestamp, documentId);
+      : payload.action === "approve_with_answers"
+        ? transaction.prepare(
+            `UPDATE questions SET status = 'approved', needs_human_review = 0, updated_at = ?
+              WHERE document_id = ? AND status <> 'approved'
+                AND TRIM(COALESCE(answer, '')) <> ''
+                AND (extraction_issues_json IS NULL OR TRIM(extraction_issues_json) IN ('', '[]'))
+                AND (missing_images_json IS NULL OR TRIM(missing_images_json) IN ('', '[]'))`,
+          ).run(timestamp, documentId)
+        : transaction.prepare(
+            `UPDATE questions SET status = 'pending', updated_at = ?
+              WHERE document_id = ? AND status = 'approved'`,
+          ).run(timestamp, documentId);
     transaction.prepare(
       `UPDATE documents SET status = CASE
-         WHEN ? = 'approve_without_review'
+         WHEN ? = 1
            AND page_count > 0
            AND (SELECT COUNT(*) FROM extraction_runs WHERE document_id = documents.id AND status = 'complete') >= page_count
            AND EXISTS (SELECT 1 FROM questions WHERE document_id = documents.id)
            AND NOT EXISTS (SELECT 1 FROM questions WHERE document_id = documents.id AND status <> 'approved')
          THEN 'complete' ELSE 'reviewing' END,
        updated_at = ? WHERE id = ?`,
-    ).run(payload.action, timestamp, documentId);
+    ).run(isApproveAction ? 1 : 0, timestamp, documentId);
     const counts = transaction.prepare(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,

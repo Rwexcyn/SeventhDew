@@ -4,11 +4,19 @@ export type EducationScope = { subject: string; stage: EducationStage };
 export const defaultEducationScope: EducationScope = { subject: "数学", stage: "middle" };
 export const educationScopeCookie = "teacher-db-scope";
 
+/** 已下线的学段值 → 语义最接近的现存学段（旧 cookie/链接兼容） */
+const legacyStageAlias: Record<string, EducationStage> = { vocational: "high" };
+
 export function normalizeEducationScope(value: { subject?: unknown; stage?: unknown }): EducationScope {
+  const rawStage = typeof value.stage === "string" ? legacyStageAlias[value.stage] ?? value.stage : value.stage;
   return {
     subject: typeof value.subject === "string" && (subjects as readonly string[]).includes(value.subject) ? value.subject : defaultEducationScope.subject,
-    stage: isEducationStage(value.stage) ? value.stage : defaultEducationScope.stage,
+    stage: isEducationStage(rawStage) ? rawStage : defaultEducationScope.stage,
   };
+}
+
+export function hasEducationScopeCookie(cookie: string | null) {
+  return Boolean(cookie?.split(";").some(item => item.trim().startsWith(`${educationScopeCookie}=`)));
 }
 
 export function scopeFromCookieHeader(cookie: string | null): EducationScope {
@@ -25,7 +33,15 @@ export function requestEducationScope(request: Request): EducationScope {
 
 /** Same classification as stageFromGrade, including legacy records without a grade. */
 export function documentStageSql(alias = "d") {
-  return `CASE WHEN ${alias}.grade LIKE '%高%' THEN 'high'
+  // 顺序与 stageFromGrade 保持一致：大学必须先判，
+  // 否则「大一」会被小学规则命中；中职/职高已并入高中阶段。
+  return `CASE
+    WHEN ${alias}.grade LIKE '%大学%' OR ${alias}.grade LIKE '%本科%' OR ${alias}.grade LIKE '%专科%'
+      OR ${alias}.grade LIKE '%高职%' OR ${alias}.grade LIKE '%硕士%' OR ${alias}.grade LIKE '%博士%'
+      OR ${alias}.grade LIKE '%研%' OR ${alias}.grade LIKE '%大_%' THEN 'university'
+    WHEN ${alias}.grade LIKE '%中职%' OR ${alias}.grade LIKE '%职高%' OR ${alias}.grade LIKE '%中专%'
+      OR ${alias}.grade LIKE '%技校%' OR ${alias}.grade LIKE '%职专%' THEN 'high'
+    WHEN ${alias}.grade LIKE '%高%' THEN 'high'
     WHEN ${alias}.grade LIKE '%初%' OR ${alias}.grade LIKE '%中学%' OR ${alias}.grade LIKE '%初中%'
       OR ${alias}.grade LIKE '%七%' OR ${alias}.grade LIKE '%八%' OR ${alias}.grade LIKE '%九%' THEN 'middle'
     WHEN ${alias}.grade LIKE '%小学%' OR ${alias}.grade LIKE '%一%' OR ${alias}.grade LIKE '%二%'

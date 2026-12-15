@@ -1,15 +1,18 @@
-import { scopeFromCookieHeader } from "../lib/education-scope";
+import { resolveInitialEducationScope } from "../lib/education-scope-server";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "katex/dist/katex.min.css";
 import { AppShell } from "../components/AppShell";
 import { RuntimeDiagnostics } from "../components/RuntimeDiagnostics";
 import { getTeacherMode } from "../lib/backend-data";
+import { getBranding } from "../lib/branding";
+import { ensureDatabase } from "../db/bootstrap";
 import "./globals.css";
 import "./resource-management.css";
 import "./workbench.css";
 import "./select-controls.css";
 import "./teacher-workflow.css";
+import "./theme-blue.css";
 import { UndoDeleteProvider } from "../components/UndoDelete";
 
 export const metadata: Metadata = {
@@ -34,10 +37,14 @@ export default async function RootLayout({
 }>) {
   const requestHeaders = await headers();
   const anonymousRemote = process.env.JIANTI_DEPLOYMENT_MODE === "remote" && !requestHeaders.get("authorization") && !requestHeaders.get("cookie")?.includes("jianti-session=");
-  const initialMode = anonymousRemote ? "personal" : await getTeacherMode(requestHeaders.get("oai-authenticated-user-id") ?? "local-demo");
+  const ownerId = requestHeaders.get("oai-authenticated-user-id") ?? "local-demo";
+  const initialMode = anonymousRemote ? "personal" : await getTeacherMode(ownerId);
+  await ensureDatabase();
+  const branding = getBranding(ownerId);
+  const initialScope = resolveInitialEducationScope(ownerId, requestHeaders.get("cookie"));
   return (
     <html lang="zh-CN">
-      <body><RuntimeDiagnostics /><UndoDeleteProvider><AppShell initialMode={initialMode} initialScope={scopeFromCookieHeader(requestHeaders.get("cookie"))}>{children}</AppShell></UndoDeleteProvider></body>
+      <body><RuntimeDiagnostics /><UndoDeleteProvider><AppShell initialMode={initialMode} initialScope={initialScope} branding={branding}>{children}</AppShell></UndoDeleteProvider></body>
     </html>
   );
 }

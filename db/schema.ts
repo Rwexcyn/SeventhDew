@@ -7,6 +7,8 @@ export const documents = sqliteTable("documents", {
   name: text("name").notNull(),
   mimeType: text("mime_type").notNull(),
   sourceKind: text("source_kind").notNull().default("uploaded"),
+  sourceRole: text("source_role").notNull().default("paper"),
+  pairedDocumentId: text("paired_document_id"),
   paperFolderId: text("paper_folder_id").references(() => paperFolders.id, { onDelete: "set null" }),
   originalKey: text("original_key"),
   status: text("status").notNull().default("uploading"),
@@ -106,12 +108,17 @@ export const questions = sqliteTable("questions", {
   variationKind: text("variation_kind"),
   variationReviewStatus: text("variation_review_status"),
   variationReviewJson: text("variation_review_json"),
+  contentHash: text("content_hash"),
+  similarGroupId: text("similar_group_id"),
+  markedWrong: integer("marked_wrong").notNull().default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (table) => [
   index("questions_document_page_idx").on(table.documentId, table.pageNumber),
   index("questions_type_status_idx").on(table.type, table.status),
   index("questions_folder_idx").on(table.folderId, table.updatedAt),
+  index("questions_content_hash_idx").on(table.contentHash),
+  index("questions_marked_wrong_idx").on(table.markedWrong),
   index("questions_parent_idx").on(table.parentQuestionId),
   uniqueIndex("questions_document_number_idx").on(table.documentId, table.number),
 ]);
@@ -180,6 +187,9 @@ export const assets = sqliteTable("question_assets", {
   cropKey: text("crop_key"),
   bboxJson: text("bbox_json").notNull(),
   position: integer("position").notNull().default(0),
+  vectorJson: text("vector_json"),
+  vectorStatus: text("vector_status").notNull().default("none"),
+  vectorUpdatedAt: text("vector_updated_at"),
   createdAt: text("created_at").notNull(),
 }, (table) => [index("assets_question_idx").on(table.questionId)]);
 

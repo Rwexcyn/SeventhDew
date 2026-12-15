@@ -17,7 +17,7 @@ export function WorkbenchOverview({ stats, speed, onSelect }: {
       <span className="wb-metric-value">{value.toLocaleString("zh-CN")}<small>{unit}</small></span>
       {group === "preprocessing" && <span className="wb-metric-speed" aria-label="AI 处理速度"
         title={speed ? `最近 ${Number(speed.windowSeconds.toFixed(1))} 秒新增完成识别 ${speed.completedQuestions} 题；起步按实际经过时间估算，最长取近 10 秒。不计人工审核、导入和重复识别。每 2 秒更新。` : "正在获取运行数据"}>
-        <span>AI 处理速度</span><strong>{speed ? `≈ ${speed.questionsPerSecond.toFixed(2)} 题/s` : "— 题/s"}</strong>
+        <span>AI 处理速度</span><strong>{speed ? speed.completedQuestions > 0 ? `≈ ${speed.questionsPerSecond.toFixed(2)} 题/s` : "暂无新题产出" : "— 题/s"}</strong>
       </span>}
     </button>)}
   </section>;

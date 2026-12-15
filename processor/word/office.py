@@ -27,7 +27,12 @@ def soffice_path() -> str | None:
         found = shutil.which(name)
         if found:
             return found
-    for candidate in (r"C:\Program Files\LibreOffice\program\soffice.exe", "/usr/lib/libreoffice/program/soffice"):
+    for candidate in (
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
+        "/usr/lib/libreoffice/program/soffice",
+        str(Path.home() / "Applications/LibreOffice.app/Contents/MacOS/soffice"),
+        "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+    ):
         if Path(candidate).exists():
             return candidate
     return None

@@ -59,6 +59,22 @@ export function questionReviewContentKey(question: Question) {
     assets: question.assets.map(({ page, role, kind, label, bbox }) => ({ page, role, kind, label, bbox })), missingImages: question.missingImages ?? [] });
 }
 
+/**
+ * 旧 AI 结论可能是「缺答案」，但答案后来已经补上（套内解析对齐 / 答案规整）。
+ * 展示时剔除这类已经过期的结论；如果全部结论都过期，就显示「内容已修改，待 AI 重审」。
+ */
+export function reconcileAiReview(review: QuestionAiReview | null | undefined, question: Pick<Question, "answer">): QuestionAiReview | null | undefined {
+  if (review?.status !== "issues") return review;
+  const categories = (review.categories ?? []).filter((category) => !(category === "缺答案" && question.answer.trim()));
+  if (categories.length) return { ...review, categories };
+  return { ...review, status: "stale", categories: [] };
+}
+
+/** SQL 片段：答案/解析写入后让旧 AI 结论失效，避免下次又显示过期的「缺答案」。 */
+export function staleAiReviewSql(column = "ai_review_json") {
+  return `${column} = CASE WHEN ${column} IS NULL THEN NULL WHEN json_valid(${column}) THEN json_set(${column}, '$.status', 'stale', '$.categories', json('[]')) ELSE NULL END`;
+}
+
 export function aiReviewLabel(review: QuestionAiReview | null | undefined) {
   if (review?.status === "issues" && review.categories?.length) return `AI 审核：${review.categories.join("、")}`;
   return review ? ({ pending: "AI 审核中", passed: "AI 审核：没问题", issues: "AI 审核：有问题",

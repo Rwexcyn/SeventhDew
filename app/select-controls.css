@@ -7,8 +7,8 @@ select:not([multiple]):not([size]) {
 }
 
 select:not([multiple]):not([size]):hover:not(:disabled) {
-  border-color: #9dbbab;
-  background-color: #fbfdfc;
+  border-color: #9cafbc;
+  background-color: #fbfcfd;
 }
 
 select:not([multiple]):not([size]):focus-visible {
@@ -18,7 +18,7 @@ select:not([multiple]):not([size]):focus-visible {
 
 select:not([multiple]):not([size]):disabled {
   cursor: not-allowed;
-  background-color: #f4f7f5;
+  background-color: #f4f6f7;
   color: var(--muted);
   opacity: .7;
 }
@@ -38,7 +38,7 @@ select:not([multiple]):not([size]):disabled {
   }
 
   select:not([multiple]):not([size]):open {
-    border-color: #6d9e86;
+    border-color: #6c8a9f;
     background-color: #fff;
     box-shadow: 0 0 0 3px rgb(31 122 90 / 9%);
   }
@@ -49,8 +49,8 @@ select:not([multiple]):not([size]):disabled {
     width: 7px;
     height: 7px;
     margin: -3px 2px 0 auto;
-    border-right: 1.5px solid #73877d;
-    border-bottom: 1.5px solid #73877d;
+    border-right: 1.5px solid #698091;
+    border-bottom: 1.5px solid #698091;
     rotate: 45deg;
     transition: rotate 140ms ease;
   }
@@ -71,14 +71,14 @@ select:not([multiple]):not([size]):disabled {
     padding: 5px;
     overflow: auto;
     overscroll-behavior: contain;
-    border: 1px solid #dce7e0;
+    border: 1px solid #dce2e7;
     border-radius: 12px;
     background: #fff;
     box-shadow: 0 12px 32px -6px rgb(23 55 42 / 18%), 0 2px 6px rgb(23 55 42 / 5%);
     color: var(--ink);
     font: 400 13px/1.5 "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
     scrollbar-width: thin;
-    scrollbar-color: #bfcec5 transparent;
+    scrollbar-color: #bdc8d0 transparent;
   }
 
   select:not([multiple]):not([size]) option {
@@ -105,7 +105,7 @@ select:not([multiple]):not([size]):disabled {
   select:not([multiple]):not([size]) option:hover:not(:disabled),
   select:not([multiple]):not([size]) option:focus-visible {
     outline: 0;
-    background: #e3efe8;
+    background: #e3eaef;
     color: var(--green-dark);
   }
 
@@ -116,7 +116,7 @@ select:not([multiple]):not([size]):disabled {
   }
 
   select:not([multiple]):not([size]) option:disabled {
-    color: #86978e;
+    color: #7d91a0;
     cursor: not-allowed;
     font-weight: 400;
   }

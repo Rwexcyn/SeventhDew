@@ -6,6 +6,7 @@ import { getDocumentIntegrity, integrityError } from "../../lib/document-integri
 import { assertDocumentLease, LostDocumentLeaseError } from "../../lib/job-lease";
 import { finalizeDocumentState, unresolvedAnswerUpdateNumbers } from "../../lib/document-finalization";
 import { automaticAiReviewEnabled, clearDocumentReviewRequirements } from "../../lib/ai-review-settings";
+import { autoAlignSetForDocument } from "../../lib/set-recognition";
 
 
 type AnswerUpdate = { number?: unknown; answer?: unknown; analysis?: unknown; confidence?: unknown; needsHumanReview?: unknown };
@@ -94,6 +95,8 @@ export async function finalizeDocument(ownerId: string, documentId: string, work
     if (error instanceof LostDocumentLeaseError) return result({ error: error.message, code: error.code }, { status: 409 });
     throw error;
   }
+  // 原卷识别收尾后，如果这一套里已经有解析文档，自动把答案对上来（省得用户再手动点按套识别）。
+  if (!terminalError) void autoAlignSetForDocument(ownerId, documentId).catch(() => undefined);
   const payload = {
     totalPages,
     storedPages,

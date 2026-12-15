@@ -4,7 +4,9 @@ import { useUndoDelete } from "./UndoDelete";
 import Link from "next/link";
 import "./review/review-workspace.css";
 import { ReviewContentField } from "./review/ReviewContentField";
+import { FigureRedraw } from "./FigureRedraw";
 import { ReviewEditorSection } from "./review/ReviewEditorSection";
+import { CropRecognizePanel } from "./review/CropRecognizePanel";
 import NextImage from "next/image";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -18,6 +20,7 @@ import {
   FileUp,
   Info,
   LoaderCircle,
+  Maximize2,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -34,6 +37,7 @@ import { MathText } from "./MathText";
 import type { BoundingBox, Question, QuestionType, QuestionWithSource, ReviewDocument, ReviewPage } from "../lib/types";
 import { typeLabels } from "../lib/question-labels";
 import { stageFromGrade } from "../lib/education-taxonomy";
+import { gradeMismatch } from "../lib/grade-from-filename";
 import { answerImagesFromFile } from "../lib/client-answer-images";
 import type { TagCatalogEntry } from "../lib/tag-catalog";
 import { missingPositiveNumbers } from "../lib/document-integrity";
@@ -41,8 +45,11 @@ import { isValidQuestionNumber } from "../lib/question-number-source";
 import { useReviewProgress } from "./review/useReviewProgress";
 import { ReviewPending } from "./review/ReviewPending";
 import { DocumentModelLogsButton } from "./review/DocumentModelLogsButton";
+import { AiAnalyzePanel } from "./review/AiAnalyzePanel";
+import { QuestionImageStudio } from "./QuestionImageStudio";
+import { QuestionEditDialog } from "./review/QuestionEditDialog";
 import { persistDirtyQuestionDrafts } from "../lib/review-draft-persistence";
-import { aiReviewLabel, questionReviewContentKey } from "../lib/question-ai-review";
+import { aiReviewLabel, questionReviewContentKey, reconcileAiReview } from "../lib/question-ai-review";
 import { describeWordSummary } from "../lib/word-mime";
 
 function clamp(value: number, min: number, max: number) {
@@ -74,17 +81,44 @@ export function ReviewWorkspace({
   pages,
   initialQuestions,
   initialActiveId,
+  answerPages,
 }: {
   sourceDocument: ReviewDocument;
   pages: ReviewPage[];
   initialQuestions: QuestionWithSource[];
   initialActiveId?: string;
+  /** 同一套里解析文档的页面：供裁剪识别时对照/框选 */
+  answerPages?: Array<{
+    documentId: string;
+    documentName: string;
+    pages: Array<{ id: string; pageNumber: number; imageUrl: string; width: number; height: number }>;
+  }>;
 }) {
   const requestDelete = useUndoDelete();
   const [questions, setQuestions] = useState(initialQuestions);
   const { sourceDocument, pageStates, setPageStates, job, setJob, recognition, setRecognition, newResultsAvailable, processorAvailable } = useReviewProgress(initialDocument, pages);
   const initialActive = initialQuestions.find((question) => question.id === initialActiveId) ?? initialQuestions[0];
   const [activeId, setActiveId] = useState(initialActive?.id ?? "");
+  const [bigEditOpen, setBigEditOpen] = useState(false);
+  const [imageStudioOpen, setImageStudioOpen] = useState(false);
+  // 右侧编辑栏宽度：拖动左边缘调整，宽度变化时面板内字体按比例缩放。
+  const [editorWidth, setEditorWidth] = useState(560);
+  const widthDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  function startWidthDrag(event: React.PointerEvent) {
+    widthDragRef.current = { startX: event.clientX, startWidth: editorWidth };
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  }
+  function onWidthDrag(event: React.PointerEvent) {
+    if (!widthDragRef.current) return;
+    const delta = widthDragRef.current.startX - event.clientX;
+    const next = Math.min(window.innerWidth * 0.62, Math.max(380, widthDragRef.current.startWidth + delta));
+    setEditorWidth(Math.round(next));
+  }
+  function endWidthDrag() { widthDragRef.current = null; }
+  // 以 560px 为基准，0.82~1.15 之间缩放面板字号。
+  const editorScale = Math.min(1.15, Math.max(0.82, editorWidth / 560));
   const [currentPage, setCurrentPage] = useState(initialActive?.page ?? pages[0]?.pageNumber ?? 1);
   const [zoom, setZoom] = useState(82);
   const [saved, setSaved] = useState<false | "draft" | "approved">(false);
@@ -94,10 +128,28 @@ export function ReviewWorkspace({
   const editorScrollRef = useRef<HTMLDivElement>(null);
   const [saveError, setSaveError] = useState("");
   const [bulkAction, setBulkAction] = useState<"approve" | "remove" | null>(null);
+  // 只看需要人工确认的题：解析清楚、AI 已自动入库的直接跳过，减少无谓翻阅。
+  const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
   const [bulkNotice, setBulkNotice] = useState("");
+  // 已入库题重新审核前必须二次确认：先移出题库，审核后不会自动重新入库。
+  const [requeueConfirmOpen, setRequeueConfirmOpen] = useState(false);
+  const [aiReviewNotice, setAiReviewNotice] = useState("");
   const [showUnapprovedSummary, setShowUnapprovedSummary] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [boxMode, setBoxMode] = useState<"region" | "asset">("region");
+  // 裁剪识别面板是否展开
+  const [cropPanelOpen, setCropPanelOpen] = useState(false);
+  // 解析页预览：解析文档不再删除，审核时要能翻看原解析图对照
+  const [showAnswerPages, setShowAnswerPages] = useState(false);
+  // 「画新框给 AI 识别」模式：在页面上按住拖出一个矩形，松手直接送识别。
+  // 与「图片修正」的拖动已有框是两套交互，互不干扰。
+  const [drawMode, setDrawMode] = useState(false);
+  // docId 用来区分「原卷第 1 页」和「解析第 1 页」——它们页码相同但内容不同
+  const [drawBox, setDrawBox] = useState<{ page: number; docId: string; bbox: BoundingBox } | null>(null);
+  const drawRef = useRef<null | { page: number; docId: string; startX: number; startY: number; rect: DOMRect }>(null);
+  // 画完的框（送给裁剪识别；可能有多块，用于跨页）
+  const [cropRegions, setCropRegions] = useState<Array<{ page: number; docId: string; bbox: BoundingBox }>>([]);
+  const answerStageRef = useRef<HTMLDivElement>(null);
   const [activeAssetId, setActiveAssetId] = useState("");
   const [newTag, setNewTag] = useState("");
   const [tagCatalog, setTagCatalog] = useState<TagCatalogEntry[]>([]);
@@ -130,6 +182,7 @@ export function ReviewWorkspace({
     : undefined;
   const approvedCount = questions.filter((question) => question.status === "approved").length;
   const unapprovedQuestions = questions.filter((question) => question.status !== "approved");
+  const gradeSuggestion = gradeMismatch(sourceDocument.name, documentMeta.grade);
   const progress = questions.length ? Math.round(approvedCount / questions.length * 100) : 0;
   const incompletePages = pageStates.filter((page) => page.extractionStatus !== "complete");
   const failedPages = pageStates.filter((page) => page.extractionStatus === "failed");
@@ -202,6 +255,34 @@ export function ReviewWorkspace({
     return () => window.removeEventListener("keydown", deleteSelectedBox);
   }, [active, activeAsset, activeRegion, currentPage, reviewBusy, correctionsOpen]);
 
+  const shortcutActionsRef = useRef<{
+    move: (delta: -1 | 1) => void;
+    approveAndAdvance: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    function onShortcut(event: KeyboardEvent) {
+      if (reviewBusy || bigEditOpen || imageStudioOpen || requeueConfirmOpen) return;
+      const target = event.target as HTMLElement | null;
+      const isEditingField = Boolean(target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable));
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        shortcutActionsRef.current?.approveAndAdvance();
+        return;
+      }
+      if (isEditingField || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        shortcutActionsRef.current?.move(-1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        shortcutActionsRef.current?.move(1);
+      }
+    }
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [reviewBusy, bigEditOpen, imageStudioOpen, requeueConfirmOpen]);
+
   async function addManualQuestion(pageNumber = currentPage) {
     if (reviewBusy) return;
     setSaveError("");
@@ -223,6 +304,8 @@ export function ReviewWorkspace({
     setSaved(false);
     setCorrectionsOpen(false);
     setEditingContent(null);
+    setAiReviewNotice("");
+    setRequeueConfirmOpen(false);
   }
 
   async function preparePages() {
@@ -285,6 +368,12 @@ export function ReviewWorkspace({
   if (!active || !currentPageInfo || recognitionInProgress) {
     return <ReviewPending sourceDocument={sourceDocument} currentPageInfo={currentPageInfo} recognition={recognition} job={job} recognitionPhaseLabel={recognitionPhaseLabel} retrying={retrying} retryExtraction={retryExtraction} addManualQuestion={addManualQuestion} saveError={saveError} processorAvailable={processorAvailable} preparePages={preparePages} />;
   }
+
+  const displayReview = reconcileAiReview(active.aiReview, active);
+  const canRequeueApproved = active.status === "approved" && (displayReview?.status === "issues" || displayReview?.status === "stale");
+  const staleReviewMessage = active.status === "approved"
+    ? "这份 AI 结论对应的是修改前的内容；答案或解析改动后需要重新核对。点「移出题库并重新审核」会先把题目移出题库再重新审核（不会改动答案、解析和配图，也不会自动重新入库）。"
+    : "这份 AI 结论对应的是修改前的内容；答案或解析改动后需要重新核对，点「重新检查」即可（不会改动答案）。";
 
   function patchActive(patch: Partial<Question>) {
     if (reviewBusy) return;
@@ -420,6 +509,56 @@ export function ReviewWorkspace({
     pageRefs.current.get(currentPage)?.setPointerCapture(event.pointerId);
   }
 
+  /** 开始画框（原卷页）：rect 直接从被点的元素取，避免依赖页码查 ref */
+  function beginDraw(event: React.PointerEvent, pageNumber: number) {
+    const element = pageRefs.current.get(pageNumber);
+    if (!element) return;
+    beginDrawOnPage(event, pageNumber, "paper", element);
+  }
+
+  /** 开始画框（通用）：docId 区分原卷/解析，各自独立坐标 */
+  function beginDrawOnPage(event: React.PointerEvent, pageNumber: number, docId: string, element?: HTMLElement) {
+    if (!drawMode) return;
+    const target = element ?? (event.currentTarget as HTMLElement);
+    const rect = target.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    event.preventDefault();
+    event.stopPropagation();
+    drawRef.current = { page: pageNumber, docId, startX: event.clientX, startY: event.clientY, rect };
+    setDrawBox({ page: pageNumber, docId, bbox: { x: 0, y: 0, width: 0, height: 0 } });
+    target.setPointerCapture?.(event.pointerId);
+  }
+
+  /** 拖动中：按起始矩形算相对位置（不依赖 ref 查表，滚动时也准） */
+  function moveDraw(event: React.PointerEvent) {
+    const drag = drawRef.current;
+    if (!drag) return;
+    const { rect } = drag;
+    const toX = (clientX: number) => clamp(((clientX - rect.left) / rect.width) * 100, 0, 100);
+    const toY = (clientY: number) => clamp(((clientY - rect.top) / rect.height) * 100, 0, 100);
+    const x1 = toX(drag.startX);
+    const y1 = toY(drag.startY);
+    const x2 = toX(event.clientX);
+    const y2 = toY(event.clientY);
+    setDrawBox({
+      page: drag.page,
+      docId: drag.docId,
+      bbox: { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) },
+    });
+  }
+
+  /** 松手：框太小就丢弃，否则加入待识别列表 */
+  function endDraw() {
+    const drag = drawRef.current;
+    const box = drawBox;
+    drawRef.current = null;
+    setDrawBox(null);
+    if (!drag || !box) return;
+    if (box.bbox.width < 2 || box.bbox.height < 2) return;
+    setCropRegions((regions) => [...regions, box]);
+    setDrawMode(false);
+  }
+
   function moveDrag(event: React.PointerEvent) {
     const drag = dragRef.current;
     const rect = drag ? pageRefs.current.get(drag.page)?.getBoundingClientRect() : undefined;
@@ -462,18 +601,38 @@ export function ReviewWorkspace({
     setDirtyQuestionIds((items) => new Set(Array.from(items).filter((id) => !persisted.has(id))));
   }
 
-  async function saveQuestion(approve = false) {
+  async function saveQuestion(approve = false, options?: { advanceNext?: boolean }) {
     if (saving || bulkAction) return;
     if (approve && !documentReadyForReview) { setSaveError(integrityMessage); return; }
     setSaving(true);
     setSaved(false);
     setSaveError("");
+    setAiReviewNotice("");
+    setRequeueConfirmOpen(false);
     const nextStatus = approve ? "approved" : !documentReadyForReview && active.status === "approved" ? "needs_attention" : active.status;
     try {
       const savedQuestion = await persistQuestionDraft(active, nextStatus);
-      setQuestions((items) => items.map((item) => item.id === active.id ? savedQuestion : item));
+      const updatedList = questions.map((item) => item.id === active.id ? savedQuestion : item);
+      setQuestions(updatedList);
       clearPersistedDraftFlags([active.id]);
       setSaved(approve ? "approved" : "draft");
+      if (approve && options?.advanceNext) {
+        const currentIndex = updatedList.findIndex((item) => item.id === active.id);
+        const nextCandidate = updatedList.slice(currentIndex + 1).find((item) => item.status !== "approved")
+          ?? updatedList.slice(0, currentIndex).find((item) => item.status !== "approved")
+          ?? updatedList[currentIndex + 1];
+        if (nextCandidate && nextCandidate.id !== active.id) {
+          setImageStudioOpen(false);
+          setCorrectionsOpen(false);
+          setEditingContent(null);
+          setNewTag("");
+          editorScrollRef.current?.scrollTo({ top: 0 });
+          setActiveId(nextCandidate.id);
+          setActiveAssetId("");
+          setBoxMode("region");
+          showPage(nextCandidate.page);
+        }
+      }
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "保存失败，请稍后重试");
     } finally {
@@ -481,29 +640,45 @@ export function ReviewWorkspace({
     }
   }
 
-  async function retryAiReview() {
+  async function retryAiReview(requeueApproved = false) {
     if (saving || bulkAction) return;
-    setSaving(true); setSaveError("");
+    setSaving(true); setSaveError(""); setAiReviewNotice(""); setRequeueConfirmOpen(false);
+    if (requeueApproved) setAiReviewNotice(`正在将第 ${active.number} 题移出题库并重新审核，请稍候…`);
     try {
-      const savedQuestion = dirtyQuestionIds.has(active.id) ? await persistQuestionDraft(active) : active;
+      const dirty = dirtyQuestionIds.has(active.id);
+      const savedQuestion = dirty ? await persistQuestionDraft(active) : active;
       // Saving changed content already launches its own review. Do not pay for a duplicate call.
-      if (dirtyQuestionIds.has(active.id) && savedQuestion.aiReview?.token !== active.aiReview?.token
+      // A requeue must still call the endpoint so an approved question is moved out of the bank first.
+      if (!requeueApproved && dirty && savedQuestion.aiReview?.token !== active.aiReview?.token
         && savedQuestion.aiReview?.status !== "pending" && savedQuestion.aiReview?.status !== "stale") {
         setQuestions(items => items.map(item => item.id === active.id ? savedQuestion : item));
         clearPersistedDraftFlags([active.id]);
         return;
       }
-      const response = await fetch(`/api/questions/${encodeURIComponent(active.id)}/ai-review`, { method: "POST" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "自动检查失败");
+      const response = await fetch(`/api/questions/${encodeURIComponent(active.id)}/ai-review`, {
+        method: "POST",
+        ...(requeueApproved ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ requeueApproved: true }) } : {}),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string; aiReview?: Question["aiReview"]; needsHumanReview?: boolean; status?: Question["status"] };
+      if (!response.ok) throw new Error(result.error ?? (requeueApproved ? "移出题库并重新审核失败" : "自动检查失败"));
       setQuestions(items => items.map(item => item.id === active.id ? { ...savedQuestion, ...result } : item));
       clearPersistedDraftFlags([active.id]);
-    } catch (error) { setSaveError(error instanceof Error ? error.message : "自动检查失败"); }
+      if (requeueApproved) {
+        setSaved(false);
+        setAiReviewNotice(result.status === "approved"
+          ? `第 ${active.number} 题已完成重新审核（${aiReviewLabel(result.aiReview)}）。`
+          : `已将第 ${active.number} 题移出题库并重新审核（${aiReviewLabel(result.aiReview)}）；题目尚未重新入库，请核对后手动入库。`);
+      }
+    } catch (error) {
+      if (requeueApproved) setAiReviewNotice("");
+      setSaveError(error instanceof Error ? error.message : requeueApproved ? "移出题库并重新审核失败" : "自动检查失败");
+    }
     finally { setSaving(false); }
   }
 
   function selectQuestion(question: QuestionWithSource, targetPage = question.page) {
     if (saving || bulkAction) return;
+    setImageStudioOpen(false);
     setSaved(false);
     setCorrectionsOpen(false);
     setEditingContent(null);
@@ -514,6 +689,8 @@ export function ReviewWorkspace({
     setBoxMode("region");
     showPage(targetPage);
     setSaveError("");
+    setAiReviewNotice("");
+    setRequeueConfirmOpen(false);
   }
 
   function switchPage(direction: -1 | 1) {
@@ -528,13 +705,40 @@ export function ReviewWorkspace({
     if (firstQuestion && firstQuestion.id !== active.id) selectQuestion(firstQuestion, next.pageNumber);
   }
 
-  async function runBulkAction(action: "approve_without_review" | "remove_all_from_bank") {
+  const answeredUnapprovedCount = questions.filter((question) =>
+    question.status !== "approved"
+    && question.answer.trim().length > 0
+    && !question.extractionIssues?.length
+    && !question.missingImages?.length,
+  ).length;
+
+  const navigableQuestions = onlyNeedsReview
+    ? questions.filter((question) => question.status !== "approved" || question.needsHumanReview)
+    : questions;
+
+  shortcutActionsRef.current = {
+    move: (delta) => {
+      const list = navigableQuestions.length ? navigableQuestions : questions;
+      const index = list.findIndex((item) => item.id === active.id);
+      const next = index >= 0 ? list[index + delta] : list[0];
+      if (next && next.id !== active.id) selectQuestion(next);
+    },
+    approveAndAdvance: () => {
+      if (!documentReadyForReview) { setSaveError(integrityMessage); return; }
+      void saveQuestion(true, { advanceNext: true });
+    },
+  };
+
+  async function runBulkAction(action: "approve_without_review" | "approve_with_answers" | "remove_all_from_bank") {
     if (reviewBusy) return;
-    if (action === "approve_without_review" && !documentReadyForReview) { setSaveError(integrityMessage); return; }
+    const isApprove = action === "approve_without_review" || action === "approve_with_answers";
+    if (isApprove && !documentReadyForReview) { setSaveError(integrityMessage); return; }
     if (action === "remove_all_from_bank" && !await requestDelete("将本试卷已入库题目移出题库（保留原卷、框选与审核记录）")) return;
-    setBulkAction(action === "approve_without_review" ? "approve" : "remove");
+    setBulkAction(isApprove ? "approve" : "remove");
     setSaveError("");
     setBulkNotice("");
+    setAiReviewNotice("");
+    setRequeueConfirmOpen(false);
     try {
       if (dirtyQuestionIds.size) {
         setBulkNotice(`正在先保存 ${dirtyQuestionIds.size} 道已修改题目的框选与内容…`);
@@ -552,11 +756,13 @@ export function ReviewWorkspace({
       });
       const result = await response.json().catch(() => ({})) as { error?: string; changed?: number; reviewRequired?: number; approvedIds?: string[] };
       if (!response.ok) throw new Error(result.error ?? `批量操作失败（HTTP ${response.status}）`);
-      if (action === "approve_without_review") {
+      if (isApprove) {
         const approvedIds = new Set(result.approvedIds ?? []);
         setQuestions((items) => items.map((item) => approvedIds.has(item.id) ? { ...item, status: "approved", needsHumanReview: false } : item));
         setShowUnapprovedSummary(true);
-        setBulkNotice(`已入库 ${result.changed ?? 0} 道题目${result.reviewRequired ? `；另有 ${result.reviewRequired} 道需要人工核查` : ""}`);
+        setBulkNotice(action === "approve_with_answers"
+          ? `已将 ${result.changed ?? 0} 道有答案且无异常的题目一键入库${result.reviewRequired ? `；剩余 ${result.reviewRequired} 道仍需人工核查` : ""}`
+          : `已入库 ${result.changed ?? 0} 道题目${result.reviewRequired ? `；另有 ${result.reviewRequired} 道需要人工核查` : ""}`);
       } else {
         setQuestions((items) => items.map((item) => item.status === "approved" ? { ...item, status: "pending" } : item));
         setShowUnapprovedSummary(false);
@@ -637,6 +843,7 @@ export function ReviewWorkspace({
           <input ref={answerInputRef} hidden type="file" multiple accept="application/pdf,image/*" onChange={(event) => void importAnswers(event.target.files)} />
           {newResultsAvailable && <button className="btn btn-small" type="button" title="加载刚完成的识别结果" onClick={() => window.location.reload()}><RefreshCw size={14} /> 刷新结果</button>}
           {incompletePages.length > 0 && <button className="btn btn-small" type="button" disabled={retrying} onClick={() => void retryExtraction()}><RefreshCw size={14} /> {retrying ? "识别中…" : failedPages.length ? "重试整卷" : "继续整卷识别"}</button>}
+          {answeredUnapprovedCount > 0 && <button className="btn btn-small" type="button" title={documentReadyForReview ? `将本卷 ${answeredUnapprovedCount} 道已有答案且无识别异常的待审题一键入库` : integrityMessage} disabled={saving || Boolean(bulkAction) || !documentReadyForReview} onClick={() => void runBulkAction("approve_with_answers")}><Check size={14} /> 有答案题入库 ({answeredUnapprovedCount})</button>}
           <button className="btn btn-small" type="button" title={documentReadyForReview ? "入库已通过检查的题目" : integrityMessage} disabled={saving || Boolean(bulkAction) || !documentReadyForReview} onClick={() => void runBulkAction("approve_without_review")}><Check size={14} /> {bulkAction === "approve" ? "入库中…" : "自动入库"}</button>
           <details className="review-more-menu">
             <summary className="btn btn-small"><MoreHorizontal size={15} /> 更多</summary>
@@ -650,7 +857,7 @@ export function ReviewWorkspace({
       </header>
 
       {(detailsOpen || answerImportMessage || bulkNotice) && <div className="review-notice-panel no-print">
-        {detailsOpen && <div className="document-detail-editor"><label>学科<input value={documentMeta.subject} onChange={(event) => setDocumentMeta({ ...documentMeta, subject: event.target.value })} /></label><label>年级<input value={documentMeta.grade} onChange={(event) => setDocumentMeta({ ...documentMeta, grade: event.target.value })} /></label><label>年份<input type="number" value={documentMeta.year} onChange={(event) => setDocumentMeta({ ...documentMeta, year: event.target.value })} /></label><label>考试类型<input placeholder="如：中考 / 二模" value={documentMeta.examType} onChange={(event) => setDocumentMeta({ ...documentMeta, examType: event.target.value })} /></label><label>地区<input value={documentMeta.region} onChange={(event) => setDocumentMeta({ ...documentMeta, region: event.target.value })} /></label><label>教材版本<input placeholder="如：人教版 / 北师大版" value={documentMeta.textbook} onChange={(event) => setDocumentMeta({ ...documentMeta, textbook: event.target.value })} /></label><label>学校<input value={documentMeta.school} onChange={(event) => setDocumentMeta({ ...documentMeta, school: event.target.value })} /></label><button type="button" className="btn btn-primary btn-small" onClick={() => void saveDocumentDetails()}>保存详情</button>{detailMessage && <span>{detailMessage}</span>}</div>}
+        {detailsOpen && <div className="document-detail-editor"><label>学科<input value={documentMeta.subject} onChange={(event) => setDocumentMeta({ ...documentMeta, subject: event.target.value })} /></label><label>年级<input value={documentMeta.grade} onChange={(event) => setDocumentMeta({ ...documentMeta, grade: event.target.value })} />{gradeSuggestion && <button type="button" className="grade-suggest" title={`文件名写的是${gradeSuggestion.expected}，当前标的是${gradeSuggestion.actual}。点一下填入${gradeSuggestion.expected}，再保存详情。`} onClick={() => setDocumentMeta({ ...documentMeta, grade: gradeSuggestion.expected })}>文件名是{gradeSuggestion.expected}</button>}</label><label>年份<input type="number" value={documentMeta.year} onChange={(event) => setDocumentMeta({ ...documentMeta, year: event.target.value })} /></label><label>考试类型<input placeholder="如：中考 / 二模" value={documentMeta.examType} onChange={(event) => setDocumentMeta({ ...documentMeta, examType: event.target.value })} /></label><label>地区<input value={documentMeta.region} onChange={(event) => setDocumentMeta({ ...documentMeta, region: event.target.value })} /></label><label>教材版本<input placeholder="如：人教版 / 北师大版" value={documentMeta.textbook} onChange={(event) => setDocumentMeta({ ...documentMeta, textbook: event.target.value })} /></label><label>学校<input value={documentMeta.school} onChange={(event) => setDocumentMeta({ ...documentMeta, school: event.target.value })} /></label><button type="button" className="btn btn-primary btn-small" onClick={() => void saveDocumentDetails()}>保存详情</button>{detailMessage && <span>{detailMessage}</span>}</div>}
         {answerImportMessage && <p className={/失败|超过|无效/.test(answerImportMessage) ? "form-error" : "form-note"}>{answerImportMessage}</p>}
         {bulkNotice && <p className="form-note">{bulkNotice}</p>}
       </div>}
@@ -660,6 +867,15 @@ export function ReviewWorkspace({
       <div className="review-body">
         <aside className="question-rail no-print">
           <div className="rail-title"><span>本卷题目</span><b>{questions.length}</b></div>
+          {(() => {
+            const needReview = questions.filter((question) => question.status !== "approved" || question.needsHumanReview).length;
+            return needReview > 0 && needReview < questions.length ? (
+              <label className="rail-filter">
+                <input type="checkbox" checked={onlyNeedsReview} onChange={(event) => setOnlyNeedsReview(event.target.checked)} />
+                <span>只看需确认 <b>{needReview}</b></span>
+              </label>
+            ) : null;
+          })()}
           {showUnapprovedSummary && (
             <div className="unapproved-summary">
               <small>{unapprovedQuestions.length ? `未入库 ${unapprovedQuestions.length} 道，点击题号定位（橙色需复核）` : "本试卷题目已全部入库"}</small>
@@ -678,7 +894,7 @@ export function ReviewWorkspace({
               )}
             </div>
           )}
-          {questions.map((question) => (
+          {(onlyNeedsReview ? questions.filter((question) => question.status !== "approved" || question.needsHumanReview) : questions).map((question) => (
             <button type="button" key={question.id} aria-current={question.id === active.id ? "true" : undefined} aria-label={`第 ${question.number} 题 · ${typeLabels[question.type]} · ${question.status === "approved" ? "已入库" : question.needsHumanReview ? "待核查" : "待审核"}`} onClick={() => selectQuestion(question)} className={question.id === active.id ? "active" : ""}>
               <span className="question-number">{question.number}</span>
               <span><strong>{typeLabels[question.type]}</strong></span>
@@ -691,27 +907,41 @@ export function ReviewWorkspace({
 
         <section className="source-panel">
           <div className="source-toolbar no-print">
-            <div className="source-location"><span>原卷 · {currentPage} / {pageStates.length} 页</span><button type="button" className="source-locate" onClick={() => showPage(active.page)}>定位本题</button></div>
+            <div className="source-location">
+              <span>原卷 · {currentPage} / {pageStates.length} 页</span>
+              <button type="button" className="source-locate" onClick={() => showPage(active.page)}>定位本题</button>
+              {(answerPages?.length ?? 0) > 0 && <button type="button" className={`source-locate${showAnswerPages ? " active" : ""}`} onClick={() => setShowAnswerPages((open) => !open)}>{showAnswerPages ? "隐藏解析页" : `查看解析页（${answerPages!.reduce((sum, doc) => sum + doc.pages.length, 0)}）`}</button>}
+            </div>
             <div className="source-actions"><div className="zoom-control" aria-label="原卷缩放"><button type="button" aria-label="缩小原卷" disabled={zoom <= 55} onClick={() => setZoom(clamp(zoom - 8, 55, 120))}><ZoomOut size={15} /></button><span aria-live="polite">{zoom}%</span><button type="button" aria-label="放大原卷" disabled={zoom >= 120} onClick={() => setZoom(clamp(zoom + 8, 55, 120))}><ZoomIn size={15} /></button></div></div>
           </div>
           <div ref={sourceStageRef} className="page-stage page-stage-continuous" style={{ display: "block" }} onScroll={syncCurrentPageFromScroll}>
             {pageStates.map((pageInfo, pageIndex) => {
               const questionsForPage = questions.filter((question) => question.regions.some((region) => region.page === pageInfo.pageNumber));
-              const assetsForPage = active.assets.filter((asset) => asset.page === pageInfo.pageNumber);
+              const assetsForPage = active.assets.filter((asset) => !asset.generatedKind && asset.page === pageInfo.pageNumber);
               const isCurrentPage = pageInfo.pageNumber === currentPage;
               return (
                 <div className="exam-page-wrap" key={pageInfo.id} style={{ position: "relative", display: "flex", justifyContent: zoom > 100 ? "flex-start" : "center", margin: "0 auto 30px", paddingTop: 20 }}>
                   <span className="continuous-page-label">第 {pageInfo.pageNumber} 页</span>
                   <div
                     ref={(element) => { if (element) pageRefs.current.set(pageInfo.pageNumber, element); else pageRefs.current.delete(pageInfo.pageNumber); }}
-                    className={`exam-page${isCurrentPage ? " current" : ""}`}
+                    className={`exam-page${isCurrentPage ? " current" : ""}${drawMode ? " drawing" : ""}`}
                     style={{ width: zoom + "%" }}
                     onClick={() => setCurrentPage(pageInfo.pageNumber)}
-                    onPointerMove={moveDrag}
-                    onPointerUp={() => { dragRef.current = null; }}
-                    onPointerCancel={() => { dragRef.current = null; }}
+                    onPointerDown={(event) => beginDrawOnPage(event, pageInfo.pageNumber, "paper")}
+                    onPointerMove={(event) => { moveDrag(event); moveDraw(event); }}
+                    onPointerUp={() => { dragRef.current = null; endDraw(); }}
+                    onPointerCancel={() => { dragRef.current = null; setDrawBox(null); drawRef.current = null; }}
                   >
                     <NextImage src={pageInfo.imageUrl} alt={`原试卷第 ${pageInfo.pageNumber} 页`} width={pageInfo.width} height={pageInfo.height} draggable={false} priority={pageIndex === 0} unoptimized />
+                    {/* 正在拖出的框 */}
+                    {drawBox?.page === pageInfo.pageNumber && drawBox.docId === "paper" && <div className="draw-box" style={{ left: drawBox.bbox.x + "%", top: drawBox.bbox.y + "%", width: drawBox.bbox.width + "%", height: drawBox.bbox.height + "%" }} />}
+                    {/* 已画好、等待识别的框 */}
+                    {cropRegions.filter((region) => region.page === pageInfo.pageNumber && region.docId === "paper").map((region, index) => (
+                      <div key={`crop-${index}`} className="draw-box saved" style={{ left: region.bbox.x + "%", top: region.bbox.y + "%", width: region.bbox.width + "%", height: region.bbox.height + "%" }}>
+                        <span>识别框 {index + 1}</span>
+                        <button type="button" aria-label="移除这个识别框" onClick={(event) => { event.stopPropagation(); setCropRegions((regions) => regions.filter((item) => item !== region)); }}>×</button>
+                      </div>
+                    ))}
                     {questionsForPage.map((question) => {
                       const region = question.regions.find((item) => item.page === pageInfo.pageNumber)!;
                       return <button type="button" key={question.id} className={"question-box " + (question.id === active.id ? "active" : "")} style={{ left: region.bbox.x + "%", top: region.bbox.y + "%", width: region.bbox.width + "%", height: region.bbox.height + "%" }} onClick={(event) => { event.stopPropagation(); selectQuestion(question, pageInfo.pageNumber); }} aria-label={"第 " + question.number + " 题范围"}><span>Q{question.number}{question.regions.length > 1 ? ` · 跨${question.regions.length}页` : ""}</span></button>;
@@ -724,24 +954,126 @@ export function ReviewWorkspace({
               );
             })}
           </div>
+          {/* 解析页：独立滚动区。以前塞在原卷同一个容器里，页码同步逻辑会互相打断，
+              导致滚不动。这里单独一层，原卷和解析各滚各的。 */}
+          {showAnswerPages && (
+            <div className="answer-stage" ref={answerStageRef}>
+              {(answerPages ?? []).map((doc) => (
+                <section key={doc.documentId} className="answer-doc">
+                  <header className="answer-doc-head">{doc.documentName.replace(/\.[a-z0-9]+$/i, "")} · 共 {doc.pages.length} 页</header>
+                  {doc.pages.map((page) => (
+                    <div className="answer-page-wrap" key={`answer-${page.id}`}>
+                      <span className="answer-page-label">第 {page.pageNumber} 页</span>
+                      <div
+                        className={`answer-page-canvas${drawMode ? " drawing" : ""}`}
+                        data-answer-page={page.pageNumber}
+                        data-answer-doc={doc.documentId}
+                        style={{ maxWidth: zoom > 100 ? "none" : `${Math.min(100, zoom + 8)}%` }}
+                        onPointerDown={(event) => beginDrawOnPage(event, page.pageNumber, doc.documentId)}
+                        onPointerMove={moveDraw}
+                        onPointerUp={endDraw}
+                        onPointerCancel={() => { setDrawBox(null); drawRef.current = null; }}
+                      >
+                        <img src={page.imageUrl} alt={`${doc.documentName} 第 ${page.pageNumber} 页`} className="answer-page-image" draggable={false} loading="lazy" />
+                        {drawBox?.page === page.pageNumber && drawBox.docId === doc.documentId && <div className="draw-box" style={{ left: drawBox.bbox.x + "%", top: drawBox.bbox.y + "%", width: drawBox.bbox.width + "%", height: drawBox.bbox.height + "%" }} />}
+                        {cropRegions.filter((region) => region.page === page.pageNumber && region.docId === doc.documentId).map((region, index) => (
+                          <div key={`crop-${index}`} className="draw-box saved" style={{ left: region.bbox.x + "%", top: region.bbox.y + "%", width: region.bbox.width + "%", height: region.bbox.height + "%" }}>
+                            <span>识别框 {index + 1}</span>
+                            <button type="button" aria-label="移除这个识别框" onClick={(event) => { event.stopPropagation(); setCropRegions((regions) => regions.filter((item) => item !== region)); }}>×</button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </section>
+              ))}
+            </div>
+          )}
           <div className="page-switch no-print"><button type="button" disabled={currentPage === pageStates[0]?.pageNumber} aria-label="上一页原卷" onClick={() => switchPage(-1)}><ChevronLeft size={15} /></button><span>第 {currentPage} 页 / 共 {pageStates.length} 页</span><button type="button" disabled={currentPage === pageStates.at(-1)?.pageNumber} aria-label="下一页原卷" onClick={() => switchPage(1)}><ChevronRight size={15} /></button></div>
         </section>
 
-        <aside className="editor-panel no-print" aria-label="题目审核面板">
+        <div
+          className="editor-resizer no-print"
+          role="separator"
+          aria-label="拖动调整右侧面板宽度"
+          aria-orientation="vertical"
+          onPointerDown={startWidthDrag}
+          onPointerMove={onWidthDrag}
+          onPointerUp={endWidthDrag}
+          onPointerCancel={endWidthDrag}
+        ><span /></div>
+        <aside
+          className="editor-panel no-print"
+          aria-label="题目审核面板"
+          style={{ width: editorWidth, flex: `0 0 ${editorWidth}px`, ["--editor-scale" as string]: editorScale }}
+        >
           <div className="editor-scroll" ref={editorScrollRef}>
           <fieldset className="editor-fields" disabled={saving || Boolean(bulkAction)}>
           <div className="editor-head">
             <div className="editor-title"><h2>审核第 {active.number} 题</h2></div>
             <div className="model-assessment" title="请核对题目后入库">
               <span className={active.needsHumanReview ? "needs-review" : "clear"}>{active.needsHumanReview ? <AlertTriangle size={12} /> : <Check size={12} />}{active.status === "approved" ? "已入库" : active.needsHumanReview ? "需人工核查" : "待审核 · 无需核查"}</span>
-              <span className={`ai-review-state ${active.aiReview?.status === "passed" ? "clear" : "needs-review"}`}>{aiReviewLabel(active.aiReview)}</span>
+              <span className={`ai-review-state ${displayReview?.status === "passed" ? "clear" : "needs-review"}`}>{aiReviewLabel(displayReview)}</span>
             </div>
           </div>
 
-          {active.aiReview && active.aiReview.status !== "passed" && <section className="review-editor-section" aria-label="检查结果">
-            <p>{active.aiReview.status === "issues" ? `请核查本题保存的文字和配图${active.aiReview.categories?.length ? `：${active.aiReview.categories.join("、")}` : "，发现可能存在问题"}。` : active.aiReview.error ?? aiReviewLabel(active.aiReview)}</p>
+          {/* 识别不准时：框选原卷/解析区域，重新交给模型识别 */}
+          <div className="crop-panel-trigger">
+            <button type="button" className={`btn btn-small${drawMode ? " active" : ""}`} onClick={() => { setCropPanelOpen(true); setDrawMode((on) => !on); }}>
+              {drawMode ? "点击结束画框" : "画新框给 AI 识别"}
+            </button>
+            <button type="button" className={`btn btn-small${cropPanelOpen && !drawMode ? " active" : ""}`} onClick={() => { setCropPanelOpen((open) => !open); setDrawMode(false); }}>
+              识别已有框{active.regions?.length ? `（${active.regions.length}）` : ""}
+            </button>
+          </div>
+          {drawMode && <p className="draw-mode-hint">在下面任意一页上按住拖动，画出一个矩形 → 松手即加入待识别。跨页题就分别在第 1、2 页各画一块。</p>}
+          {cropRegions.length > 0 && <div className="crop-region-bar">
+            <span>已画 <b>{cropRegions.length}</b> 块{cropRegions.length > 1 ? "（会拼成一张图识别）" : ""}</span>
+            <button type="button" className="btn btn-small" onClick={() => setCropRegions([])}>清空</button>
+          </div>}
+          {cropPanelOpen && (
+            <CropRecognizePanel
+              questionId={active.id}
+              questionNumber={active.number}
+              regions={cropRegions.length
+                ? cropRegions.map((region) => ({ page: region.page, docId: region.docId, bbox: region.bbox }))
+                : (active.regions ?? []).map((region) => ({ page: region.page, docId: "paper", bbox: region.bbox }))}
+              pages={[
+                ...pageStates.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: sourceDocument.name, documentId: sourceDocument.id })),
+                // 解析文档页面也列进来：跨页解析、或解析单独一页时可直接在解析上框选
+                ...(answerPages ?? []).flatMap((doc) => doc.pages.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: doc.documentName, documentId: doc.documentId }))),
+              ]}
+              onAdopt={(result) => {
+                patchActive({
+                  ...(result.answer ? { answer: result.answer } : {}),
+                  ...(result.analysis ? { analysis: result.analysis } : {}),
+                  ...(result.stem ? { stem: result.stem } : {}),
+                });
+                markQuestionDirty(active.id);
+                setCropPanelOpen(false);
+                setCropRegions([]);
+                setDrawMode(false);
+              }}
+              onClose={() => setCropPanelOpen(false)}
+            />
+          )}
+
+          {displayReview && displayReview.status !== "passed" && <section className="review-editor-section" aria-label="检查结果">
+            <p>{displayReview.status === "issues" ? `请核查本题保存的文字和配图${displayReview.categories?.length ? `：${displayReview.categories.join("、")}` : "，发现可能存在问题"}。` : displayReview.status === "stale" ? staleReviewMessage : displayReview.error ?? aiReviewLabel(displayReview)}</p>
             {active.status !== "approved" && <button type="button" className="btn btn-small" disabled={saving || !documentReadyForReview} onClick={() => void retryAiReview()}>重新检查</button>}
+            {canRequeueApproved && (requeueConfirmOpen ? (
+              <div role="alert" aria-label="确认移出题库并重新审核">
+                <p>确认将第 {active.number} 题移出题库并重新审核？题目会立即移出已入库状态，答案、解析和配图保持不变；重新审核完成后仍需你人工确认才会重新入库。</p>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" className="btn btn-small" disabled={saving || !documentReadyForReview} onClick={() => void retryAiReview(true)}>确认移出并重新审核</button>
+                  <button type="button" className="btn btn-small" disabled={saving} onClick={() => setRequeueConfirmOpen(false)}>取消</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" className="btn btn-small" disabled={saving || !documentReadyForReview} onClick={() => setRequeueConfirmOpen(true)}>移出题库并重新审核</button>
+            ))}
           </section>}
+          {aiReviewNotice && <p className="form-note" role="status">{aiReviewNotice}</p>}
 
           <div className="two-fields">
             <label className="edit-field"><span>题号</span><input value={active.number} onChange={(event) => patchActive({ number: event.target.value })} /></label>
@@ -755,7 +1087,7 @@ export function ReviewWorkspace({
           </div>
 
           <section className="review-extraction" aria-label="题目内容">
-            <h3><Sparkles size={14} /> 题目内容</h3>
+            <h3><Sparkles size={14} /> 题目内容 <button type="button" className="qedit-open-btn" onClick={() => setBigEditOpen(true)}><Maximize2 size={12} /> 大窗编辑</button></h3>
           <ReviewContentField disabled={reviewBusy} label="题干" editing={editingContent === "stem"} onEdit={() => setEditingContent("stem")} onDone={() => setEditingContent(null)} preview={<MathText text={active.stem || "暂无题干，点击补充"} />}>
             <textarea aria-label="题干 LaTeX" rows={6} value={active.stem} onChange={(event) => patchActive({ stem: event.target.value })} />
           </ReviewContentField>
@@ -780,37 +1112,39 @@ export function ReviewWorkspace({
             patchActive({ analysis: active.analysis.slice(0, start) + `\n[[image:${index + 1}]]\n` + active.analysis.slice(end) });
           }}>插入答案图 {index + 1}</button>)}</div>
           </ReviewContentField>
-          {active.assets.length > 0 && <section className="question-asset-gallery" aria-label="本题图片">
-            <div className="asset-gallery-title"><span><ImageIcon size={13} /> 本题图片</span><small>{active.assets.length} 张</small></div>
-            {active.assets.length ? <div className="asset-gallery-grid">{active.assets.map((asset, index) => {
-              const pageInfo = pageStates.find((page) => page.pageNumber === asset.page);
-              if (!pageInfo) return null;
-              return <button type="button" key={asset.id} className={activeAsset?.id === asset.id ? "active" : ""} onClick={() => { setCorrectionsOpen(true); setActiveAssetId(asset.id); setBoxMode("asset"); showPage(asset.page); }}><CropPreview bbox={asset.bbox} imageUrl={pageInfo.imageUrl} /><span><b>{asset.role === "answer" ? "答案图" : "题图"} {index + 1}</b><small>第 {asset.page} 页 · 定位与编辑</small></span></button>;
-            })}</div> : <p className="asset-gallery-empty">{active.missingImages?.length ? "已有缺图反馈，请对照原页补充图片。" : "本题没有需要保留为图片的题图或答案图。"}</p>}
-          </section>}
+          <AiAnalyzePanel questionId={active.id} onAdopt={(patch) => patchActive(patch)} />
+          <div className="image-studio-entry">
+            <button type="button" className="btn btn-small" onClick={() => setImageStudioOpen(true)}><ImageIcon size={13} /> 题目图片（裁剪 / AI 绘图 / 3D）</button>
+            <small>{active.assets.length ? `已有 ${active.assets.length} 张图` : "还没有题图"}</small>
+          </div>
 
           </section>
           </fieldset>
           </div>
           <fieldset className="review-editor-tools" disabled={reviewBusy}>
           <section className="review-knowledge-tags" aria-label="知识标签">
-          <div className="tag-editor">
-            <div className="review-tags-heading"><span><Tag size={13} /> 知识标签</span><small>{active.tags.length} 个</small></div>
+          <details className="tag-editor">
+            <summary className="review-tags-heading"><span><Tag size={13} /> 知识标签</span><small>{active.tags.length} 个</small><ChevronRight size={13} className="tag-caret" /></summary>
             <div className="tag-list">{active.tags.map((tag) => <button key={tag} type="button" onClick={() => patchActive({ tags: active.tags.filter((item) => item !== tag) })}>{tag}<X size={11} /></button>)}</div>
             <div className="tag-suggestions">{tagCatalog.filter((item) => !active.tags.includes(item.name)).slice(0, 12).map((item) => <button type="button" key={item.name} onClick={() => patchActive({ tags: [...active.tags, item.name] })}>{item.name}{!item.isPreset && <i>自定义</i>}</button>)}</div>
             <div className="tag-input"><input list="controlled-tags" aria-label="添加知识标签" placeholder="选择或输入知识标签" value={newTag} onChange={(event) => setNewTag(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addTag(); } }} /><datalist id="controlled-tags">{tagCatalog.map((item) => <option key={item.name} value={item.name} />)}</datalist><button type="button" aria-label="添加知识标签" onClick={() => void addTag()}><Plus size={14} /></button></div>
-          </div>
+          </details>
 
           </section>
-          {!!active.extractionIssues?.length && <section className="review-editor-section" aria-label="本题识别异常">
-            <div role="alert"><strong>第 {active.number} 题识别异常 · 待人工核对</strong>
-              <p>其他题目可以继续审核。本题修正并确认后才能入库。</p>
-              {active.extractionIssues.map((issue, index) => <div key={index}>
-                <p>{issue.message}</p>
-                {issue.raw && <details><summary>查看本题原始返回</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 240, overflow: "auto" }}>{issue.raw}</pre></details>}
-              </div>)}
+          {!!active.extractionIssues?.length && <section className="review-editor-section review-issues" aria-label="本题识别异常">
+            <div role="alert" className="review-issues-line">
+              <strong>第 {active.number} 题识别异常 · 待人工核对</strong>
+              <details className="review-issues-detail">
+                <summary>查看详情</summary>
+                <div className="review-issues-body">
+                  {active.extractionIssues.map((issue, index) => <p key={index}>{issue.message}</p>)}
+                  {active.extractionIssues.some((issue) => issue.raw) && (
+                    <details className="review-issues-raw"><summary>原始返回</summary>{active.extractionIssues.filter((issue) => issue.raw).map((issue, index) => <pre key={index} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 240, overflow: "auto" }}>{issue.raw}</pre>)}</details>
+                  )}
+                </div>
+              </details>
+              <button type="button" className="btn btn-small" onClick={() => patchActive({ extractionIssues: [], extractionIssuesResolved: true })}>已修正并核对</button>
             </div>
-            <button type="button" className="btn btn-small" onClick={() => patchActive({ extractionIssues: [], extractionIssuesResolved: true })}>已对照原卷修正并核对（保存后生效）</button>
           </section>}
           <ReviewEditorSection id="review-image-corrections" title="图片修正" hint={active.missingImages?.length ? `${active.missingImages.length} 处待修正` : "手工调整"} open={correctionsOpen} onToggle={setCorrectionsOpen}>
 
@@ -837,7 +1171,7 @@ export function ReviewWorkspace({
             <div className="crop-card">
               <div className="box-mode-tabs">
                 <button type="button" className={boxMode === "region" ? "active" : ""} onClick={() => setBoxMode("region")}><Crop size={12} /> 题目范围</button>
-                {active.assets.map((asset, index) => <button type="button" key={asset.id} className={activeAsset?.id === asset.id ? "active" : ""} onClick={() => { setActiveAssetId(asset.id); setBoxMode("asset"); showPage(asset.page); }}><ImageIcon size={12} /> {asset.role === "answer" ? "答案图" : "题图"} {index + 1}</button>)}
+                {active.assets.filter((asset) => !asset.generatedKind).map((asset, index) => <button type="button" key={asset.id} className={activeAsset?.id === asset.id ? "active" : ""} onClick={() => { setActiveAssetId(asset.id); setBoxMode("asset"); showPage(asset.page); }}><ImageIcon size={12} /> {asset.role === "answer" ? "答案图" : "题图"} {index + 1}</button>)}
                 <button type="button" className="add-asset" onClick={() => addManualAsset("question")}><Plus size={12} /> 新增题图</button>
                 <button type="button" className="add-asset answer" onClick={() => addManualAsset("answer")}><Plus size={12} /> 新增答案图</button>
                 {activeAsset && <button type="button" className="remove-asset" onClick={removeActiveAsset}><X size={12} /> 删除此图</button>}
@@ -848,6 +1182,14 @@ export function ReviewWorkspace({
                 {activeAssetPageInfo && <CropPreview bbox={activeAsset.bbox} imageUrl={activeAssetPageInfo.imageUrl} />}
                 <label className="asset-label-edit"><span>图片用途</span><select value={activeAsset.role} onChange={(event) => patchActive({ assets: active.assets.map((asset) => asset.id === activeAsset.id ? { ...asset, role: event.target.value as "question" | "answer" } : asset) })}><option value="question">题目图片（会进入试卷）</option><option value="answer">答案图片（仅进入解析卷）</option></select></label>
                 <label className="asset-label-edit"><span>图片名称</span><input value={activeAsset.label} onChange={(event) => patchActive({ assets: active.assets.map((asset) => asset.id === activeAsset.id ? { ...asset, label: event.target.value } : asset) })} /></label>
+                {activeAsset.kind === "figure" && (
+                  <FigureRedraw
+                    questionId={active.id}
+                    assetId={activeAsset.id}
+                    label={activeAsset.label || "题图"}
+                    originalPreview={activeAssetPageInfo ? <CropPreview bbox={activeAsset.bbox} imageUrl={activeAssetPageInfo.imageUrl} /> : null}
+                  />
+                )}
               </>}
               {editableBox && <ReviewEditorSection title="高级裁剪参数" hint="百分比坐标"><div className="bbox-grid">
                 {(["x", "y", "width", "height"] as const).map((key) => (
@@ -864,16 +1206,37 @@ export function ReviewWorkspace({
             <div className="review-save-state" role="status">{saving ? "正在保存…" : saved === "approved" ? "已保存，审核通过" : saved === "draft" ? "修改已保存" : dirtyQuestionIds.has(active.id) ? "有未保存修改" : active.status === "approved" ? "本题已入库" : "校对后确认入库"}{Boolean(active.missingImages?.length) && <button type="button" onClick={() => { setCorrectionsOpen(true); window.requestAnimationFrame(() => document.getElementById("review-image-corrections")?.scrollIntoView({ block: "nearest" })); }}>待补图 {active.missingImages!.length} 处</button>}</div>
             <div className="review-save-actions">
               <button type="button" className="btn" disabled={saving || Boolean(bulkAction)} onClick={() => void saveQuestion()}>保存修改</button>
-              <button type="button" className="btn btn-primary" disabled={saving || Boolean(bulkAction) || !documentReadyForReview} title={documentReadyForReview ? "保存修改并审核入库" : integrityMessage} onClick={() => void saveQuestion(true)}>{saving ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} 确认入库</button>
+              <button type="button" className="btn btn-primary" disabled={saving || Boolean(bulkAction) || !documentReadyForReview} title={documentReadyForReview ? "保存修改并审核入库（⌘Enter / Ctrl+Enter 确认并下一题）" : integrityMessage} onClick={() => void saveQuestion(true)}>{saving ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} 确认入库</button>
             </div>
             <div className="review-question-switch">
               <button type="button" disabled={saving || Boolean(bulkAction) || questions[0]?.id === active.id} onClick={() => selectQuestion(questions[questions.findIndex(q => q.id === active.id) - 1])}><ChevronLeft size={14} /> 上一题</button>
-              <span>{questions.findIndex(q => q.id === active.id) + 1} / {questions.length}</span>
+              <span title="快捷键：← / → 切换题目，⌘Enter / Ctrl+Enter 确认入库并跳下一题">{questions.findIndex(q => q.id === active.id) + 1} / {questions.length}</span>
               <button type="button" disabled={saving || Boolean(bulkAction) || questions.at(-1)?.id === active.id} onClick={() => selectQuestion(questions[questions.findIndex(q => q.id === active.id) + 1])}>下一题 <ChevronRight size={14} /></button>
             </div>
+            <p className="review-shortcut-hint">快捷键：← / → 切题 · ⌘Enter 确认并跳下一题</p>
           </footer>
         </aside>
       </div>
+      <QuestionImageStudio
+        open={imageStudioOpen}
+        onClose={() => setImageStudioOpen(false)}
+        question={active}
+        pages={pageStates}
+        onInsert={(asset) => patchActive({ assets: [...active.assets.filter((item) => item.id !== asset.id), asset] })}
+        onDelete={(assetId) => patchActive({ assets: active.assets.filter((item) => item.id !== assetId) })}
+        onAdvancedCrop={() => {
+          setImageStudioOpen(false);
+          setCorrectionsOpen(true);
+          window.requestAnimationFrame(() => document.getElementById("review-image-corrections")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+        }}
+      />
+      <QuestionEditDialog
+        open={bigEditOpen}
+        number={active.number}
+        initial={{ stem: active.stem, answer: active.answer, analysis: active.analysis }}
+        onClose={() => setBigEditOpen(false)}
+        onConfirm={(fields) => patchActive({ stem: fields.stem, answer: fields.answer, analysis: fields.analysis })}
+      />
     </div>
   );
 }

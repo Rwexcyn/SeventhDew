@@ -1,10 +1,17 @@
 import Link from "next/link";
-import { FileText, LoaderCircle } from "lucide-react";
+import { FileText, LoaderCircle, TriangleAlert } from "lucide-react";
 import type { SourceDocument } from "../lib/types";
 import { documentGroup } from "../lib/workbench-documents";
+import { gradeMismatch } from "../lib/grade-from-filename";
 import { DocumentModelLogsButton } from "./review/DocumentModelLogsButton";
 
 function processingLabel(doc: SourceDocument) {
+  // 解析文档只分页、不识题；它显示「待对齐」，不要用识题状态误导。
+  if (doc.sourceRole === "answer") {
+    if (doc.status === "failed") return "对齐待重试";
+    if (doc.status === "uploading" || doc.status === "awaiting_model") return "分页中";
+    return "待对齐";
+  }
   if (doc.jobStatus === "paused") return "识别已暂停";
   if (doc.jobStatus === "failed" || doc.status === "failed") return "处理异常";
   if (doc.jobStatus === "retry_wait") return "等待重试";
@@ -51,12 +58,15 @@ export function DocumentTable({ documents, selectionMode, selectedIds, retryingI
         const progress = doc.questionCount ? Math.min(100, Math.round(doc.approvedCount / doc.questionCount * 100)) : 0;
         const model = doc.modelDisplayName ?? doc.modelName;
         const href = `/review/${doc.id}`;
+        const gradeNotice = doc.sourceRole === "answer" ? null : gradeMismatch(doc.name, doc.grade);
         return <tr key={doc.id} className={selectedIds.has(doc.id) ? "selected" : undefined}>
           <td><div className="wb-document-name">
             {selectionMode ? <label className="document-selector"><input type="checkbox" aria-label={`选择 ${doc.name}`} disabled={busy} checked={selectedIds.has(doc.id)} onChange={() => onToggle(doc.id)} /></label> : <FileText size={18} aria-hidden="true" />}
             <div className="document-main"><Link href={href}><strong title={doc.name}>{doc.name}</strong></Link><span><em className={`wb-status ${failed ? "failed" : group}`}>{status}</em><span title={model ? `识别模型：${model}` : undefined}>{doc.pageCount} 页{model ? ` · ${model}` : ""}</span></span></div>
           </div></td>
-          <td><span className="wb-cell-primary">{doc.grade || "未设置年级"}</span><span className="wb-cell-secondary">{doc.subject}</span></td>
+          <td><span className="wb-cell-primary">{doc.grade || "未设置年级"}</span><span className="wb-cell-secondary">{doc.subject}</span>
+            {gradeNotice && <Link className="wb-grade-warning" href="/papers" title={`文件名写的是${gradeNotice.expected}，当前标的是${gradeNotice.actual}。去试卷库一键改正。`}><TriangleAlert size={11} aria-hidden="true" />应为{gradeNotice.expected}</Link>}
+          </td>
           <td>{processing && !doc.questionCount ? <span className="wb-muted">—</span> : doc.questionCount}</td>
           <td>{processing && (doc.jobStatus === "processing" || doc.recognitionQuestionTotal || doc.recognizedQuestionCount) ? <RecognitionProgress document={doc} /> : processing ? <div className={`wb-processing${failed ? " failed" : ""}`} title={doc.lastError ?? doc.recognitionMessage ?? undefined}>
             <span>{status}</span><small>{doc.recognitionQuestionTotal ? `已识别 ${doc.recognizedQuestionCount ?? 0}/${doc.recognitionQuestionTotal} 题` : doc.nextAttemptAt ? `${new Date(doc.nextAttemptAt).toLocaleTimeString("zh-CN")} 重试` : doc.status === "uploading" ? "原卷正在准备" : "尚未进入审核"}</small>

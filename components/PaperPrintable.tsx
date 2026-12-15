@@ -1,6 +1,7 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
 import type { QuestionWithSource } from "../lib/types";
+import { renderFigureSvg } from "../lib/figure-vector";
 import { defaultAssetLayout, questionStemHasAnswerBlank, scoreForQuestion, type PaperSettings } from "../lib/paper-templates";
 import { AnalysisWithImages } from "./AnalysisWithImages";
 import { MathText } from "./MathText";
@@ -19,6 +20,18 @@ function formatQuestionNumber(value: number, format: PaperSettings["style"]["que
   if (format === "parenthesized") return `（${value}）`;
   if (format === "chinese") return `${chineseNumber(value)}、`;
   return `${value}.`;
+}
+
+
+/** 去掉识别时混进正文的公众号/机构宣传语（它们不是题目内容，也不该出现在卷面上） */
+function stripPromo(text: string) {
+  return text
+    .replace(/[（(]\s*微信公众号\s*[:：][^）)]*[）)]/g, "")
+    .replace(/[（(]\s*公众号\s*[:：][^）)]*[）)]/g, "")
+    .replace(/微信公众号\s*[:：]\s*[\u4e00-\u9fa5A-Za-z0-9_]+/g, "")
+    .replace(/公众号\s*[:：]\s*[\u4e00-\u9fa5A-Za-z0-9_]+/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
 }
 
 export function PaperPrintable({ title, subtitle, questions, settings, includeAnswers, preserveQuestionNumbers = false }: {
@@ -92,11 +105,19 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
               const renderAsset = (asset: QuestionWithSource["assets"][number], answerAsset = false) => {
                 if (!asset.url) return null;
                 const layout = settings.assetLayouts[asset.id] ?? defaultAssetLayout(questionNumber);
+                // 「第 N 题的图片」只是缺省占位，正式卷面上不印；老师自己写的图注才显示。
+                const fallbackCaption = answerAsset ? `第 ${questionNumber} 题答案图` : `第 ${questionNumber} 题的图片`;
+                const caption = (answerAsset ? asset.label : layout.caption)?.trim() ?? "";
+                const printedCaption = caption && caption !== fallbackCaption ? caption : "";
+                // 打印页用固定 320 宽渲染矢量图，避免 polyhedron 默认 420 宽在卷面上溢出。
+                const printedVector = asset.vector ? renderFigureSvg({ ...asset.vector, width: Math.min(asset.vector.width ?? 320, 320) }) : null;
                 return (
                   <figure className="paper-asset-stage" key={asset.id}>
                     <div style={{ transform: `translate(${layout.x}px, ${layout.y}px) scale(${layout.scale / 100})` }}>
-                      <Image src={asset.url} width={asset.width ?? 420} height={asset.height ?? 280} alt={layout.caption} unoptimized loading="eager" />
-                      <figcaption>{answerAsset ? asset.label || `第 ${questionNumber} 题答案图` : layout.caption || `第 ${questionNumber} 题的图片`}</figcaption>
+                      {printedVector
+                        ? <div style={{ width: printedVector.width }} dangerouslySetInnerHTML={{ __html: printedVector.svg }} />
+                        : <Image src={asset.url} width={asset.width ?? 420} height={asset.height ?? 280} alt={caption || fallbackCaption} unoptimized loading="eager" />}
+                      {printedCaption && <figcaption>{printedCaption}</figcaption>}
                     </div>
                   </figure>
                 );
@@ -108,11 +129,11 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
                 minimumBlank: Number.isFinite(configuredBlank) ? Math.max(0, configuredBlank) : 0,
                 heading: <div className="paper-section-heading"><h2>{section.title}</h2><span>{section.scoreDetail}</span></div>,
                 content: <>
-                  <div className="paper-question-line"><b>{preserveQuestionNumbers ? `${number}.` : formatQuestionNumber(questionNumber, style.questionNumberStyle)}</b><div className="paper-question-stem"><MathText text={question.stem} />{question.type === "fill" && !questionStemHasAnswerBlank(question.stem) && <span className="paper-fill-blank" aria-label="答题空格" />}{score > 0 && style.scoreStyle === "inline" && <span className="paper-question-score inline">（{score} 分）</span>}</div>{score > 0 && style.scoreStyle === "right" && <span className="paper-question-score">（{score} 分）</span>}</div>
+                  <div className="paper-question-line"><b>{preserveQuestionNumbers ? `${number}.` : formatQuestionNumber(questionNumber, style.questionNumberStyle)}</b><div className="paper-question-stem"><MathText text={stripPromo(question.stem)} />{question.type === "fill" && !questionStemHasAnswerBlank(question.stem) && <span className="paper-fill-blank" aria-label="答题空格" />}{score > 0 && style.scoreStyle === "inline" && <span className="paper-question-score inline">（{score} 分）</span>}</div>{score > 0 && style.scoreStyle === "right" && <span className="paper-question-score">（{score} 分）</span>}</div>
                   {beforeAssets.map((asset) => renderAsset(asset))}
                   {question.options && <div className="paper-options">{question.options.map((option) => <span key={option.key}><b>{option.key}.</b> <MathText text={option.content} /></span>)}</div>}
                   {afterAssets.map((asset) => renderAsset(asset))}
-                  {includeAnswers && <div className="paper-answer printable-answer"><strong>答案：</strong><MathText text={question.answer || "未录入"} /><br /><strong>解析：</strong><AnalysisWithImages text={question.analysis || "未录入"} assets={question.assets} renderAsset={(asset) => renderAsset(asset, true)} /></div>}
+                  {includeAnswers && <div className="paper-answer printable-answer"><strong>答案：</strong><MathText text={stripPromo(question.answer || "未录入")} /><br /><strong>解析：</strong><AnalysisWithImages text={stripPromo(question.analysis || "未录入")} assets={question.assets} renderAsset={(asset) => renderAsset(asset, true)} /></div>}
                 </>,
               };
         });

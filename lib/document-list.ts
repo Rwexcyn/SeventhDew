@@ -11,9 +11,17 @@ export type DocumentListResult = {
   stats: { approvedQuestions: number; pendingQuestions: number; processing: number };
 };
 
-const bucket = `CASE WHEN d.status IN ('complete','reviewing') AND
-  (SELECT COUNT(DISTINCT r.page_number) FROM extraction_runs r WHERE r.document_id=d.id AND r.status='complete') >= d.page_count
-  THEN CASE WHEN d.status='complete' THEN 'reviewed' ELSE 'pending_review' END ELSE 'preprocessing' END`;
+// 和工作台客户端 documentGroup() 保持同一口径：
+// 解析文档只要分页/对齐完成就算已处理，不能因为没有 extraction_runs 掉进「待处理」。
+const bucket = `CASE
+  WHEN COALESCE(d.source_role,'paper') = 'answer' AND d.status IN ('complete','reviewing') THEN 'reviewed'
+  WHEN (SELECT COUNT(DISTINCT r.page_number) FROM extraction_runs r WHERE r.document_id=d.id AND r.status='complete') < d.page_count THEN 'preprocessing'
+  WHEN (SELECT COUNT(*) FROM questions q WHERE q.document_id=d.id) > 0
+    AND (SELECT COUNT(*) FROM questions q WHERE q.document_id=d.id AND q.status='approved')
+      >= (SELECT COUNT(*) FROM questions q WHERE q.document_id=d.id) THEN 'reviewed'
+  WHEN d.status='complete' THEN 'reviewed'
+  WHEN d.status='reviewing' THEN 'pending_review'
+  ELSE 'preprocessing' END`;
 
 /** Select a bounded ID window BEFORE joining questions/runs or hydrating rows. */
 export function selectDocumentWindow(sqlite: Database.Database, ownerId: string, options: DocumentListOptions = {}) {

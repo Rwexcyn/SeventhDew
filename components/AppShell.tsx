@@ -4,9 +4,9 @@ import { educationScopeCookie, normalizeEducationScope, type EducationScope } fr
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import {
-  BarChart3,
+import {BarChart3,
   BookOpen,
+  BookMarked,
   Check,
   ChevronDown,
   LibraryBig,
@@ -14,12 +14,12 @@ import {
   FolderOpen,
   House,
   ClipboardCheck,
+  Layers,
   Settings2,
   Menu,
   X,
   SlidersHorizontal,
-  Users,
-} from "lucide-react";
+  Users, Tag } from "lucide-react";
 import { educationStages, subjects, type EducationStage } from "../lib/education-taxonomy";
 import type { TeacherMode } from "../lib/school-workflow";
 
@@ -48,6 +48,8 @@ export function useTeacherMode() { return useContext(TeacherModeContext); }
 const navigation = [
   { href: "/", label: "工作台", icon: House },
   { href: "/bank", label: "题库", icon: LibraryBig },
+  { href: "/duplicates", label: "题库查重", icon: Layers },
+  { href: "/wrong-book", label: "错题本", icon: BookMarked },
   { href: "/papers/new", label: "组卷", icon: FilePlus2 },
   { href: "/papers", label: "试卷库", icon: FolderOpen },
   { href: "/classes", label: "班级学生", icon: Users, schoolOnly: true },
@@ -55,15 +57,17 @@ const navigation = [
   { href: "/settings/skills", label: "识题规则", icon: BookOpen },
   { href: "/settings/models", label: "模型配置", icon: SlidersHorizontal },
   { href: "/settings/usage", label: "模型用量", icon: BarChart3 },
+  { href: "/settings/branding", label: "品牌文案", icon: Tag },
 ];
 
-export function AppShell({ children, initialMode, initialScope }: { children: React.ReactNode; initialMode: TeacherMode; initialScope: EducationScope }) {
+export function AppShell({ children, initialMode, initialScope, branding }: { children: React.ReactNode; initialMode: TeacherMode; initialScope: EducationScope; branding?: { title: string; subtitle: string; footnote: string } }) {
   const pathname = usePathname();
   const router = useRouter();
   const [mode, setModeState] = useState<TeacherMode>(initialMode);
   const [modeChanging, setModeChanging] = useState(false);
   const [modeError, setModeError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { subject, stage } = initialScope;
   const [scopeChanging, startScopeTransition] = useTransition();
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -72,8 +76,14 @@ export function AppShell({ children, initialMode, initialScope }: { children: Re
 
   useEffect(() => {
     if (document.cookie.split(";").some(item => item.trim().startsWith(`${educationScopeCookie}=`))) return;
-    const saved = normalizeEducationScope({ subject: window.localStorage.getItem("teacher-db-subject"), stage: window.localStorage.getItem("teacher-db-stage") });
+    const savedSubject = window.localStorage.getItem("teacher-db-subject");
+    const savedStage = window.localStorage.getItem("teacher-db-stage");
+    const saved = savedSubject || savedStage
+      ? normalizeEducationScope({ subject: savedSubject ?? subject, stage: savedStage ?? stage })
+      : { subject, stage };
     document.cookie = `${educationScopeCookie}=${encodeURIComponent(JSON.stringify(saved))}; Path=/; Max-Age=31536000; SameSite=Lax`;
+    window.localStorage.setItem("teacher-db-subject", saved.subject);
+    window.localStorage.setItem("teacher-db-stage", saved.stage);
     if (saved.subject !== subject || saved.stage !== stage) startScopeTransition(() => router.refresh());
   }, [router, subject, stage]);
 
@@ -142,7 +152,7 @@ export function AppShell({ children, initialMode, initialScope }: { children: Re
           <div className="shell-brand-row">
           <Link href="/" className="brand">
             <span className="brand-mark"><BookOpen size={21} strokeWidth={2.2} /></span>
-            <span><strong>拣题</strong><small>教师智能工作台</small></span>
+            <span><strong>{branding?.title || "拣题"}</strong><small>{branding?.subtitle || "教师智能工作台"}</small></span>
           </Link>
           <button type="button" className="shell-menu-toggle" aria-label={mobileNavOpen ? "收起导航" : "展开导航"} aria-expanded={mobileNavOpen} aria-controls="shell-navigation" onClick={() => setMobileNavOpen(value => !value)}>{mobileNavOpen ? <X size={20} /> : <Menu size={20} />}</button>
           </div>
@@ -207,7 +217,7 @@ export function AppShell({ children, initialMode, initialScope }: { children: Re
           </div>
           {modeError && <p className="shell-mode-error" role="alert">{modeError}</p>}
           <nav className="side-nav" aria-label="主导航">
-            {[{ label: "教学工作", settings: false }, { label: "设置与用量", settings: true }].map(group => <div className="nav-group" key={group.label}>
+            {[{ label: "教学工作", settings: false }].map(group => <div className="nav-group" key={group.label}>
             <span className="nav-kicker">{group.label}</span>
             {navigation.filter((item) => (!item.schoolOnly || mode === "school") && item.href.startsWith("/settings/") === group.settings).map(({ href, label, icon: Icon }) => {
               const active = href === "/"
@@ -215,14 +225,45 @@ export function AppShell({ children, initialMode, initialScope }: { children: Re
                 : href === "/papers/new"
                   ? pathname === href
                   : href === "/papers"
-                    ? pathname === "/papers" || (/^\/papers\/[^/]+$/.test(pathname) && pathname !== "/papers/new")
+                    // 试卷库只认 /papers 和 /papers/<单个id>；/papers/new 归组卷入口，避免同时高亮
+                    ? pathname === "/papers" || (/^\/papers\/(?!new$|sets$)[^/]+$/.test(pathname))
                     : pathname.startsWith(href);
               return <Link key={href} href={href} className={active ? "active" : ""} aria-current={active ? "page" : undefined} onClick={() => setMobileNavOpen(false)}><i><Icon size={18} /></i><span>{label}</span></Link>;
             })}
             </div>)}
           </nav>
+          {(() => {
+            const settingsItems = navigation.filter((item) => item.href.startsWith("/settings/") && (!item.schoolOnly || mode === "school"));
+            const settingsActive = settingsItems.some((item) => pathname.startsWith(item.href));
+            return (
+              <>
+                <button type="button" className={`side-settings-btn${settingsActive ? " active" : ""}`} aria-label="设置与用量" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>
+                  <i><Settings2 size={17} /></i>
+                  <span>设置与用量</span>
+                </button>
+                {settingsOpen && (
+                  <div className="settings-modal-backdrop" onClick={() => setSettingsOpen(false)}>
+                    <div className="settings-modal" role="dialog" aria-modal="true" aria-label="设置与用量" onClick={(event) => event.stopPropagation()}>
+                      <header className="settings-modal-head">
+                        <span>设置与用量</span>
+                        <button type="button" className="settings-modal-close" aria-label="关闭" onClick={() => setSettingsOpen(false)}>×</button>
+                      </header>
+                      <div className="settings-modal-list">
+                        {settingsItems.map(({ href, label, icon: Icon }) => (
+                          <Link key={href} href={href} className={pathname.startsWith(href) ? "active" : ""} onClick={() => setSettingsOpen(false)}>
+                            <i><Icon size={18} /></i>
+                            <span>{label}</span>
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <div className="sidebar-footnote">
-            {mode === "school" ? "出题 · 批改 · 教学分析" : "从原卷到题库"}
+            {mode === "school" ? "出题 · 批改 · 教学分析" : (branding?.footnote || "从原卷到题库")}
           </div>
           </div>
         </aside>

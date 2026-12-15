@@ -11,6 +11,7 @@ import { stageFromGrade, stageLabel } from "../lib/education-taxonomy";
 import { defaultAssetLayout, paperStyleFromTemplate, paperStyleToLatex, sectionsFromTemplate, type PaperAssetLayout, type PaperSection, type PaperSettings, type PaperStyleConfig, type PaperTemplate } from "../lib/paper-templates";
 import { typeLabels } from "../lib/question-labels";
 import { resolveInitialPaperQuestions } from "../lib/paper-draft";
+import { validatePaperSubtitle } from "../lib/paper-display";
 import { useEducationScope } from "./AppShell";
 import { PaperPrintable } from "./PaperPrintable";
 
@@ -82,6 +83,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const saveInFlight = useRef(false);
   const distribution = teachingDistribution(selected);
   const typeCount = new Set(selected.map((question) => question.type)).size;
+  const subtitleError = validatePaperSubtitle(subtitle);
 
   useEffect(() => {
     currentFingerprint.current = draftFingerprint;
@@ -184,6 +186,12 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
       setPdfError("请先从题库选择题目");
       return;
     }
+    const subtitleProblem = validatePaperSubtitle(subtitle);
+    if (subtitleProblem) {
+      setSaveState("error");
+      setPdfError(subtitleProblem);
+      return;
+    }
     saveInFlight.current = true;
     setSaveState("saving");
     setPdfError("");
@@ -260,14 +268,19 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
       <header className="paper-topbar no-print">
         <div><Link href={initialPaper ? "/papers" : "/bank"} className="icon-btn"><ArrowLeft size={17} /></Link><span><strong>{initialPaper ? "编辑试卷" : "组卷"}</strong><small>{stageLabel(paperStage)} · {paperSubject}</small></span></div>
         <span className={`paper-save-state ${saveState}`}>{saveState === "saved" ? <Check size={13} /> : <Save size={13} />} {saveState === "idle" ? "尚未选择题目" : saveState === "dirty" ? "有未保存修改" : saveState === "saving" ? "正在保存…" : saveState === "error" ? "保存失败" : "已保存"}</span>
-        <div className="header-actions"><button type="button" className="btn btn-primary btn-small" disabled={!ids.length || saveState === "saving"} onClick={() => void savePaper()}>{saveState === "saving" ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} {saveState === "saving" ? "保存中…" : "保存试卷"}</button><button type="button" className="btn btn-small" onClick={() => setShowAnswers(!showAnswers)}><Eye size={14} /> {showAnswers ? "隐藏解析" : "解析预览"}</button><select className="paper-download-format" aria-label="下载格式" value={downloadFormat} disabled={Boolean(downloading)} onChange={(event) => chooseDownloadFormat(event.target.value === "docx" ? "docx" : "pdf")}><option value="pdf">PDF</option><option value="docx">Word</option></select><button type="button" className="btn btn-dark btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(false)}>{downloading === "paper" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "paper" ? "生成中…" : "下载试卷"}</button><button type="button" className="btn btn-small answer-download" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(true)}>{downloading === "answers" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "answers" ? "生成中…" : "解析答案"}</button></div>
+        <div className="header-actions"><button type="button" className="btn btn-primary btn-small" disabled={!ids.length || saveState === "saving"} onClick={() => void savePaper()}>{saveState === "saving" ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} {saveState === "saving" ? "保存中…" : "保存试卷"}</button><label className={`answer-toggle${showAnswers ? " on" : ""}`} title="开启后，预览和下载的试卷都会带上答案与解析">
+              <input type="checkbox" checked={showAnswers} onChange={(event) => setShowAnswers(event.target.checked)} />
+              <span>{showAnswers ? "已配上解析" : "配上解析"}</span>
+            </label>
+            <button type="button" className="btn btn-small" onClick={() => setShowAnswers(!showAnswers)}><Eye size={14} /> {showAnswers ? "隐藏解析" : "解析预览"}</button><select className="paper-download-format" aria-label="下载格式" value={downloadFormat} disabled={Boolean(downloading)} onChange={(event) => chooseDownloadFormat(event.target.value === "docx" ? "docx" : "pdf")}><option value="pdf">PDF</option><option value="docx">Word</option></select><button type="button" className="btn btn-dark btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(false)}>{downloading === "paper" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "paper" ? "生成中…" : "下载试卷"}</button><button type="button" className="btn btn-small answer-download" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(true)} title="下载带答案与解析的完整卷">{downloading === "answers" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "answers" ? "生成中…" : "下载含解析版"}</button></div>
       </header>
       <div className="paper-workspace">
         <aside className="paper-settings no-print">
           <div className="section-title"><div><h2>试卷模板与版式</h2><p>板块、分值、题图均可调整</p></div><Settings2 size={17} /></div>
           <label className="edit-field"><span>套用模板</span><select value={templateId} onChange={(event) => applyTemplate(event.target.value)}>{availableTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}{template.isPreset ? " · 预制" : " · 我的"}</option>)}</select></label>
           <label className="edit-field"><span>试卷标题</span><input value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-          <label className="edit-field"><span>副标题</span><input value={subtitle} onChange={(event) => setSubtitle(event.target.value)} /></label>
+          <label className="edit-field"><span>副标题</span><input value={subtitle} aria-invalid={Boolean(subtitleError)} aria-describedby={subtitleError ? "paper-subtitle-error" : undefined} onChange={(event) => { const next = event.target.value; setSubtitle(next); setPdfError(""); }} /></label>
+          {subtitleError && <p id="paper-subtitle-error" role="alert" className="form-error">{subtitleError}</p>}
           <button type="button" className={`template-studio-trigger${templateStudioOpen ? " active" : ""}`} aria-expanded={templateStudioOpen} onClick={openTemplateStudio}><span><LayoutTemplate size={17} /><i><strong>模板排版设置</strong><small>偶尔调整一次，保存后持续复用</small></i></span><ChevronRight size={15} /></button>
           {templateStudioOpen && <><button type="button" className="template-studio-backdrop" aria-label="关闭模板编辑器" onClick={() => setTemplateStudioOpen(false)} /><section className="template-studio" role="dialog" aria-modal="true" aria-labelledby="template-studio-title">
             <header className="template-studio-head"><div><span><LayoutTemplate size={18} /></span><div><h2 id="template-studio-title">模板排版设置</h2><p>精细调整一次，保存后可直接套用到之后的试卷</p></div></div><button type="button" aria-label="关闭模板编辑器" onClick={() => setTemplateStudioOpen(false)}><X size={18} /></button></header>
@@ -350,14 +363,37 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
           {!selected.length && <TeachingDraft tags={tags} subject={paperSubject} stage={paperStage} onCreate={(chosen, draftTitle, message) => {
             setDraftNotice(message);
             setDraftQuestions(chosen);
-            setSections([{ id: "weekly", title: "周测题目", scoreDetail: "", acceptedTypes: ["single", "multiple", "fill", "answer"], defaultScore: 5, questionIds: chosen.map(q => q.id) }]);
+            // 按题型拆成标准大题（单选→多选→填空→解答），空题型直接不出现。
+            // 这样预览出来就是正经试卷的样子，而不是一堆题型混在一起。
+            const order = [
+              { type: "single" as const, title: "一、单选题", score: 5 },
+              { type: "multiple" as const, title: "二、多选题", score: 6 },
+              { type: "fill" as const, title: "三、填空题", score: 5 },
+              { type: "answer" as const, title: "四、解答题", score: 10 },
+            ];
+            const present = order.filter((item) => chosen.some((question) => question.type === item.type));
+            const draftSections = present.map((item, index) => {
+              const ids = chosen.filter((question) => question.type === item.type).map((question) => question.id);
+              // 前两个大题固定「一、」「二、」，后续若前面题型号缺席，序号仍需连续
+              const numeral = ["一", "二", "三", "四"][index] ?? String(index + 1);
+              const suffix = item.title.split("、")[1] ?? item.title;
+              return {
+                id: `draft-${item.type}`,
+                title: `${numeral}、${suffix}`,
+                scoreDetail: `本大题共 ${ids.length} 题，每题 ${item.score} 分`,
+                acceptedTypes: [item.type],
+                defaultScore: item.score,
+                questionIds: ids,
+              };
+            });
+            setSections(draftSections);
             setTitle(draftTitle); setSubtitle("建议用时 40 分钟");
           }} />}
           {draftNotice && <p role="status" className="draft-notice">{draftNotice}</p>}
           {selected.length > 0 && <section className="paper-distribution" aria-label="试卷分布"><h3>试卷分布</h3>{Object.entries(distribution).map(([kind, values]) => <div key={kind}><strong>{{ types: "题型", knowledge: "知识点" }[kind]}</strong>{Object.keys(values).length ? Object.entries(values).filter(([, n]) => n > 0).map(([label, n]) => <div className="distribution-row" key={label}><span>{label}</span><meter min={0} max={selected.length} value={n} /><small>{n} 题</small></div>) : <p>尚未标注</p>}</div>)}</section>}
           <div className="paper-summary"><div><span>题目</span><strong>{selected.length}</strong></div><div><span>题型</span><strong>{typeCount}</strong></div><div><span>板块</span><strong>{sections.length}</strong></div></div>
           {selected.length > 0 && <div className="smart-fill"><ListPlus size={17} /><div><strong>按当前范围补齐</strong><p>只从 {stageLabel(paperStage)}{paperSubject}题库补题，默认补到 12 道。</p></div><button type="button" onClick={smartFill} disabled={ids.length >= 12 || ids.length >= inScope.length}>补齐</button></div>}
-          {templateMessage && <p className="form-note">{templateMessage}</p>}{pdfError && <p className="form-error">{pdfError}</p>}{downloadNote && <p className="form-note">{downloadNote}</p>}
+          {templateMessage && <p className="form-note">{templateMessage}</p>}{pdfError && pdfError !== subtitleError && <p className="form-error">{pdfError}</p>}{downloadNote && <p className="form-note">{downloadNote}</p>}
           <div className="paper-order-title"><span>题目与题图</span><b>可换板块、排序和调整题图</b></div>
           <div className="paper-order">
             {sections.flatMap((section) => section.questionIds.map((id, index) => {

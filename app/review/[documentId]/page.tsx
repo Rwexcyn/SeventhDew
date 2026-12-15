@@ -12,5 +12,5 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const ownerId = requestHeaders.get("oai-authenticated-user-id") ?? "local-demo";
   const data = await getReviewData(documentId, ownerId);
   if (!data) notFound();
-  return <ReviewWorkspace sourceDocument={data.document} pages={data.pages} initialQuestions={data.questions} initialActiveId={query.question} />;
+  return <ReviewWorkspace sourceDocument={data.document} pages={data.pages} initialQuestions={data.questions} initialActiveId={query.question} answerPages={data.answerPages} />;
 }

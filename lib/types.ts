@@ -1,3 +1,5 @@
+import type { FigureSpec } from "./figure-vector";
+
 import type { WordImportSummary } from "./word-mime";
 
 export type BoundingBox = {
@@ -23,6 +25,7 @@ export type VariationReview = {
 };
 
 export type QuestionAsset = {
+  // 见 lib/figure-vector.ts
   id: string;
   kind: "figure" | "table" | "graph";
   role: "question" | "answer";
@@ -32,6 +35,10 @@ export type QuestionAsset = {
   sourceKey?: string | null;
   cropKey?: string | null;
   url?: string | null;
+  /** 参数化重绘（有则导出/预览优先用矢量图，null 表示退回原图） */
+  vector?: FigureSpec | null;
+  /** 生成图类型：vector=矢量标注图，crop=原卷裁剪图，jsxgraph=JSXGraph 平面图；sculta 仅用于兼容旧数据 */
+  generatedKind?: "sculta" | "vector" | "crop" | "jsxgraph" | null;
   width?: number;
   height?: number;
 };
@@ -98,6 +105,7 @@ export type SourceDocument = {
   grade: string;
   pageCount: number;
   status: "uploading" | "awaiting_model" | "extracting" | "reviewing" | "complete" | "failed";
+  sourceRole?: "paper" | "answer";
   createdAt: string;
   questionCount: number;
   approvedCount: number;

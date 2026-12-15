@@ -4,6 +4,19 @@ import { requestOwner } from "../../../../../../lib/server";
 import { createQuestionReview } from "../../../../../../lib/question-ai-review";
 import { loadQuestionForAiReview, reviewExtractedQuestion } from "../../../../../services/question-ai-review";
 
+/** Body is optional: existing callers send none, and only an explicit boolean true may requeue an approved question. */
+async function readRequeueApproved(request: Request): Promise<{ ok: true; value: boolean } | { ok: false; response: Response }> {
+  const text = await request.text().catch(() => "");
+  if (!text.trim()) return { ok: true, value: false };
+  let payload: unknown;
+  try { payload = JSON.parse(text); }
+  catch { return { ok: false, response: Response.json({ error: "请求内容不是有效的 JSON" }, { status: 400 }) }; }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { ok: false, response: Response.json({ error: "请求内容必须是 JSON 对象" }, { status: 400 }) };
+  }
+  return { ok: true, value: (payload as { requeueApproved?: unknown }).requeueApproved === true };
+}
+
 export async function POST(request: Request, context: { params: Promise<{ questionId: string }> }) {
   await ensureDatabase();
   const { questionId } = await context.params;
@@ -11,7 +24,9 @@ export async function POST(request: Request, context: { params: Promise<{ questi
   const saved = loadQuestionForAiReview(ownerId, questionId);
   if (!saved) return Response.json({ error: "题目不存在" }, { status: 404 });
   const { question, documentId } = saved;
-  if (question.status === "approved") return Response.json({ error: "请先移出题库再重新审核" }, { status: 409 });
+  const parsed = await readRequeueApproved(request);
+  if (!parsed.ok) return parsed.response;
+  if (question.status === "approved" && !parsed.value) return Response.json({ error: "请先移出题库再重新审核" }, { status: 409 });
   const old = question.aiReview;
   if (old?.status === "pending" && old.startedAt && Date.now() - Date.parse(old.startedAt) < 65_000) {
     return Response.json({ error: "本题 AI 审核正在进行，请稍后重试" }, { status: 409 });

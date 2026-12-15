@@ -84,6 +84,13 @@ export async function enqueueDocumentExtraction(input: {
     "SELECT id FROM documents WHERE id = ? AND owner_id = ?",
   ).get(input.documentId, input.ownerId) as { id: string } | undefined;
   if (!document) throw new Error("文档不存在");
+  // 不再按 source_role 拦截识别。
+  //
+  // 以前「解析」文档一律不许进识别队列，理由是「解析没有题框、识别必然失败」。
+  // 实际用下来正好相反：很多解析文件是「全解析」，题干、选项、答案、过程全都有，
+  // 识别它反而能得到质量最高的答案来源。而且角色本来就是靠内容判的，
+  // 先拦掉就永远判不准。所以现在所有文档都正常出题，
+  // 识别完再按答案密度决定谁是原卷、谁提供答案。
   const integrity = getDocumentIntegrity(sqlite, input.documentId)!;
   if (integrity.missingPageNumbers.length || integrity.unexpectedPageNumbers.length || !integrity.storedPageNumbers.length) {
     throw new Error(integrityError(integrity));

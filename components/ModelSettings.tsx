@@ -86,7 +86,7 @@ const emptyForm: ModelForm = {
   cachedOutputPricePerMillion: "",
 };
 
-const chartColors = ["#18845d", "#5c6fc5", "#d18342", "#9263bb", "#3194a6", "#b85f75"];
+const chartColors = ["#1d5a7c", "#5c6fc5", "#d18342", "#9263bb", "#3194a6", "#b85f75"];
 
 function localMonth() {
   const value = new Date();

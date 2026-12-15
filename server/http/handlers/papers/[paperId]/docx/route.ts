@@ -4,6 +4,7 @@ import { normalizePaperSettings } from "../../../../../../lib/paper-templates";
 import { getPaperData } from "../../../../../../lib/question-repository";
 import { requestOwner } from "../../../../../../lib/server";
 import { buildPaperDocx, type WordImage } from "../../../../../../lib/word-export";
+import { renderFigureSvg } from "../../../../../../lib/figure-vector";
 
 function safeFilename(value: string) {
   const cleaned = value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 80);
@@ -33,7 +34,20 @@ export async function GET(request: Request, context: { params: Promise<{ paperId
   const images = new Map<string, WordImage>();
   for (const question of paper.questions) {
     for (const asset of question.assets) {
-      if (!asset.cropKey || (asset.role === "answer" && !includeAnswers)) continue;
+      if (asset.role === "answer" && !includeAnswers) continue;
+      // 重绘过的图形按矢量渲染成高分辨率 PNG，比原裁切图更清晰
+      if (asset.vector) {
+        try {
+          const rendered = renderFigureSvg(asset.vector);
+          const png = await sharp(Buffer.from(rendered.svg), { density: 288 }).png().toBuffer();
+          const metadata = await sharp(png).metadata();
+          if (metadata.width && metadata.height) images.set(asset.id, { data: png, type: "png", width: metadata.width, height: metadata.height });
+          continue;
+        } catch (error) {
+          console.error("[api] vector figure rasterize failed", error);
+        }
+      }
+      if (!asset.cropKey) continue;
       const image = await loadImage(asset.cropKey);
       if (image) images.set(asset.id, image);
     }

@@ -1,4 +1,4 @@
-import type { EducationStage } from "./education-taxonomy";
+import { isEducationStage, type EducationStage } from "./education-taxonomy.ts";
 import type { QuestionType, QuestionWithSource } from "./types";
 
 export type PaperTemplateSection = {
@@ -97,6 +97,8 @@ export type PaperSettings = {
   templateId: string;
   subject: string;
   stage: EducationStage;
+  /** 具体年级（高一/高二/九年级…）。空串表示未指定，不参与年级筛选。 */
+  grade?: string;
   showAnswers: boolean;
   answerSpaces: Record<string, number>;
   assetLayouts: Record<string, PaperAssetLayout>;
@@ -195,9 +197,11 @@ export const presetPaperTemplates: PaperTemplate[] = [
       infoFields: ["姓名", "班级", "准考证号"],
       compact: false,
       sections: [
-        { id: "choice", title: "一、选择题", scoreDetail: "本大题共 6 题，每题 4 分，满分 24 分", acceptedTypes: ["single", "multiple"], defaultScore: 4 },
-        { id: "fill", title: "二、填空题", scoreDetail: "本大题共 12 题，每题 4 分，满分 48 分", acceptedTypes: ["fill"], defaultScore: 4 },
-        { id: "answer", title: "三、解答题", scoreDetail: "第 19-22 题每题 10 分，第 23、24 题每题 12 分，第 25 题 14 分，满分 78 分", acceptedTypes: ["answer"], defaultScore: 10, scoreSequence: [10, 10, 10, 10, 12, 12, 14] },
+        // 单选、多选分开：标准考试卷从来不把两种题型混在一个大题里
+        { id: "single", title: "一、单选题", scoreDetail: "本大题共 8 题，每题 5 分，满分 40 分", acceptedTypes: ["single"], defaultScore: 5 },
+        { id: "multiple", title: "二、多选题", scoreDetail: "本大题共 3 题，每题 6 分，满分 18 分", acceptedTypes: ["multiple"], defaultScore: 6 },
+        { id: "fill", title: "三、填空题", scoreDetail: "本大题共 3 题，每题 5 分，满分 15 分", acceptedTypes: ["fill"], defaultScore: 5 },
+        { id: "answer", title: "四、解答题", scoreDetail: "本大题共 5 题，共 77 分", acceptedTypes: ["answer"], defaultScore: 12, scoreSequence: [13, 15, 15, 17, 17] },
       ],
     },
   },
@@ -261,16 +265,35 @@ export const presetPaperTemplates: PaperTemplate[] = [
   },
 ];
 
+/** 题型在试卷里的标准先后：单选 → 多选 → 填空 → 解答 */
+export const TYPE_ORDER: QuestionType[] = ["single", "multiple", "fill", "answer"];
+
+/**
+ * 把一批题目排成「标准考试卷」的顺序。
+ * 同一板块里如果混了多种题型（如旧的「客观题」板块），必须按题型归拢，
+ * 否则会出现「一道选择、一道填空、一道解答」这种乱序。
+ * 题型内部维持调用方给的顺序（通常是题库顺序），不额外打乱。
+ */
+export function sortByTypeThenOrder(questions: QuestionWithSource[]): QuestionWithSource[] {
+  return [...questions].sort((a, b) => {
+    const delta = TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type);
+    return delta !== 0 ? delta : 0; // 稳定排序：同题型保持原顺序
+  });
+}
+
 export function sectionsFromTemplate(template: PaperTemplate, questions: QuestionWithSource[]): PaperSection[] {
   const assigned = new Set<string>();
+  // 先整体按题型排一遍，再分发到各板块；这样即便板块跨题型也不会乱序。
+  const ordered = sortByTypeThenOrder(questions);
   const sections = template.config.sections.map((section) => {
-    const questionIds = questions.filter((question) => !assigned.has(question.id) && section.acceptedTypes.includes(question.type)).map((question) => question.id);
+    const questionIds = ordered.filter((question) => !assigned.has(question.id) && section.acceptedTypes.includes(question.type)).map((question) => question.id);
     questionIds.forEach((id) => assigned.add(id));
     return { ...section, scoreSequence: section.scoreSequence ? [...section.scoreSequence] : undefined, questionIds };
   });
   const remaining = questions.filter((question) => !assigned.has(question.id)).map((question) => question.id);
   if (remaining.length) sections.at(-1)?.questionIds.push(...remaining);
-  return sections;
+  // 空题型直接跳过：不能出现「二、多选题」但一道题都没有的板块。
+  return sections.filter((section) => section.questionIds.length > 0);
 }
 
 export function scoreForQuestion(section: PaperSection, index: number) {
@@ -385,7 +408,8 @@ export function normalizePaperSettings(value: Record<string, unknown>, questions
   return {
     templateId: typeof value.templateId === "string" ? value.templateId : fallbackTemplate.id,
     subject: typeof value.subject === "string" ? value.subject : questions[0]?.source.subject ?? "数学",
-    stage: value.stage === "primary" || value.stage === "high" ? value.stage : "middle",
+    stage: isEducationStage(value.stage) ? value.stage : "middle",
+    grade: typeof value.grade === "string" ? value.grade : "",
     showAnswers: Boolean(value.showAnswers),
     answerSpaces: value.answerSpaces && typeof value.answerSpaces === "object" ? value.answerSpaces as Record<string, number> : {},
     assetLayouts: value.assetLayouts && typeof value.assetLayouts === "object" ? value.assetLayouts as Record<string, PaperAssetLayout> : {},

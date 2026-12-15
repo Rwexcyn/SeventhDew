@@ -4,7 +4,7 @@ import { ensureDatabase } from '../../db/bootstrap.ts';
 import { getPaperData, getUploadedPaperData, getApprovedQuestions, searchApprovedQuestions } from '../../lib/question-repository.ts';
 import { normalizePaperSettings } from '../../lib/paper-templates.ts';
 import { POST } from '../../server/http/handlers/papers/route.ts';
-import { getPaperLibrary, createPaperFolder, deletePaperFolder, deleteLibraryPaper } from '../../lib/paper-library.ts';
+import { getPaperLibrary, createPaperFolder, deletePaperFolder, deleteLibraryPaper, updatePaperSet, deletePaperSet } from '../../lib/paper-library.ts';
 
 await ensureDatabase();
 const db = getSqlite(), timestamp = new Date().toISOString();
@@ -60,4 +60,51 @@ assert.equal(await getUploadedPaperData('imported', 'teacher'), null);
 assert.deepEqual((await getUploadedPaperData('source', 'teacher')).questions.map(q => q.number), ['1', '2', '3']);
 db.prepare("UPDATE documents SET source_removed_at = ? WHERE id='source'").run(timestamp);
 assert.equal((await getUploadedPaperData('source', 'teacher')).questions.length, 3);
+
+// 试卷库按套聚合：一行 = 一套，套内文件（原卷 + 解析）全部列出，统计只看原卷。
+db.prepare("INSERT INTO paper_sets (id, owner_id, name, subject, grade, folder_id, created_at, updated_at) VALUES ('set-a','teacher','套聚合测试','数学','九年级',?,?,?)")
+  .run(folder.id, timestamp, timestamp);
+db.prepare("INSERT INTO documents (id,owner_id,name,mime_type,status,subject,grade,source_role,paper_set_id,page_count,created_at,updated_at) VALUES ('set-paper','teacher','套聚合测试原卷.pdf','application/pdf','reviewing','数学','九年级','paper','set-a',2,?,?)").run(timestamp, timestamp);
+db.prepare("INSERT INTO documents (id,owner_id,name,mime_type,status,subject,grade,source_role,paper_set_id,page_count,created_at,updated_at) VALUES ('set-answer','teacher','套聚合测试解析.pdf','application/pdf','complete','数学','九年级','answer','set-a',2,?,?)").run(timestamp, timestamp);
+db.prepare("INSERT INTO questions (id,document_id,number,type,stem,answer,analysis,status,page_number,bbox_json,created_at,updated_at) VALUES ('set-q1','set-paper','1','fill','套题一','','','approved',1,'{}',?,?)").run(timestamp, timestamp);
+db.prepare("INSERT INTO questions (id,document_id,number,type,stem,answer,analysis,status,page_number,bbox_json,created_at,updated_at) VALUES ('set-q2','set-paper','2','fill','套题二','','','pending',1,'{}',?,?)").run(timestamp, timestamp);
+// 文件级题目（模拟 12-09 后解析也出题）不应算进套的题量
+db.prepare("INSERT INTO questions (id,document_id,number,type,stem,status,page_number,bbox_json,created_at,updated_at) VALUES ('set-aq1','set-answer','1','fill','解析里的题','approved',1,'{}',?,?)").run(timestamp, timestamp);
+const setRow = (await getPaperLibrary('teacher')).papers.find((paper) => paper.id === 'set-a');
+assert.equal(setRow.kind, 'uploaded');
+assert.equal(setRow.setId, 'set-a');
+assert.equal(setRow.title, '套聚合测试');
+assert.equal(setRow.folderId, folder.id);
+assert.equal(setRow.subject, '数学');
+assert.equal(setRow.grade, '九年级');
+assert.equal(setRow.files.length, 2);
+assert.equal(setRow.answerFileCount, 1);
+assert.equal(setRow.questionCount, 2);
+assert.equal(setRow.approvedCount, 1);
+assert.equal(setRow.missingAnswerCount, 2);
+assert.equal(setRow.primaryDocumentId, 'set-paper');
+assert.equal(setRow.status, 'reviewing');
+assert.equal((await getPaperLibrary('teacher', { subject: '数学', stage: 'high' })).papers.some((paper) => paper.id === 'set-a'), false);
+
+// 改详情：标题落套，科目/年级/年份同步到套内全部文件；文件夹范围不匹配时自动移出。
+await updatePaperSet('teacher', 'set-a', { name: '套改名', year: 2026, examType: '二模' });
+assert.equal(db.prepare("SELECT name FROM paper_sets WHERE id='set-a'").pluck().get(), '套改名');
+assert.equal(db.prepare("SELECT source_year FROM documents WHERE id='set-paper'").pluck().get(), 2026);
+assert.equal(db.prepare("SELECT source_exam_type FROM documents WHERE id='set-answer'").pluck().get(), '二模');
+await updatePaperSet('teacher', 'set-a', { grade: '高三' });
+assert.equal(db.prepare("SELECT folder_id FROM paper_sets WHERE id='set-a'").pluck().get(), null);
+assert.equal((await getPaperLibrary('teacher', { subject: '数学', stage: 'high' })).papers.find((paper) => paper.id === 'set-a').questionCount, 2);
+await updatePaperSet('teacher', 'set-a', { grade: '九年级', folderId: folder.id });
+assert.equal(db.prepare("SELECT folder_id FROM paper_sets WHERE id='set-a'").pluck().get(), folder.id);
+
+// 删除原文件：套和题目都保留，只清来源。
+const setDelete = await deletePaperSet('teacher', 'set-a');
+assert.equal(setDelete.questionsRetained, true);
+assert.equal(db.prepare("SELECT COUNT(*) FROM paper_sets WHERE id='set-a'").pluck().get(), 1);
+assert.equal(db.prepare("SELECT COUNT(*) FROM questions WHERE document_id='set-paper'").pluck().get(), 2);
+assert.equal(db.prepare("SELECT COUNT(*) FROM documents WHERE paper_set_id='set-a' AND source_removed_at IS NULL").pluck().get(), 0);
+const removedSet = (await getPaperLibrary('teacher')).papers.find((paper) => paper.id === 'set-a');
+assert.equal(removedSet.sourceRemoved, true);
+assert.equal(removedSet.questionCount, 2);
+await assert.rejects(deletePaperSet('teacher', 'set-a'), /原文件已删除/);
 db.close();

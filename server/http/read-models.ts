@@ -1,20 +1,21 @@
-import { requestEducationScope } from "../../lib/education-scope";
+import { resolveRequestEducationScope } from "../../lib/education-scope-server";
 import { z } from "zod";
 import * as questions from "../../lib/question-repository";
 import * as school from "../../lib/school-workflow";
 import { getPaperLibrary } from "../../lib/paper-library";
+import { getWorkbenchSets } from "../../lib/workbench-sets";
 import { getPaperTemplates } from "../../lib/paper-template-repository";
 import { verifyPaperExportToken } from "../../lib/paper-export-token";
 import { requestOwner } from "../../lib/server";
 import { result, toResponse } from "../core/result";
 
 const querySchema = z.object({
-  resource: z.enum(["document-page", "documents", "bank", "review", "approved-questions", "paper", "uploaded-paper", "paper-library", "paper-templates", "teacher-mode", "classes", "class", "assignments", "assignment", "paper-print"]),
+  resource: z.enum(["document-page", "documents", "bank", "review", "approved-questions", "paper", "uploaded-paper", "paper-library", "workbench-sets", "paper-templates", "teacher-mode", "classes", "class", "assignments", "assignment", "paper-print"]),
   id: z.string().min(1).max(100).optional(),
   token: z.string().max(2000).optional(),
   ids: z.array(z.string().min(1).max(100)).max(2000).optional(),
   subject: z.string().max(60).optional(),
-  stage: z.enum(["primary", "middle", "high"]).optional(),
+  stage: z.enum(["primary", "middle", "high", "university"]).optional(),
 }).strict();
 
 export async function readModel(request: Request) {
@@ -24,7 +25,7 @@ export async function readModel(request: Request) {
   const ownerId = requestOwner(request);
   const idResources = ["review", "paper", "uploaded-paper", "class", "assignment", "paper-print"];
   if (idResources.includes(query.resource) && !query.id) return toResponse(result({ error: "缺少资源编号" }, { status: 400 }));
-  const scope = requestEducationScope(request);
+  const scope = await resolveRequestEducationScope(ownerId, request);
   let data: unknown;
   switch (query.resource) {
     case "document-page": data = await questions.getDocumentPage(ownerId, { scope }); break;
@@ -35,6 +36,7 @@ export async function readModel(request: Request) {
     case "paper": data = await questions.getPaperData(query.id!, ownerId); break;
     case "uploaded-paper": data = await questions.getUploadedPaperData(query.id!, ownerId); break;
     case "paper-library": data = await getPaperLibrary(ownerId, scope); break;
+    case "workbench-sets": data = await getWorkbenchSets(ownerId, scope); break;
     case "paper-templates": data = await getPaperTemplates(ownerId, query.subject, query.stage); break;
     case "teacher-mode": data = await school.getTeacherMode(ownerId); break;
     case "classes": data = await school.listTeachingClasses(ownerId); break;

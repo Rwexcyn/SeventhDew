@@ -1,0 +1,20 @@
+appId: cn.local.teacherdb
+productName: 拣题
+copyright: 拣题 · TeacherDB
+directories:
+  output: dist
+  buildResources: build
+files:
+  - main.js
+  - package.json
+mac:
+  category: public.app-category.education
+  icon: build/icon.icns
+  target:
+    - target: dir
+      arch: arm64
+  identity: null
+  extendInfo:
+    CFBundleDisplayName: 拣题
+    NSHumanReadableCopyright: 拣题 · TeacherDB
+    LSMinimumSystemVersion: "11.0"

@@ -1,4 +1,5 @@
 import { snapshotTeachingSkill } from "../../../../../../lib/teaching-skills";
+import { staleAiReviewSql } from "../../../../../../lib/question-ai-review";
 import { getSqlite, sqliteTransaction } from "../../../../../../db";
 import { ensureDatabase } from "../../../../../../db/bootstrap";
 import { now, requestOwner } from "../../../../../../lib/server";
@@ -91,7 +92,7 @@ export async function POST(request: Request, context: { params: Promise<{ docume
       for (const match of matches) {
         transaction.prepare(
           `UPDATE questions SET answer = CASE WHEN ? <> '' THEN ? ELSE answer END,
-             analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END, updated_at = ? WHERE id = ?`,
+             analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END, updated_at = ?, ${staleAiReviewSql()} WHERE id = ?`,
         ).run(match.answer, match.answer, match.analysis, match.analysis, timestamp, match.id);
       }
       const previous = transaction.prepare("SELECT result_json AS resultJson FROM answer_imports WHERE id = ?").get(importId) as { resultJson: string | null };

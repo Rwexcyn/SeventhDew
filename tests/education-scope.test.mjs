@@ -19,12 +19,12 @@ test('scope cookie and SQL use the same stage classification, including legacy g
 
 test('workbench pages and aggregate counts are isolated before pagination', () => {
   const db = new Database(':memory:');
-  db.exec(`CREATE TABLE documents(id TEXT,owner_id TEXT,name TEXT,status TEXT,page_count INTEGER,source_removed_at TEXT,created_at TEXT,subject TEXT,grade TEXT);
+  db.exec(`CREATE TABLE documents(id TEXT,owner_id TEXT,name TEXT,status TEXT,page_count INTEGER,source_removed_at TEXT,created_at TEXT,subject TEXT,grade TEXT,source_role TEXT DEFAULT 'paper');
     CREATE TABLE extraction_runs(document_id TEXT,page_number INTEGER,status TEXT);
     CREATE TABLE document_jobs(document_id TEXT,status TEXT);
     CREATE TABLE questions(document_id TEXT,status TEXT);`);
   for (const [id, subject, grade] of [['a','数学','九年级'],['b','英语','九年级'],['c','数学','高三']]) {
-    db.prepare("INSERT INTO documents VALUES (?,'teacher',?,'complete',1,NULL,'2026-10-18',?,?)").run(id,id,subject,grade);
+    db.prepare("INSERT INTO documents VALUES (?,'teacher',?,'complete',1,NULL,'2026-10-18',?,?,'paper')").run(id,id,subject,grade);
     db.prepare("INSERT INTO questions VALUES (?,'approved')").run(id);
     db.prepare("INSERT INTO extraction_runs VALUES (?,1,'complete')").run(id);
   }

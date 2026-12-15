@@ -1,0 +1,12 @@
+{
+  "name": "jianti-desktop",
+  "productName": "拣题",
+  "version": "1.0.0",
+  "description": "拣题 · 教师智能工作台（桌面壳）",
+  "main": "main.js",
+  "private": true,
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^25.0.0"
+  }
+}

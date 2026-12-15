@@ -1,7 +1,8 @@
 import { migrateEducationScopes } from "./education-scope-migration";
 import { teachingSkillSchemaSql } from "../lib/teaching-skill-store";
+import { stageFromGrade } from "../lib/education-taxonomy";
 import { getSqlite } from ".";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { runMigrations } from "./migrations";
 import {
   installDatabaseInvariants,
@@ -625,6 +626,265 @@ function initialize() {
       `),
     },
     { version: 11, name: "education-scope-isolation", checksum: "education-scope-isolation-v1", up: migrateEducationScopes },
+    {
+      version: 12,
+      name: "dedup-and-wrong-book",
+      checksum: "dedup-and-wrong-book-v1",
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE questions ADD COLUMN content_hash TEXT;
+        ALTER TABLE questions ADD COLUMN similar_group_id TEXT;
+        ALTER TABLE questions ADD COLUMN marked_wrong INTEGER NOT NULL DEFAULT 0 CHECK(marked_wrong IN (0,1));
+        CREATE INDEX IF NOT EXISTS questions_content_hash_idx ON questions(content_hash);
+        CREATE INDEX IF NOT EXISTS questions_marked_wrong_idx ON questions(marked_wrong);
+      `),
+    },
+    {
+      version: 13,
+      name: "figure-vector-redraw",
+      checksum: "figure-vector-redraw-v1",
+      // 题图原本只是原页裁切图。这里给每张图加一列「参数化重绘」描述，
+      // 让几何图形可以像公式一样按语义编辑，而不是永远定格成像素。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE question_assets ADD COLUMN vector_json TEXT;
+        ALTER TABLE question_assets ADD COLUMN vector_status TEXT NOT NULL DEFAULT 'none' CHECK(vector_status IN ('none','ready','failed'));
+        ALTER TABLE question_assets ADD COLUMN vector_updated_at TEXT;
+      `),
+    },
+    {
+      version: 14,
+      name: "paper-answer-pairing",
+      checksum: "paper-answer-pairing-v1",
+      // 解析类文档常常只有答案没有题，识别题目必然失败。
+      // 这里给文档加「卷 / 答案」角色和配对关系，让答案挂到原卷上。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE documents ADD COLUMN source_role TEXT NOT NULL DEFAULT 'paper' CHECK(source_role IN ('paper','answer'));
+        ALTER TABLE documents ADD COLUMN paired_document_id TEXT;
+      `),
+    },
+    {
+      version: 15,
+      name: "paper-sets",
+      checksum: "paper-sets-v1",
+      // 一套卷 = 1 份原卷 + N 份解析。之前只用 documents.paired_document_id 表达，
+      // 存在"文件级"字段里；这里升级成显式的"套"，后续导入组队、按套识别都以它为准。
+      up: sqlite => sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS paper_sets (
+          id TEXT PRIMARY KEY,
+          owner_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          subject TEXT,
+          grade TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS paper_sets_owner_idx ON paper_sets(owner_id, created_at);
+        ALTER TABLE documents ADD COLUMN paper_set_id TEXT;
+      `),
+    },
+    {
+      version: 16,
+      name: "paper-set-folders",
+      checksum: "paper-set-folders-v1",
+      // 套要能按年份/地区落到文件夹里（folder → set → 文件 三层），
+      // 复用已有的 paper_folders（自带 parent_id，可再分层）。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE paper_sets ADD COLUMN folder_id TEXT;
+      `),
+    },
+    {
+      version: 17,
+      name: "question-reference-analysis",
+      checksum: "question-reference-analysis-v1",
+      // 解析类文档对齐完就删，但审核时还需要原始解析做对照参考。
+      // 这里给每道题存一份「原始解析快照」（来自解析文档原文），
+      // 审核时 AI 用它对比，让答案/解析更完善。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE questions ADD COLUMN reference_answer TEXT NOT NULL DEFAULT '';
+        ALTER TABLE questions ADD COLUMN reference_analysis TEXT NOT NULL DEFAULT '';
+      `),
+    },
+    {
+      version: 18,
+      name: "custom-branding",
+      checksum: "custom-branding-v1",
+      // 品牌区文案（左上角标题/副标题）和左下角签名允许用户自定义。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE app_settings ADD COLUMN brand_title TEXT NOT NULL DEFAULT '';
+        ALTER TABLE app_settings ADD COLUMN brand_subtitle TEXT NOT NULL DEFAULT '';
+        ALTER TABLE app_settings ADD COLUMN sidebar_footnote TEXT NOT NULL DEFAULT '';
+      `),
+    },
+    {
+      version: 19,
+      name: "duplicate-ignores",
+      checksum: "duplicate-ignores-v1",
+      // 查重时老师可以判定「这两道其实不是重复」；记住这个判断，下次别再烦他。
+      // 用归一化后的题对 key 存，题目增删不影响已忽略的判定。
+      up: sqlite => sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS duplicate_ignores (
+          owner_id TEXT NOT NULL,
+          pair_key TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (owner_id, pair_key)
+        );
+      `),
+    },
+    {
+      version: 20,
+      name: "paper-set-folder-scope",
+      checksum: "paper-set-folder-scope-v1",
+      // 年份文件夹以前用 resolveYearFolder 无条件建在「初中·数学」范围，
+      // 但套里的原卷大多是高中 → 高中范围下文件夹不可见，套也移不进去。
+      // 这里按套内原卷的年级把文件夹归到正确学段；同一文件夹里混了多个学段时，
+      // 复制出对应学段的文件夹并把套挪过去，原文件夹保留给原学段。
+      up: sqlite => {
+        type Folder = { id: string; owner_id: string; parent_id: string | null; name: string; subject: string; stage: string; created_at: string; updated_at: string };
+        type SetRow = { setId: string; folderId: string; subject: string; grade: string | null };
+        const folders = sqlite.prepare("SELECT * FROM paper_folders").all() as Folder[];
+        if (!folders.length) return;
+        const sets = sqlite.prepare(`
+          SELECT ps.id AS setId, ps.folder_id AS folderId, COALESCE(ps.subject, '数学') AS subject,
+                 (SELECT d.grade FROM documents d
+                   WHERE d.paper_set_id = ps.id AND COALESCE(d.source_role, 'paper') = 'paper'
+                     AND d.source_removed_at IS NULL
+                   ORDER BY d.created_at LIMIT 1) AS grade
+            FROM paper_sets ps WHERE ps.folder_id IS NOT NULL
+        `).all() as SetRow[];
+        const groups = new Map<string, Map<string, { subject: string; stage: string; setIds: string[] }>>();
+        for (const set of sets) {
+          const stage = stageFromGrade(set.grade);
+          const key = JSON.stringify([set.subject, stage]);
+          const folderGroups = groups.get(set.folderId) ?? new Map();
+          const group = folderGroups.get(key) ?? { subject: set.subject, stage, setIds: [] };
+          group.setIds.push(set.setId);
+          folderGroups.set(key, group);
+          groups.set(set.folderId, folderGroups);
+        }
+        const findTwin = (folder: Folder, subject: string, stage: string) => sqlite.prepare(
+          "SELECT id FROM paper_folders WHERE owner_id = ? AND parent_id IS ? AND name = ? COLLATE NOCASE AND subject = ? AND stage = ?",
+        ).get(folder.owner_id, folder.parent_id, folder.name, subject, stage) as { id: string } | undefined;
+        const createTwin = (folder: Folder, subject: string, stage: string) => {
+          const id = randomUUID();
+          sqlite.prepare("INSERT INTO paper_folders (id, owner_id, parent_id, name, created_at, updated_at, subject, stage) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(id, folder.owner_id, folder.parent_id, folder.name, folder.created_at, folder.updated_at, subject, stage);
+          return id;
+        };
+        const moveSets = (setIds: string[], folderId: string) => {
+          for (const setId of setIds) sqlite.prepare("UPDATE paper_sets SET folder_id = ? WHERE id = ?").run(folderId, setId);
+        };
+        for (const folder of folders) {
+          const folderGroups = groups.get(folder.id);
+          if (!folderGroups?.size) continue;
+          const entries = [...folderGroups.values()];
+          const ownKey = JSON.stringify([folder.subject, folder.stage]);
+          const own = folderGroups.get(ownKey) ?? entries[0];
+          // 单个学段：直接把文件夹改到正确学段（同名同范围的文件夹已存在则合并过去）。
+          if (entries.length === 1) {
+            if (own.subject !== folder.subject || own.stage !== folder.stage) {
+              const twin = findTwin(folder, own.subject, own.stage);
+              if (twin && twin.id !== folder.id) moveSets(own.setIds, twin.id);
+              else sqlite.prepare("UPDATE paper_folders SET subject = ?, stage = ? WHERE id = ?").run(own.subject, own.stage, folder.id);
+            }
+            continue;
+          }
+          // 混了多个学段：原文件夹留给优先学段，其余学段各用同名文件夹。
+          if (own.subject !== folder.subject || own.stage !== folder.stage) {
+            const twin = findTwin(folder, own.subject, own.stage);
+            if (twin && twin.id !== folder.id) {
+              moveSets(own.setIds, twin.id);
+            } else {
+              sqlite.prepare("UPDATE paper_folders SET subject = ?, stage = ? WHERE id = ?").run(own.subject, own.stage, folder.id);
+            }
+          }
+          for (const group of entries) {
+            if (group === own) continue;
+            const twin = findTwin(folder, group.subject, group.stage);
+            moveSets(group.setIds, twin?.id ?? createTwin(folder, group.subject, group.stage));
+          }
+        }
+      },
+    },
+    {
+      version: 21,
+      name: "folder-import-mode",
+      checksum: "folder-import-mode-v1",
+      // 文件夹导入时，「选中的文件夹 / 每个子文件夹」就是一套。
+      // 记下来源，自动对齐时才能对「还没有解析角色」的套也按内容判角色。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE paper_sets ADD COLUMN import_mode TEXT NOT NULL DEFAULT 'auto';
+      `),
+    },
+    {
+      version: 22,
+      name: "sculta-figure-script",
+      checksum: "sculta-figure-script-v1",
+      // 3D 图形由 Sculta-Pipe 脚本生成；保留脚本，老师可回来改参数重渲染。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE question_assets ADD COLUMN sculta_script TEXT;
+      `),
+    },
+    {
+      version: 23,
+      name: "generated-figure-kind",
+      checksum: "generated-figure-kind-v1",
+      // 区分 AI 生成图：vector（带字母的矢量标注图）/ crop（原卷裁剪图）/ jsxgraph（平面图）。
+      // 生成图不是原卷裁切图，保存题目时必须原样保留。
+      up: sqlite => sqlite.exec(`
+        ALTER TABLE question_assets ADD COLUMN generated_kind TEXT;
+        UPDATE question_assets SET generated_kind = 'sculta' WHERE sculta_script IS NOT NULL;
+      `),
+    },
+    {
+      version: 24,
+      name: "remove-sculta-column",
+      checksum: "remove-sculta-column-v1",
+      // Sculta 已从拣题移除；旧字段不再使用。旧资产保留为 generated_kind='sculta' 显示。
+      up: sqlite => {
+        const columns = sqlite.prepare("PRAGMA table_info(question_assets)").all() as Array<{ name: string }>;
+        if (columns.some((column) => column.name === "sculta_script")) {
+          sqlite.exec("ALTER TABLE question_assets DROP COLUMN sculta_script;");
+        }
+      },
+    },
+    {
+      version: 25,
+      name: "clear-stale-extraction-issues",
+      checksum: "clear-stale-extraction-issues-v1",
+      // Word 导入早期给很多题打了「缺答案/缺解析」；后来答案/解析已经补齐，
+      // 这些旧标记还留着，审核页就会出现「已入库 + 识别异常」的矛盾。
+      // 只清理对应字段已经有内容的 transcription_absent，不碰其他异常。
+      up: sqlite => {
+        const rows = sqlite.prepare(
+          `SELECT id, extraction_issues_json AS issues, stem, options_json AS optionsJson, answer, analysis
+             FROM questions
+            WHERE extraction_issues_json IS NOT NULL AND extraction_issues_json <> '[]'`,
+        ).all() as Array<{ id: string; issues: string; stem: string; optionsJson: string | null; answer: string | null; analysis: string | null }>;
+        const update = sqlite.prepare("UPDATE questions SET extraction_issues_json = ? WHERE id = ?");
+        for (const row of rows) {
+          let issues: Array<{ code?: string; field?: string }>;
+          try { issues = JSON.parse(row.issues) as Array<{ code?: string; field?: string }>; } catch { continue; }
+          if (!Array.isArray(issues) || !issues.length) continue;
+          let options: Array<{ key?: string; content?: string }> = [];
+          try { options = JSON.parse(row.optionsJson ?? "[]") as Array<{ key?: string; content?: string }>; } catch { options = []; }
+          const valueFor = (field?: string) => {
+            if (field === "stem") return row.stem;
+            if (field === "answer") return row.answer;
+            if (field === "analysis") return row.analysis;
+            if (field === "options") return options.some((option) => String(option.content ?? "").trim()) ? "present" : "";
+            if (field?.startsWith("options.")) {
+              const key = field.slice("options.".length);
+              return options.find((option) => String(option.key ?? "") === key)?.content ?? "";
+            }
+            return "";
+          };
+          const filtered = issues.filter((issue) => {
+            if (issue.code !== "transcription_absent") return true;
+            return !String(valueFor(issue.field) ?? "").trim();
+          });
+          if (filtered.length !== issues.length) update.run(JSON.stringify(filtered), row.id);
+        }
+      },
+    },
   ]);
   initialized = true;
 }

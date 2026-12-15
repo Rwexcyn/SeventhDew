@@ -2,6 +2,7 @@ export const educationStages = [
   { value: "primary", label: "小学", defaultGrade: "六年级" },
   { value: "middle", label: "初中", defaultGrade: "九年级" },
   { value: "high", label: "高中", defaultGrade: "高三" },
+  { value: "university", label: "大学", defaultGrade: "大一" },
 ] as const;
 
 export type EducationStage = (typeof educationStages)[number]["value"];
@@ -34,8 +35,9 @@ const textbookBySubject: Partial<Record<EducationSubject, string[]>> = {
 
 export const gradesByStage: Record<EducationStage, string[]> = {
   primary: ["一年级", "二年级", "三年级", "四年级", "五年级", "六年级"],
-  middle: ["七年级", "八年级", "九年级"],
-  high: ["高一", "高二", "高三"],
+  middle: ["七年级", "八年级", "九年级", "初中竞赛"],
+  high: ["高一", "高二", "高三", "竞赛"],
+  university: ["大一", "大二", "大三", "大四", "研一", "研二", "研三", "大学竞赛"],
 };
 
 const commonBySubject: Record<EducationSubject, string[]> = {
@@ -55,6 +57,8 @@ const mathTags: Record<EducationStage, string[]> = {
   primary: ["整数与小数", "分数与百分数", "四则运算", "简易方程", "图形与测量", "位置与方向", "统计图表", "可能性", "解决问题"],
   middle: ["实数", "整式与分式", "一次方程与不等式", "二次方程", "一次函数", "反比例函数", "二次函数", "三角形", "四边形", "圆", "相似", "锐角三角比", "统计", "概率", "几何证明"],
   high: ["集合与逻辑", "函数性质", "指数对数", "三角函数", "平面向量", "数列", "立体几何", "解析几何", "概率统计", "导数", "复数", "计数原理"],
+  // 大学按公共基础课主干划分，便于高数、线代、概率分别归题
+  university: ["微积分", "极限与连续", "导数与微分", "积分", "级数", "线性代数", "矩阵与行列式", "向量空间", "概率论", "数理统计", "常微分方程", "解析几何", "复变函数", "数学建模"],
 };
 
 const stageSpecific: Partial<Record<EducationSubject, Partial<Record<EducationStage, string[]>>>> = {
@@ -77,6 +81,11 @@ export function stageLabel(stage: EducationStage) {
 
 export function stageFromGrade(grade?: string | null): EducationStage {
   if (!grade) return "middle";
+  // 先判断大学：年级名里含「大、研」等字样，放后面会被 K12 规则抢先命中。
+  // （中职/职高已并入高中阶段，不再单列学段，见下方 high 分支）
+  if (/大学|本科|专科|高职|大[一二三四五]|研[一二三]|硕士|博士|博[一二三四五]/.test(grade)) return "university";
+  if (/中职|职高|中专|技校|职专|职业高中/.test(grade)) return "high";
+  if (/^(高中)?竞赛$/.test(grade)) return "high";
   if (/高/.test(grade)) return "high";
   if (/初|中学|七|八|九/.test(grade)) return "middle";
   if (/小学|一|二|三|四|五|六/.test(grade)) return "primary";
@@ -101,9 +110,14 @@ export function textbookEditions(subject: string, stage: EducationStage = "middl
 }
 
 export function contextualPresetTags(subject: string, stage: EducationStage, region?: string | null, textbook?: string | null) {
+  const curriculum = stage === "high"
+    ? "课程标准·高中"
+    : stage === "university"
+      ? "课程标准·大学"
+      : "课程标准·义务教育";
   return Array.from(new Set([
     ...presetTags(subject, stage),
-    stage === "high" ? "课程标准·高中" : "课程标准·义务教育",
+    curriculum,
     ...(region && region !== "全国" ? [`地区·${region}`] : []),
     ...(textbook && textbook !== "其他版本" ? [`教材·${textbook}`] : []),
   ]));

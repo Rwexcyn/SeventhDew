@@ -1,0 +1,223 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+  background: rgba(13, 25, 34, .5);
+  backdrop-filter: blur(2px);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 100%);
+  max-height: calc(100vh - 60px);
+  overflow: hidden;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 30px 90px rgba(10, 24, 34, .38);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e8eef2;
+}
+
+.head strong { display: block; font-size: 16px; color: #1b2d39; }
+.head small { display: block; margin-top: 3px; font-size: 11.5px; color: #7b8c98; line-height: 1.5; }
+
+.close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: #f1f5f8;
+  color: #5d707d;
+  cursor: pointer;
+  transition: .15s;
+}
+.close:hover { background: #e6eef3; color: #b03636; }
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px;
+  overflow: auto;
+  background: #fafcfd;
+}
+
+.error {
+  padding: 8px 12px;
+  border: 1px solid #f0cfc9;
+  border-radius: 8px;
+  background: #fdf4f2;
+  color: #a5473c;
+  font-size: 12px;
+}
+
+.empty { padding: 30px; text-align: center; color: #7b8c98; font-size: 13px; }
+
+.card {
+  padding: 12px 14px;
+  border: 1px solid #e4ebf0;
+  border-radius: 11px;
+  background: #fff;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 9px;
+  font-size: 11px;
+  color: #7b8c98;
+}
+
+.index {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #eaf2f7;
+  color: #154d6d;
+  font-weight: 700;
+  font-size: 10.5px;
+}
+
+.type {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #f1f5f8;
+  color: #4b6373;
+  font-weight: 650;
+  font-size: 10.5px;
+}
+
+.source {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page { flex: none; }
+
+.removeBtn {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid #eecec7;
+  border-radius: 6px;
+  background: #fdf5f3;
+  color: #b3473a;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: .15s;
+}
+.removeBtn:hover:not(:disabled) { background: #fbe9e5; border-color: #e6b5aa; }
+.removeBtn:disabled { opacity: .45; cursor: not-allowed; }
+
+.stem {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: #23323d;
+}
+
+.options {
+  display: grid;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f7fafc;
+}
+
+.option { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.7; color: #33474f; }
+
+.optionKey {
+  flex: none;
+  width: 17px;
+  color: #6e8492;
+  font-weight: 700;
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.optionText { min-width: 0; }
+
+.answer {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e2eaef;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #1f4a3c;
+}
+
+.answerLabel {
+  flex: none;
+  color: #5c7d6e;
+  font-weight: 700;
+  font-size: 11px;
+  padding-top: 2px;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid #e8eef2;
+  background: #fff;
+}
+
+.ghost {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid #dde6ec;
+  border-radius: 8px;
+  background: #fff;
+  color: #5d707d;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.ghost:hover { background: #f4f8fa; }
+
+.ignoreBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 8px;
+  background: #154d6d;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: .15s;
+}
+.ignoreBtn:hover:not(:disabled) { background: #1b5f85; }
+.ignoreBtn:disabled { opacity: .6; cursor: not-allowed; }
