@@ -356,14 +356,14 @@
 .draw-box {
   position: absolute;
   z-index: 40;
-  border: 2px dashed #1f7f70;
-  background: rgba(31, 127, 112, .14);
+  border: 2px dashed #4b9be0;
+  background: rgba(75, 155, 224, .14);
   pointer-events: none;
 }
 .draw-box.saved {
   border-style: solid;
-  border-color: #1f7f70;
-  background: rgba(31, 127, 112, .15);
+  border-color: #4b9be0;
+  background: rgba(75, 155, 224, .15);
   pointer-events: auto;
 }
 .draw-banner {
@@ -371,25 +371,25 @@
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  background: #e8f5f2;
-  border-bottom: 1px solid #b4ded4;
-  color: #155c51;
+  background: #edf6fe;
+  border-bottom: 1px solid #b5d8f7;
+  color: #2466a3;
   font-size: 12px;
   flex-shrink: 0;
 }
 .draw-banner > span { flex: 1 1 auto; line-height: 1.45; }
 .draw-banner > button {
   padding: 4px 10px;
-  border: 1px solid #96cdc1;
+  border: 1px solid #9ccaf4;
   border-radius: 7px;
   background: #ffffff;
-  color: #155c51;
+  color: #2466a3;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
-.draw-banner > button:hover { background: #dff2ed; }
+.draw-banner > button:hover { background: #dfeffd; }
 .editor-title {
   display: flex;
   align-items: center;

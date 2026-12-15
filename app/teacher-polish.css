@@ -1,23 +1,23 @@
 /* ==========================================================================
-   Teacher UX & Visual Polish Layer — Zhiyuan Celadon Jade Palette
+   Teacher UX & Visual Polish Layer — Soft Sky Blue Palette
    (loaded after theme-blue.css)
    ========================================================================== */
 
 :root {
-  --zy-primary: #1f7f70;
-  --zy-primary-hover: #176b5e;
-  --zy-primary-deep: #155c51;
-  --zy-tint: #e8f5f2;
-  --zy-tint-hover: #d8eee9;
-  --zy-tint-border: #a7d6cc;
-  --zy-canvas: #f4f7f6;
-  --zy-border: #e0eae7;
+  --zy-primary: #4b9be0;
+  --zy-primary-hover: #3888ce;
+  --zy-primary-deep: #2466a3;
+  --zy-tint: #edf6fe;
+  --zy-tint-hover: #dfeffd;
+  --zy-tint-border: #b5d8f7;
+  --zy-canvas: #f5f9fd;
+  --zy-border: #e1ecf6;
 }
 
-/* 1. Soft celadon-tinted canvas depth & card breathing room (Light default) */
+/* 1. Soft airy sky-blue canvas depth & card breathing room (Light default) */
 body {
   background: var(--zy-canvas) !important;
-  color: #1c2c29;
+  color: #1f2e3d;
 }
 
 .app-main {
@@ -26,16 +26,16 @@ body {
 
 .sidebar {
   background: #ffffff !important;
-  border-right: 1px solid #e1ebe8 !important;
-  box-shadow: 1px 0 0 rgba(20, 66, 58, 0.025);
+  border-right: 1px solid #e3edf7 !important;
+  box-shadow: 1px 0 0 rgba(56, 136, 206, 0.03);
 }
 
-/* Replace deep-blue brand accents with Zhiyuan Celadon Jade across the whole app */
+/* Replace dark navy accents with airy soft sky blue across the whole app */
 .brand-mark,
 .sidebar .brand-mark {
-  background: linear-gradient(145deg, #e2f4ef, #eef8f5) !important;
+  background: linear-gradient(145deg, #e7f3fe, #f2f8ff) !important;
   color: var(--zy-primary) !important;
-  border-color: #c2e3db !important;
+  border-color: #c5e1fa !important;
 }
 
 .sidebar .side-nav a.active,
@@ -97,7 +97,7 @@ button.wb-button.wb-primary,
 }
 
 .wb-set-progress [role="progressbar"] > i {
-  background: linear-gradient(90deg, #2ca18e, #1d7a6b) !important;
+  background: linear-gradient(90deg, #74baf2, #4b9be0) !important;
 }
 
 .bank-scope-label,
@@ -121,8 +121,8 @@ button.wb-button.wb-primary,
 }
 
 .wb-overview > button:hover {
-  border-color: #9ecfc4 !important;
-  box-shadow: 0 6px 18px rgba(31, 127, 112, 0.1) !important;
+  border-color: #a4cff5 !important;
+  box-shadow: 0 6px 18px rgba(75, 155, 224, 0.12) !important;
   transform: translateY(-1px);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
@@ -281,7 +281,7 @@ button.wb-button.wb-primary,
 
 .wb-row-primary.is-review:hover {
   background: var(--zy-tint-hover) !important;
-  border-color: #7cc0b2 !important;
+  border-color: #8cc4f4 !important;
 }
 
 .wb-row-primary.is-view {
@@ -450,7 +450,7 @@ button.wb-button.wb-primary,
 }
 
 .knowledge-navigator button[aria-pressed="true"] .knowledge-count {
-  background: rgba(31, 127, 112, 0.14);
+  background: rgba(75, 155, 224, 0.15);
   color: var(--zy-primary-deep);
 }
 
@@ -503,7 +503,7 @@ button.wb-button.wb-primary,
 
 .bank-toggle-chip:hover {
   border-color: var(--zy-tint-border);
-  background: #f2faf8;
+  background: #f3f9fe;
 }
 
 .bank-toggle-chip.active {
@@ -604,13 +604,13 @@ button.wb-button.wb-primary,
 }
 
 .question-cards.list .question-card:hover {
-  border-color: #a9d5cb !important;
-  box-shadow: 0 4px 14px rgba(24, 92, 81, 0.06) !important;
+  border-color: #afd5f6 !important;
+  box-shadow: 0 4px 14px rgba(75, 155, 224, 0.08) !important;
 }
 
 .question-cards.list .question-card.selected {
   border-color: var(--zy-primary) !important;
-  background: #f3fbf9 !important;
+  background: #f4faff !important;
 }
 
 .question-card .question-stem-text {
@@ -1076,7 +1076,7 @@ button.wb-button.wb-primary,
 }
 
 .presenter-overlay.theme-dark .presenter-option b {
-  color: #6dd5c3;
+  color: #87c8fa;
 }
 
 .presenter-reveal {
@@ -1260,8 +1260,8 @@ html[data-appearance="dark"] .knowledge-navigator .knowledge-all {
 
 html[data-appearance="dark"] .sidebar .side-nav a.active,
 html[data-appearance="dark"] .knowledge-navigator button[aria-pressed="true"] {
-  background: #173833 !important;
-  color: #73dac8 !important;
+  background: #1b324a !important;
+  color: #8cc9fb !important;
 }
 
 html[data-appearance="dark"] .wb-overview > button,
@@ -1331,19 +1331,19 @@ html[data-appearance="dark"] .appearance-switch > button {
 }
 
 html[data-appearance="dark"] .appearance-switch > button.active {
-  background: #1a3b36;
-  color: #73dac8;
+  background: #1e354d;
+  color: #8cc9fb;
 }
 
 html[data-appearance="dark"] .knowledge-count {
-  background: #213432;
-  color: #9ec6be;
+  background: #223244;
+  color: #a4c3e0;
 }
 
 html[data-appearance="dark"] .wb-row-primary.is-review {
-  background: #173c36 !important;
-  border-color: #276157 !important;
-  color: #77dfcd !important;
+  background: #1c354f !important;
+  border-color: #2f5a85 !important;
+  color: #93cefc !important;
 }
 
 html[data-appearance="dark"] .wb-row-primary.is-view {
@@ -1363,9 +1363,9 @@ html[data-appearance="dark"] .wb-more-menu > button:hover {
 }
 
 html[data-appearance="dark"] .bank-toggle-chip.active {
-  background: #173c36 !important;
-  border-color: #2c7a6c !important;
-  color: #77dfcd !important;
+  background: #1c354f !important;
+  border-color: #3a75ad !important;
+  color: #93cefc !important;
 }
 
 @media (max-width: 760px) {
