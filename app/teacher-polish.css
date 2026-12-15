@@ -1,35 +1,123 @@
 /* ==========================================================================
-   Teacher UX & Visual Polish Layer (loaded after theme-blue.css)
+   Teacher UX & Visual Polish Layer — Zhiyuan Celadon Jade Palette
+   (loaded after theme-blue.css)
    ========================================================================== */
 
-/* 1. Soft canvas depth & card breathing room (Light default) */
+:root {
+  --zy-primary: #1f7f70;
+  --zy-primary-hover: #176b5e;
+  --zy-primary-deep: #155c51;
+  --zy-tint: #e8f5f2;
+  --zy-tint-hover: #d8eee9;
+  --zy-tint-border: #a7d6cc;
+  --zy-canvas: #f4f7f6;
+  --zy-border: #e0eae7;
+}
+
+/* 1. Soft celadon-tinted canvas depth & card breathing room (Light default) */
 body {
-  background: #f4f6f9 !important;
-  color: #1e2a35;
+  background: var(--zy-canvas) !important;
+  color: #1c2c29;
 }
 
 .app-main {
-  background: #f4f6f9 !important;
+  background: var(--zy-canvas) !important;
 }
 
 .sidebar {
   background: #ffffff !important;
-  border-right: 1px solid #e5ebf1 !important;
-  box-shadow: 1px 0 0 rgba(15, 35, 55, 0.02);
+  border-right: 1px solid #e1ebe8 !important;
+  box-shadow: 1px 0 0 rgba(20, 66, 58, 0.025);
+}
+
+/* Replace deep-blue brand accents with Zhiyuan Celadon Jade across the whole app */
+.brand-mark,
+.sidebar .brand-mark {
+  background: linear-gradient(145deg, #e2f4ef, #eef8f5) !important;
+  color: var(--zy-primary) !important;
+  border-color: #c2e3db !important;
+}
+
+.sidebar .side-nav a.active,
+.side-settings-btn.active,
+.knowledge-navigator button[aria-pressed="true"],
+.bank-type-options button[aria-pressed="true"] {
+  background: var(--zy-tint) !important;
+  color: var(--zy-primary-deep) !important;
+  border-color: var(--zy-tint-border) !important;
+}
+
+.sidebar .side-nav a.active i,
+.sidebar .side-nav a.active svg {
+  color: var(--zy-primary) !important;
+}
+
+.btn-primary,
+.btn-dark,
+.wb-button.wb-primary,
+button.wb-button.wb-primary,
+.wb-upload-trigger,
+.upload-trigger,
+.question-add-to-basket.in-basket,
+.settings-mode-pills > button.active,
+.presenter-num,
+.presenter-primary,
+.presenter-dots > button.active,
+.presenter-group > button.active,
+.stage-switch button.active,
+.ai-review-toggle[aria-checked="true"] .toggle-track,
+.ai-review-toggle.on .toggle-track,
+.wb-ai-review-setting [aria-checked="true"] .wb-toggle-track {
+  background: var(--zy-primary) !important;
+  border-color: var(--zy-primary) !important;
+  color: #ffffff !important;
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-dark:hover:not(:disabled),
+.wb-button.wb-primary:hover:not(:disabled),
+.presenter-primary:hover:not(:disabled) {
+  background: var(--zy-primary-hover) !important;
+  border-color: var(--zy-primary-hover) !important;
+}
+
+.question-add-to-basket:not(.in-basket) {
+  background: var(--zy-tint) !important;
+  border-color: var(--zy-tint-border) !important;
+  color: var(--zy-primary-deep) !important;
+}
+
+.question-add-to-basket:not(.in-basket):hover {
+  background: var(--zy-tint-hover) !important;
+}
+
+.wb-set-progress [role="progressbar"] > i {
+  background: linear-gradient(90deg, #2ca18e, #1d7a6b) !important;
+}
+
+.bank-scope-label,
+.bank-open-basket b,
+.wb-tabs button[aria-selected="true"] {
+  background: var(--zy-tint) !important;
+  color: var(--zy-primary-deep) !important;
+}
+
+.wb-tabs button[aria-selected="true"] b {
+  color: var(--zy-primary) !important;
 }
 
 .wb-overview > button,
 .wb-library,
 .bank-explorer.card {
   background: #ffffff !important;
-  border: 1px solid #e2e8ef !important;
+  border: 1px solid var(--zy-border) !important;
   border-radius: 14px !important;
-  box-shadow: 0 2px 10px rgba(15, 35, 55, 0.035) !important;
+  box-shadow: 0 2px 10px rgba(20, 66, 58, 0.035) !important;
 }
 
 .wb-overview > button:hover {
-  border-color: #b7ccdf !important;
-  box-shadow: 0 6px 18px rgba(21, 78, 119, 0.08) !important;
+  border-color: #9ecfc4 !important;
+  box-shadow: 0 6px 18px rgba(31, 127, 112, 0.1) !important;
   transform: translateY(-1px);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
@@ -68,8 +156,8 @@ body {
 
 .appearance-switch > button.active {
   background: #ffffff;
-  color: #154e77;
-  box-shadow: 0 1px 3px rgba(15, 35, 55, 0.1);
+  color: var(--zy-primary);
+  box-shadow: 0 1px 3px rgba(15, 55, 48, 0.1);
 }
 
 .settings-modal-mode {
@@ -181,14 +269,14 @@ body {
 }
 
 .wb-row-primary.is-review {
-  background: #eef5fb !important;
-  border: 1px solid #c5dcf0 !important;
-  color: #144f7a !important;
+  background: var(--zy-tint) !important;
+  border: 1px solid var(--zy-tint-border) !important;
+  color: var(--zy-primary-deep) !important;
 }
 
 .wb-row-primary.is-review:hover {
-  background: #dfeef9 !important;
-  border-color: #9ec5e6 !important;
+  background: var(--zy-tint-hover) !important;
+  border-color: #7cc0b2 !important;
 }
 
 .wb-row-primary.is-view {
@@ -314,21 +402,21 @@ body {
 
 .bank-tabbar-clean .resource-folder-toggle.active,
 .bank-tabbar-clean .resource-folder-toggle:hover {
-  border-color: #9ec0db;
-  background: #eef5fb;
-  color: #144e78;
+  border-color: var(--zy-tint-border);
+  background: var(--zy-tint);
+  color: var(--zy-primary-deep);
 }
 
 .bank-present-trigger {
   height: 36px !important;
-  border-color: #b9d4ea !important;
-  background: #eef6fc !important;
-  color: #144f79 !important;
+  border-color: var(--zy-tint-border) !important;
+  background: var(--zy-tint) !important;
+  color: var(--zy-primary-deep) !important;
   font-weight: 600 !important;
 }
 
 .bank-present-trigger:hover {
-  background: #dfeef9 !important;
+  background: var(--zy-tint-hover) !important;
 }
 
 .knowledge-navigator .knowledge-all,
@@ -357,8 +445,8 @@ body {
 }
 
 .knowledge-navigator button[aria-pressed="true"] .knowledge-count {
-  background: rgba(21, 78, 119, 0.14);
-  color: #154e77;
+  background: rgba(31, 127, 112, 0.14);
+  color: var(--zy-primary-deep);
 }
 
 .bank-toolbar-v2 {
@@ -409,14 +497,14 @@ body {
 }
 
 .bank-toggle-chip:hover {
-  border-color: #abc4d9;
-  background: #f3f8fc;
+  border-color: var(--zy-tint-border);
+  background: #f2faf8;
 }
 
 .bank-toggle-chip.active {
-  border-color: #1f6494;
-  background: #e9f3fb;
-  color: #144e78;
+  border-color: var(--zy-primary);
+  background: var(--zy-tint);
+  color: var(--zy-primary-deep);
 }
 
 .bank-filter-row-v2 {
@@ -511,13 +599,13 @@ body {
 }
 
 .question-cards.list .question-card:hover {
-  border-color: #c2d5e6 !important;
-  box-shadow: 0 4px 14px rgba(18, 52, 82, 0.055) !important;
+  border-color: #a9d5cb !important;
+  box-shadow: 0 4px 14px rgba(24, 92, 81, 0.06) !important;
 }
 
 .question-cards.list .question-card.selected {
-  border-color: #4682b0 !important;
-  background: #f7fbff !important;
+  border-color: var(--zy-primary) !important;
+  background: #f3fbf9 !important;
 }
 
 .question-card .question-stem-text {
@@ -553,7 +641,7 @@ body {
 }
 
 .bank-options-inline b {
-  color: #154e77;
+  color: var(--zy-primary);
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -978,12 +1066,12 @@ body {
 }
 
 .presenter-option b {
-  color: #154e77;
+  color: var(--zy-primary);
   flex-shrink: 0;
 }
 
 .presenter-overlay.theme-dark .presenter-option b {
-  color: #79bcf2;
+  color: #6dd5c3;
 }
 
 .presenter-reveal {
@@ -1167,8 +1255,8 @@ html[data-appearance="dark"] .knowledge-navigator .knowledge-all {
 
 html[data-appearance="dark"] .sidebar .side-nav a.active,
 html[data-appearance="dark"] .knowledge-navigator button[aria-pressed="true"] {
-  background: #223347 !important;
-  color: #8cc4f2 !important;
+  background: #173833 !important;
+  color: #73dac8 !important;
 }
 
 html[data-appearance="dark"] .wb-overview > button,
@@ -1238,19 +1326,19 @@ html[data-appearance="dark"] .appearance-switch > button {
 }
 
 html[data-appearance="dark"] .appearance-switch > button.active {
-  background: #243345;
-  color: #8cc4f2;
+  background: #1a3b36;
+  color: #73dac8;
 }
 
 html[data-appearance="dark"] .knowledge-count {
-  background: #243140;
-  color: #9cb2c6;
+  background: #213432;
+  color: #9ec6be;
 }
 
 html[data-appearance="dark"] .wb-row-primary.is-review {
-  background: #1d354d !important;
-  border-color: #2e5274 !important;
-  color: #90caf7 !important;
+  background: #173c36 !important;
+  border-color: #276157 !important;
+  color: #77dfcd !important;
 }
 
 html[data-appearance="dark"] .wb-row-primary.is-view {
@@ -1270,9 +1358,9 @@ html[data-appearance="dark"] .wb-more-menu > button:hover {
 }
 
 html[data-appearance="dark"] .bank-toggle-chip.active {
-  background: #1d3650 !important;
-  border-color: #3b72a2 !important;
-  color: #92cbf7 !important;
+  background: #173c36 !important;
+  border-color: #2c7a6c !important;
+  color: #77dfcd !important;
 }
 
 @media (max-width: 760px) {
