@@ -35,11 +35,19 @@ export type CropSourcePage = {
   /** 这份页面属于哪份文档（原卷 / 解析），用于切换 */
   documentName?: string;
   documentId?: string;
+  /** 是否为主原卷页面（匹配 region.docId === "paper"） */
+  isPrimaryPaper?: boolean;
 };
 
 const TYPE_LABELS: Record<string, string> = {
   single: "单选题", multiple: "多选题", fill: "填空题", answer: "解答题",
 };
+
+function matchesPage(page: CropSourcePage, region: CropRegion) {
+  if (page.pageNumber !== region.page) return false;
+  if (region.docId === "paper") return !page.documentId || page.documentId === "paper" || page.isPrimaryPaper === true;
+  return page.documentId === region.docId;
+}
 
 /**
  * 把一张页面上的 bbox 裁成图片，返回 dataURL。
@@ -49,7 +57,7 @@ async function cropAndStitch(regions: CropRegion[], pages: CropSourcePage[]): Pr
   const pieces: Array<{ canvas: HTMLCanvasElement }> = [];
   for (const region of regions) {
     // 必须同时匹配 docId：原卷第 1 页和解析第 1 页页码相同，只按页码会裁错图
-    const page = pages.find((item) => item.pageNumber === region.page && (item.documentId ?? "paper") === region.docId);
+    const page = pages.find((item) => matchesPage(item, region));
     if (!page) continue;
     const image = new Image();
     image.crossOrigin = "anonymous";
@@ -94,11 +102,24 @@ async function cropAndStitch(regions: CropRegion[], pages: CropSourcePage[]): Pr
   return merged.toDataURL("image/jpeg", 0.92);
 }
 
+function parseRecognizedOptions(raw: string[]): Array<{ key: string; content: string }> {
+  return raw
+    .map((item, idx) => {
+      const text = String(item ?? "").trim();
+      if (!text) return null;
+      const match = /^([A-Z])[\s.、．:：)）]+([\s\S]*)$/.exec(text);
+      if (match) return { key: match[1], content: match[2].trim() };
+      return { key: String.fromCharCode(65 + idx), content: text };
+    })
+    .filter((item): item is { key: string; content: string } => Boolean(item && item.key));
+}
+
 export function CropRecognizePanel({
   questionId,
   questionNumber,
   regions,
   pages,
+  defaultMode = "analysis",
   onAdopt,
   onClose,
 }: {
@@ -108,16 +129,24 @@ export function CropRecognizePanel({
   regions: CropRegion[];
   /** 可选页面：原卷页 + 解析页 */
   pages: CropSourcePage[];
-  onAdopt: (result: { answer: string; analysis: string; stem?: string }) => void;
+  /** 默认识别模式：补新题默认认题干+选项+解析，改解析默认只认解析 */
+  defaultMode?: "question" | "analysis";
+  onAdopt: (result: {
+    type?: "single" | "multiple" | "fill" | "answer";
+    stem?: string;
+    options?: Array<{ key: string; content: string }>;
+    answer: string;
+    analysis: string;
+  }) => void;
   onClose: () => void;
 }) {
-  const [mode, setMode] = useState<"question" | "analysis">("analysis");
+  const [mode, setMode] = useState<"question" | "analysis">(defaultMode);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [result, setResult] = useState<RecognizeResult | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
 
-  const usableRegions = regions.filter((region) => pages.some((page) => page.pageNumber === region.page && (page.documentId ?? "paper") === region.docId));
+  const usableRegions = regions.filter((region) => pages.some((page) => matchesPage(page, region)));
 
   async function recognize() {
     setBusy(true); setMessage(""); setResult(null);
@@ -145,10 +174,18 @@ export function CropRecognizePanel({
 
   function adopt() {
     if (!result) return;
+    const validType = ["single", "multiple", "fill", "answer"].includes(result.type)
+      ? (result.type as "single" | "multiple" | "fill" | "answer")
+      : undefined;
+    const parsedOptions = mode === "question" && Array.isArray(result.options) && result.options.length
+      ? parseRecognizedOptions(result.options)
+      : undefined;
     onAdopt({
+      type: mode === "question" ? validType : undefined,
+      stem: mode === "question" ? result.stem : undefined,
+      options: parsedOptions,
       answer: result.answer,
       analysis: result.analysis,
-      stem: mode === "question" ? result.stem : undefined,
     });
     onClose();
   }
@@ -163,12 +200,12 @@ export function CropRecognizePanel({
       <p className="crop-panel-hint">
         已经框选 <b>{usableRegions.length}</b> 块
         {usableRegions.length > 1 && `（第 ${usableRegions.map((region) => region.page).join("、")} 页，会拼成一张图识别）`}
-        。要改框选，直接在左侧页面上拖动。
+        。在左侧原卷或解析页上按住鼠标拖动，可自由框选任意区域。
       </p>
 
       <div className="crop-panel-modes" role="group" aria-label="识别范围">
+        <button type="button" className={mode === "question" ? "on" : ""} onClick={() => setMode("question")}>认题干+选项+解析</button>
         <button type="button" className={mode === "analysis" ? "on" : ""} onClick={() => setMode("analysis")}>只认解析</button>
-        <button type="button" className={mode === "question" ? "on" : ""} onClick={() => setMode("question")}>认题干+解析</button>
       </div>
 
       <button type="button" className="btn btn-primary btn-small crop-run" disabled={busy} onClick={() => void recognize()}>

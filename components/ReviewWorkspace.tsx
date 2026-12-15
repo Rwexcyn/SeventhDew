@@ -138,6 +138,8 @@ export function ReviewWorkspace({
   const [aiReviewNotice, setAiReviewNotice] = useState("");
   const [showUnapprovedSummary, setShowUnapprovedSummary] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [addingQuestion, setAddingQuestion] = useState(false);
+  const [deletingQuestion, setDeletingQuestion] = useState(false);
   const [boxMode, setBoxMode] = useState<"region" | "asset">("region");
   // 裁剪识别面板是否展开
   const [cropPanelOpen, setCropPanelOpen] = useState(false);
@@ -171,7 +173,7 @@ export function ReviewWorkspace({
   const scrollUnlockTimerRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
   const dragRef = useRef<null | { mode: "move" | "resize"; page: number; x: number; y: number; box: BoundingBox }>(null);
-  const reviewBusy = saving || Boolean(bulkAction);
+  const reviewBusy = saving || Boolean(bulkAction) || addingQuestion || deletingQuestion;
   const active = questions.find((question) => question.id === activeId) ?? questions[0];
   const activeAsset = boxMode === "asset"
     ? active?.assets.find((asset) => asset.id === activeAssetId)
@@ -267,6 +269,13 @@ export function ReviewWorkspace({
       if (reviewBusy || bigEditOpen || imageStudioOpen || requeueConfirmOpen) return;
       const target = event.target as HTMLElement | null;
       const isEditingField = Boolean(target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable));
+      if (event.key === "Escape" && drawMode) {
+        event.preventDefault();
+        setDrawMode(false);
+        setDrawBox(null);
+        drawRef.current = null;
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         shortcutActionsRef.current?.approveAndAdvance();
@@ -283,31 +292,80 @@ export function ReviewWorkspace({
     }
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [reviewBusy, bigEditOpen, imageStudioOpen, requeueConfirmOpen]);
+  }, [reviewBusy, bigEditOpen, imageStudioOpen, requeueConfirmOpen, drawMode]);
 
   async function addManualQuestion(pageNumber = currentPage) {
     if (reviewBusy) return;
+    setAddingQuestion(true);
     setSaveError("");
-    const response = await fetch(`/api/documents/${sourceDocument.id}/questions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ page: pageNumber }),
-    });
-    const result = await response.json().catch(() => ({})) as { question?: QuestionWithSource; error?: string };
-    if (!response.ok || !result.question) {
-      setSaveError(result.error ?? "手动补题失败");
-      return;
+    setBulkNotice("");
+    try {
+      const response = await fetch(`/api/documents/${sourceDocument.id}/questions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ page: pageNumber }),
+      });
+      const result = await response.json().catch(() => ({})) as { question?: QuestionWithSource; error?: string };
+      if (!response.ok || !result.question) {
+        setSaveError(result.error ?? "手动补题失败");
+        return;
+      }
+      setQuestions((items) => [...items, result.question!]);
+      setActiveId(result.question.id);
+      setCurrentPage(result.question.page);
+      setActiveAssetId("");
+      setBoxMode("region");
+      setSaved(false);
+      setCorrectionsOpen(false);
+      setEditingContent(null);
+      setAiReviewNotice("");
+      setRequeueConfirmOpen(false);
+      // 补题后自动开启自由框选识别模式，直接在左侧原卷拖框就能一键识别
+      setCropRegions([]);
+      setCropPanelOpen(true);
+      setDrawMode(true);
+    } finally {
+      setAddingQuestion(false);
     }
-    setQuestions((items) => [...items, result.question!]);
-    setActiveId(result.question.id);
-    setCurrentPage(result.question.page);
-    setActiveAssetId("");
-    setBoxMode("region");
-    setSaved(false);
-    setCorrectionsOpen(false);
-    setEditingContent(null);
-    setAiReviewNotice("");
-    setRequeueConfirmOpen(false);
+  }
+
+  async function deleteActiveQuestion() {
+    if (!active || reviewBusy) return;
+    const target = active;
+    if (!await requestDelete(`第 ${target.number} 题${target.status === "approved" ? "（将同时从题库移除）" : ""}`)) return;
+    setDeletingQuestion(true);
+    setSaveError("");
+    setBulkNotice("");
+    try {
+      const response = await fetch("/api/questions", {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: [target.id] }),
+      });
+      const result = await response.json().catch(() => ({})) as { deleted?: number; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "删除题目失败");
+      const currentIndex = questions.findIndex((item) => item.id === target.id);
+      const remaining = questions.filter((item) => item.id !== target.id);
+      setQuestions(remaining);
+      const next = remaining[Math.min(Math.max(0, currentIndex), remaining.length - 1)];
+      setActiveId(next?.id ?? "");
+      if (next) setCurrentPage(next.page);
+      setDirtyQuestionIds((ids) => {
+        if (!ids.has(target.id)) return ids;
+        const copy = new Set(ids);
+        copy.delete(target.id);
+        return copy;
+      });
+      setCropRegions([]);
+      setDrawMode(false);
+      setCropPanelOpen(false);
+      setSaved(false);
+      setBulkNotice(`已删除第 ${target.number} 题`);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "删除题目失败");
+    } finally {
+      setDeletingQuestion(false);
+    }
   }
 
   async function preparePages() {
@@ -512,15 +570,10 @@ export function ReviewWorkspace({
   }
 
   /** 开始画框（原卷页）：rect 直接从被点的元素取，避免依赖页码查 ref */
-  function beginDraw(event: React.PointerEvent, pageNumber: number) {
-    const element = pageRefs.current.get(pageNumber);
-    if (!element) return;
-    beginDrawOnPage(event, pageNumber, "paper", element);
-  }
-
   /** 开始画框（通用）：docId 区分原卷/解析，各自独立坐标 */
   function beginDrawOnPage(event: React.PointerEvent, pageNumber: number, docId: string, element?: HTMLElement) {
     if (!drawMode) return;
+    if (event.button !== 0) return;
     const target = element ?? (event.currentTarget as HTMLElement);
     const rect = target.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -549,7 +602,7 @@ export function ReviewWorkspace({
     });
   }
 
-  /** 松手：框太小就丢弃，否则加入待识别列表 */
+  /** 松手：框太小就丢弃，否则加入待识别列表；若是手动补的新题，同步更新本题原卷范围 */
   function endDraw() {
     const drag = drawRef.current;
     const box = drawBox;
@@ -557,8 +610,15 @@ export function ReviewWorkspace({
     setDrawBox(null);
     if (!drag || !box) return;
     if (box.bbox.width < 2 || box.bbox.height < 2) return;
-    setCropRegions((regions) => [...regions, box]);
-    setDrawMode(false);
+    const nextRegions = [...cropRegions, box];
+    setCropRegions(nextRegions);
+    setCropPanelOpen(true);
+    if (active && box.docId === "paper" && (active.stem === "请在此输入题干" || !active.stem.trim())) {
+      const paperBoxes = nextRegions.filter((item) => item.docId === "paper").map((item) => ({ page: item.page, bbox: item.bbox }));
+      if (paperBoxes.length) {
+        patchActive({ page: paperBoxes[0].page, bbox: paperBoxes[0].bbox, regions: paperBoxes });
+      }
+    }
   }
 
   function moveDrag(event: React.PointerEvent) {
@@ -904,7 +964,10 @@ export function ReviewWorkspace({
             </button>
           ))}
           {!questions.length && <p className="hint">本卷未提取到题目</p>}
-          <button type="button" className="add-question" onClick={() => void addManualQuestion()}><Plus size={15} /> 手动补一道题</button>
+          <button type="button" className="add-question" disabled={reviewBusy} onClick={() => void addManualQuestion()}>
+            {addingQuestion ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />}
+            {addingQuestion ? "正在补题…" : "手动补一道题"}
+          </button>
         </aside>
 
         <section className="source-panel">
@@ -912,10 +975,20 @@ export function ReviewWorkspace({
             <div className="source-location">
               <span>原卷 · {currentPage} / {pageStates.length} 页</span>
               <button type="button" className="source-locate" onClick={() => showPage(active.page)}>定位本题</button>
+              <button type="button" className={`source-locate${drawMode ? " active" : ""}`} onClick={() => { const next = !drawMode; setDrawMode(next); if (next) setCropPanelOpen(true); }}>
+                <Crop size={13} /> {drawMode ? "退出自由框选" : "自由框选题目"}
+              </button>
               {(answerPages?.length ?? 0) > 0 && <button type="button" className={`source-locate${showAnswerPages ? " active" : ""}`} onClick={() => setShowAnswerPages((open) => !open)}>{showAnswerPages ? "隐藏解析页" : `查看解析页（${answerPages!.reduce((sum, doc) => sum + doc.pages.length, 0)}）`}</button>}
             </div>
             <div className="source-actions"><div className="zoom-control" aria-label="原卷缩放"><button type="button" aria-label="缩小原卷" disabled={zoom <= 55} onClick={() => setZoom(clamp(zoom - 8, 55, 120))}><ZoomOut size={15} /></button><span aria-live="polite">{zoom}%</span><button type="button" aria-label="放大原卷" disabled={zoom >= 120} onClick={() => setZoom(clamp(zoom + 8, 55, 120))}><ZoomIn size={15} /></button></div></div>
           </div>
+          {drawMode && (
+            <div className="draw-banner no-print" role="status">
+              <Crop size={14} />
+              <span><b>自由框选第 {active.number} 题：</b>直接在下方原卷（或解析）页面上按住左键拖出矩形框，跨页可连画多块，画完点右侧「识别这块区域」</span>
+              <button type="button" onClick={() => setDrawMode(false)}>退出框选</button>
+            </div>
+          )}
           <div ref={sourceStageRef} className="page-stage page-stage-continuous" style={{ display: "block" }} onScroll={syncCurrentPageFromScroll}>
             {pageStates.map((pageInfo, pageIndex) => {
               const questionsForPage = questions.filter((question) => question.regions.some((region) => region.page === pageInfo.pageNumber));
@@ -1012,7 +1085,19 @@ export function ReviewWorkspace({
           <div className="editor-scroll" ref={editorScrollRef}>
           <fieldset className="editor-fields" disabled={saving || Boolean(bulkAction)}>
           <div className="editor-head">
-            <div className="editor-title"><h2>审核第 {active.number} 题</h2></div>
+            <div className="editor-title">
+              <h2>审核第 {active.number} 题</h2>
+              <button
+                type="button"
+                className="btn-delete-question"
+                disabled={reviewBusy}
+                title={`删除第 ${active.number} 题`}
+                onClick={() => void deleteActiveQuestion()}
+              >
+                {deletingQuestion ? <LoaderCircle size={12} className="spin" /> : <Trash2 size={12} />}
+                <span>{deletingQuestion ? "删除中…" : "删除本题"}</span>
+              </button>
+            </div>
             <div className="model-assessment" title="请核对题目后入库">
               <span className={active.needsHumanReview ? "needs-review" : "clear"}>{active.needsHumanReview ? <AlertTriangle size={12} /> : <Check size={12} />}{active.status === "approved" ? "已入库" : active.needsHumanReview ? "需人工核查" : "待审核 · 无需核查"}</span>
               <span className={`ai-review-state ${displayReview?.status === "passed" ? "clear" : "needs-review"}`}>{aiReviewLabel(displayReview)}</span>
@@ -1035,28 +1120,34 @@ export function ReviewWorkspace({
           </div>}
           {cropPanelOpen && (
             <CropRecognizePanel
+              key={`${active.id}:${active.stem === "请在此输入题干" ? "manual" : "normal"}`}
               questionId={active.id}
               questionNumber={active.number}
+              defaultMode={active.stem === "请在此输入题干" || !active.stem.trim() ? "question" : "analysis"}
               regions={cropRegions.length
                 ? cropRegions.map((region) => ({ page: region.page, docId: region.docId, bbox: region.bbox }))
                 : (active.regions ?? []).map((region) => ({ page: region.page, docId: "paper", bbox: region.bbox }))}
               pages={[
-                ...pageStates.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: sourceDocument.name, documentId: sourceDocument.id })),
+                ...pageStates.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: sourceDocument.name, documentId: sourceDocument.id, isPrimaryPaper: true })),
                 // 解析文档页面也列进来：跨页解析、或解析单独一页时可直接在解析上框选
                 ...(answerPages ?? []).flatMap((doc) => doc.pages.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: doc.documentName, documentId: doc.documentId }))),
               ]}
               onAdopt={(result) => {
+                const paperBoxes = cropRegions.filter((item) => item.docId === "paper").map((item) => ({ page: item.page, bbox: item.bbox }));
                 patchActive({
+                  ...(result.type ? { type: result.type } : {}),
+                  ...(result.stem ? { stem: result.stem } : {}),
+                  ...(result.options ? { options: result.options } : {}),
                   ...(result.answer ? { answer: result.answer } : {}),
                   ...(result.analysis ? { analysis: result.analysis } : {}),
-                  ...(result.stem ? { stem: result.stem } : {}),
+                  ...(paperBoxes.length ? { page: paperBoxes[0].page, bbox: paperBoxes[0].bbox, regions: paperBoxes } : {}),
                 });
                 markQuestionDirty(active.id);
                 setCropPanelOpen(false);
                 setCropRegions([]);
                 setDrawMode(false);
               }}
-              onClose={() => setCropPanelOpen(false)}
+              onClose={() => { setCropPanelOpen(false); setDrawMode(false); }}
             />
           )}
 
