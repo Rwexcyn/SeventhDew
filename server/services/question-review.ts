@@ -9,7 +9,7 @@ import { getTagCatalog } from "../../lib/tag-catalog";
 import type { BoundingBox, Question } from "../../lib/types";
 import { getDocumentIntegrity, integrityError, missingPositiveNumbers } from "../../lib/document-integrity";
 import { isValidQuestionNumber } from "../../lib/question-number-source";
-import { asQuestionPayload, validateQuestionPayload } from "../../lib/question-payload";
+import { asQuestionPatchPayload, asQuestionPayload, validateQuestionPatchPayload, validateQuestionPayload } from "../../lib/question-payload";
 import { extractionConfidence } from "../../lib/extraction-confidence";
 import { questionReviewContentKey } from "../../lib/question-ai-review";
 import { loadQuestionForAiReview, reviewExtractedQuestion } from "./question-ai-review";
@@ -153,8 +153,9 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
           token: crypto.randomUUID(), startedAt: new Date().toISOString(), reviewedAt: undefined, traceId: undefined, error: undefined };
         transaction.prepare("UPDATE questions SET ai_review_json=? WHERE id=?").run(JSON.stringify(nextReview), questionId);
       }
-      const issues = transaction.prepare("SELECT missing_images_json AS issues, extraction_issues_json AS extractionIssues, confidence, needs_human_review AS needsHumanReview FROM questions WHERE id=?").get(questionId) as { issues: string; extractionIssues: string; confidence: number; needsHumanReview: number };
-      if (reviewEnabled && issues.extractionIssues !== "[]" && payload.extractionIssuesResolved !== true) {
+      const issues = transaction.prepare("SELECT status AS currentStatus, missing_images_json AS issues, extraction_issues_json AS extractionIssues, confidence, needs_human_review AS needsHumanReview FROM questions WHERE id=?").get(questionId) as { currentStatus: string; issues: string; extractionIssues: string; confidence: number; needsHumanReview: number };
+      const alreadyApproved = issues.currentStatus === "approved" && payload.status === "approved";
+      if (reviewEnabled && !alreadyApproved && issues.extractionIssues !== "[]" && payload.extractionIssuesResolved !== true) {
         if (payload.status === "approved") throw new QuestionIntegrityError("本题仍有识别异常，请对照原卷修正并标记已核对后再入库");
         payload.needsHumanReview = true;
         payload.status = "needs_attention";
@@ -171,7 +172,7 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
       // A stale open editor must not restore a score already lowered by an AI defect report.
       payload.confidence = extractionConfidence(issues.needsHumanReview ? Math.min(payload.confidence, issues.confidence) : payload.confidence,
         { needsHumanReview: payload.needsHumanReview, missingImages: issues.issues !== "[]" && payload.imageIssuesResolved !== true });
-      if (reviewEnabled && issues.issues !== "[]" && payload.imageIssuesResolved !== true) {
+      if (reviewEnabled && !alreadyApproved && issues.issues !== "[]" && payload.imageIssuesResolved !== true) {
         if (payload.status === "approved") throw new QuestionIntegrityError("本题仍有缺图反馈，请补图或确认无需图片后标记已处理，再审核通过");
         payload.needsHumanReview = true;
         payload.status = "needs_attention";
@@ -198,7 +199,7 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
       }
       transaction.prepare(
         `UPDATE questions SET number = ?, type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?,
-           page_number = ?, bbox_json = ?, status = ?, needs_human_review = ?, confidence = ?, score = ?, updated_at = ? WHERE id = ?`,
+           page_number = ?, bbox_json = ?, status = ?, needs_human_review = ?, confidence = ?, score = ?, content_hash = NULL, updated_at = ? WHERE id = ?`,
       ).run(
         payload.number, payload.type, payload.stem, JSON.stringify(payload.options ?? []), payload.answer,
         payload.analysis, primaryRegion.page, JSON.stringify(primaryRegion.bbox), payload.status,
@@ -293,6 +294,95 @@ export async function saveQuestion(ownerId: string, questionId: string, value: R
         cropKey,
         url: "/api/files/" + cropKey.split("/").map(encodeURIComponent).join("/"),
       })),
+    },
+    saved: true,
+  });
+}
+
+/**
+ * 题库内轻量编辑：仅更新题型、题干、选项、答案、解析与标签，不依赖原卷文件或页码裁图。
+ * 适用于原卷已删除的保留题目、AI 变式题、共享包导入题，以及题库内快速订正。
+ */
+export async function patchQuestion(ownerId: string, questionId: string, value: Record<string, unknown>) {
+  await ensureDatabase();
+  const validationError = validateQuestionPatchPayload(value);
+  if (validationError) return result({ error: validationError }, { status: 400 });
+  const payload = asQuestionPatchPayload(value);
+  const sqlite = getSqlite();
+  const ownedQuestion = sqlite.prepare(
+    `SELECT q.id, q.document_id AS documentId, q.options_json AS optionsJson, d.subject, d.grade
+       FROM questions q
+       JOIN documents d ON d.id = q.document_id
+      WHERE q.id = ? AND d.owner_id = ?`,
+  ).get(questionId, ownerId) as { id: string; documentId: string; optionsJson: string; subject: string | null; grade: string | null } | undefined;
+  if (!ownedQuestion) return result({ error: "题目不存在" }, { status: 404 });
+
+  let nextTags: string[] | null = null;
+  if (payload.tags !== undefined) {
+    const tagNames = Array.from(new Set(payload.tags.map((tag) => tag.trim()).filter(Boolean)));
+    const existingTags = (sqlite.prepare(
+      "SELECT t.name FROM question_tags qt JOIN tags t ON t.id = qt.tag_id WHERE qt.question_id = ?",
+    ).all(questionId) as Array<{ name: string }>).map((row) => row.name);
+    const catalogTags = (await getTagCatalog(ownerId, ownedQuestion.subject || "数学", stageFromGrade(ownedQuestion.grade))).map((item) => item.name);
+    const allowedTags = new Set([...catalogTags, ...existingTags]);
+    const unknownTags = tagNames.filter((tag) => !allowedTags.has(tag));
+    if (unknownTags.length) return result({ error: `请先把标签加入当前学科标签库：${unknownTags.join("、")}` }, { status: 400 });
+    nextTags = tagNames;
+  }
+
+  let nextOptions: Array<{ key: string; content: string }>;
+  if (payload.options !== undefined) {
+    nextOptions = payload.options;
+  } else {
+    try {
+      const parsed = JSON.parse(ownedQuestion.optionsJson);
+      nextOptions = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      nextOptions = [];
+    }
+  }
+
+  const timestamp = now();
+  try {
+    sqliteTransaction((transaction) => {
+      const stillExists = transaction.prepare(
+        "SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id WHERE q.id = ? AND d.owner_id = ?",
+      ).get(questionId, ownerId);
+      if (!stillExists) throw new QuestionIntegrityError("题目已不存在");
+      transaction.prepare(
+        `UPDATE questions
+            SET type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?, content_hash = NULL, updated_at = ?
+          WHERE id = ?`,
+      ).run(payload.type, payload.stem, JSON.stringify(nextOptions), payload.answer, payload.analysis, timestamp, questionId);
+
+      if (nextTags !== null) {
+        transaction.prepare("DELETE FROM question_tags WHERE question_id = ?").run(questionId);
+        for (const name of nextTags) {
+          transaction.prepare("INSERT OR IGNORE INTO tags (id, name, created_at) VALUES (?, ?, ?)").run(crypto.randomUUID(), name, timestamp);
+          transaction.prepare(
+            "INSERT OR IGNORE INTO question_tags (question_id, tag_id) SELECT ?, id FROM tags WHERE name = ?",
+          ).run(questionId, name);
+        }
+      }
+    });
+  } catch (error) {
+    const status = error instanceof QuestionIntegrityError ? 404 : 500;
+    return result({ error: error instanceof Error ? error.message : "题目保存失败" }, { status });
+  }
+
+  const savedTags = nextTags ?? (sqlite.prepare(
+    "SELECT t.name FROM question_tags qt JOIN tags t ON t.id = qt.tag_id WHERE qt.question_id = ? ORDER BY t.name",
+  ).all(questionId) as Array<{ name: string }>).map((row) => row.name);
+
+  return result({
+    question: {
+      id: questionId,
+      type: payload.type,
+      stem: payload.stem,
+      options: nextOptions,
+      answer: payload.answer,
+      analysis: payload.analysis,
+      tags: savedTags,
     },
     saved: true,
   });

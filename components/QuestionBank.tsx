@@ -51,6 +51,7 @@ import { KnowledgeFilter } from "./KnowledgeFilter";
 import { useQuestionBasket } from "./useQuestionBasket";
 import { SelectionCheckbox } from "./SelectionCheckbox";
 import { MathText } from "./MathText";
+import { QuestionQuickEditDialog, type PatchedQuestionFields } from "./QuestionQuickEditDialog";
 import { useEducationScope } from "./AppShell";
 
 type BankStats = { total: number; approved: number; withAssets: number; papers: number };
@@ -193,6 +194,7 @@ export function QuestionBank({
   const [variationAccepting, setVariationAccepting] = useState(false);
   const [variationDiscarding, setVariationDiscarding] = useState(false);
   const [variationError, setVariationError] = useState("");
+  const [editingQuestion, setEditingQuestion] = useState<QuestionWithSource | null>(null);
 
   // Clear immediately on scope changes, before stale results can be selected.
   const selectionScope = JSON.stringify([library, query, type, activeTag, source, page, selection, stage, subject, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
@@ -277,6 +279,43 @@ export function QuestionBank({
     })();
     return () => controller.abort();
   }, [variationTarget, variationProfilesRefresh]);
+
+  function handleQuestionPatched(updated: PatchedQuestionFields) {
+    setQuestions((items) =>
+      items.map((item) =>
+        item.id === updated.id
+          ? {
+              ...item,
+              type: updated.type,
+              stem: updated.stem,
+              options: updated.options,
+              answer: updated.answer,
+              analysis: updated.analysis,
+              tags: updated.tags,
+            }
+          : item,
+      ),
+    );
+    if (basketIds.has(updated.id)) {
+      basket.replace(
+        basket.items.map((item) =>
+          item.id === updated.id
+            ? {
+                ...item,
+                type: updated.type,
+                stem: updated.stem,
+                options: updated.options,
+                answer: updated.answer,
+                analysis: updated.analysis,
+                tags: updated.tags,
+              }
+            : item,
+        ),
+      );
+    }
+    setEditingQuestion(null);
+    setNotice("题目修改已保存");
+  }
 
   function chooseLocation(next: ExplorerSelection) {
     setSelection(next);
@@ -814,7 +853,9 @@ export function QuestionBank({
                     <button type="button" className="row-action expand-action" onClick={() => toggleExpanded(question.id)} aria-expanded={expanded} aria-label={expanded ? "收起答案解析" : "查看答案解析"} title={expanded ? "收起答案解析" : "查看选项、答案与解析"}>
                       <ChevronDown size={15} /><span>{expanded ? "收起" : "展开"}</span>
                     </button>
-                    {question.source.origin === "original" && !question.source.sourceRemoved && <Link className="row-action" title="编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={14} /><span>编辑</span></Link>}
+                    {question.source.origin === "original" && !question.source.sourceRemoved
+                      ? <Link className="row-action" title="编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={14} /><span>编辑</span></Link>
+                      : <button type="button" className="row-action" title="编辑题目" aria-label="编辑" onClick={() => setEditingQuestion(question)}><Pencil size={14} /><span>编辑</span></button>}
                     <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basket.ready} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={() => inBasket ? basket.replace(basket.items.filter(item => item.id !== question.id)) : addToBasket([question])}>
                       {inBasket ? <Check size={15} /> : <Plus size={15} />}<span>{inBasket ? "已选" : "选题"}</span>
                     </button>
@@ -934,6 +975,14 @@ export function QuestionBank({
           </footer>
         </section>
       </div>}
+      {editingQuestion && (
+        <QuestionQuickEditDialog
+          question={editingQuestion}
+          availableTags={availableTags}
+          onClose={() => setEditingQuestion(null)}
+          onSaved={handleQuestionPatched}
+        />
+      )}
     </div>
   );
 }

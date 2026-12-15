@@ -63,3 +63,45 @@ export function validateQuestionPayload(value: Record<string, unknown>): string 
 export function asQuestionPayload(value: Record<string, unknown>) {
   return value as unknown as Question;
 }
+
+export type QuestionPatchPayload = {
+  type: Question["type"];
+  stem: string;
+  options?: Array<{ key: string; content: string }>;
+  answer: string;
+  analysis: string;
+  tags?: string[];
+};
+
+export function validateQuestionPatchPayload(value: Record<string, unknown>): string | null {
+  if (typeof value.type !== "string" || !questionTypes.has(value.type)) return "题型无效";
+  if (!isBoundedString(value.stem, 50_000, false)) return "题干为空或过长";
+  if (!isBoundedString(value.answer, 50_000) || !isBoundedString(value.analysis, 100_000)) return "答案或解析格式无效";
+  if (value.options !== undefined && (!Array.isArray(value.options) || value.options.length > 20
+    || value.options.some((option) => !option || typeof option !== "object" || Array.isArray(option)
+      || !isBoundedString((option as Record<string, unknown>).key, 20, false)
+      || !isBoundedString((option as Record<string, unknown>).content, 20_000)))) {
+    return "选项格式无效";
+  }
+  if (value.tags !== undefined && (!Array.isArray(value.tags) || value.tags.length > 32
+    || value.tags.some((tag) => !isBoundedString(tag, 32, false)))) {
+    return "标签格式无效";
+  }
+  return null;
+}
+
+export function asQuestionPatchPayload(value: Record<string, unknown>): QuestionPatchPayload {
+  return {
+    type: value.type as Question["type"],
+    stem: String(value.stem),
+    options: Array.isArray(value.options)
+      ? value.options.map((option) => ({
+          key: String((option as Record<string, unknown>).key).trim(),
+          content: String((option as Record<string, unknown>).content),
+        }))
+      : undefined,
+    answer: String(value.answer),
+    analysis: String(value.analysis),
+    tags: Array.isArray(value.tags) ? value.tags.map((tag) => String(tag).trim()).filter(Boolean) : undefined,
+  };
+}
