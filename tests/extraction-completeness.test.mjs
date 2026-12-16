@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { extractionCompletenessError, extractionResumeState, isAnswerOnlyExtraction } from "../lib/extraction-completeness.ts";
-import { isWordAnswerOnlyDocument, wordPlainTextWithFormulas } from "../lib/word-text.ts";
+import { expandAnswerTableRows, isWordAnswerOnlyDocument, isWordSolutionDocument, wordPlainTextWithFormulas } from "../lib/word-text.ts";
 import { getDocumentIntegrity, integrityError } from "../lib/document-integrity.ts";
 import Database from "better-sqlite3";
 import { countsTowardExtractionCircuit } from "../lib/extraction-circuit.ts";
@@ -93,4 +93,39 @@ test("Word answer-only document detection & lossless formula restoration", () =>
     "A. 1  B. 2  C. 3  D. 4",
   ]);
   assert.equal(isWordAnswerOnlyDocument(realPaper), false);
+  assert.equal(isWordSolutionDocument(realPaper), false);
+
+  const tableAnswerKey = makeParse([], []);
+  tableAnswerKey.blocks = [
+    { type: "paragraph", text: "参考答案" },
+    {
+      type: "table",
+      rows: [
+        ["题号", "1", "2", "3", "4", "5"],
+        ["答案", "A", "C", "D", "B", "ABD"],
+      ],
+    },
+    { type: "paragraph", text: "6．证明：由题意可得⟦I1⟧，故结论成立。" },
+  ];
+  tableAnswerKey.assets = [{ id: "I1", role: "image", mime: "image/png", width: 200, height: 150 }];
+  assert.deepEqual(expandAnswerTableRows(tableAnswerKey.blocks[1].rows), ["1．A", "2．C", "3．D", "4．B", "5．ABD"]);
+  assert.equal(isWordAnswerOnlyDocument(tableAnswerKey), true);
+  assert.match(wordPlainTextWithFormulas(tableAnswerKey, { keepImageMarkers: true }), /⟦IMG:I1⟧/);
+
+  const fullSolution = makeParse([
+    "1．已知集合 A={1,2}，下列正确的是（ ）",
+    "A. 1∈A  B. 2∉A  C. 3∈A  D. ∅=A",
+    "【答案】A 【解析】由集合定义可知 1∈A，故选A。",
+    "2．第二题",
+    "A. 1  B. 2  C. 3  D. 4",
+    "【答案】B 【解析】代入即可，故选B。",
+    "3．第三题",
+    "A. 1  B. 2  C. 3  D. 4",
+    "【答案】C 【解析】推导可得，故选C。",
+    "4．第四题",
+    "A. 1  B. 2  C. 3  D. 4",
+    "【答案】D 【解析】综上，故选D。",
+  ]);
+  assert.equal(isWordAnswerOnlyDocument(fullSolution), false);
+  assert.equal(isWordSolutionDocument(fullSolution), true);
 });

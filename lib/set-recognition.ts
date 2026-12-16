@@ -7,7 +7,7 @@ import { now } from "./server";
 import { snapshotTeachingSkill } from "./teaching-skills";
 import { staleAiReviewSql } from "./question-ai-review";
 import { isWordDocument } from "./word-mime";
-import { loadWordParse } from "./word-import";
+import { loadWordParse, wordStorageKeys } from "./word-import";
 import { wordPlainTextWithFormulas } from "./word-text";
 
 
@@ -178,22 +178,16 @@ export function extractAnswerBody(segmentText: string): { answer: string; body: 
   const text = segmentText;
 
   // 去掉开头的题号和可能的题干/选项：找到第一个「答案」或「解析」标记
-  const markerRe = /[【\[]?\s*(参考答案|答案|解析|详解|分析|解答|解)\s*[】\]]?\s*[:：]?/;
+  // 1) 带括号标记（【答案】/[解析]/[分析]/【解】等）可出现在行内；
+  // 2) 不带括号的裸词（答案：/解析：/分析：/解：）必须出现在行首（或紧跟题号/空白）且带冒号，
+  //    避免误把正文里的「辅助分析：」「受力分析：」「解法一：」「求解」当成解析起点截断前文。
   const markers: Array<{ index: number; kind: "answer" | "body"; length: number }> = [];
-  const globalRe = /[【\[]?\s*(参考答案|答案|解析|详解|分析|解答|解)\s*[】\]]?\s*[:：]?/g;
+  const globalRe = /([【\[])\s*(参考答案|答案|解析|详解|分析|解答|解)\s*[】\]]\s*[:：]?|(?<=^|[\n\r\s.．、)）])(参考答案|答案|解析|详解|分析|解答|解)\s*[:：]/g;
   let hit: RegExpExecArray | null;
   while ((hit = globalRe.exec(text)) !== null) {
-    const word = hit[1];
-    // 「解答题」「解析式」「解题」「解法」这类是正文用词，不是解析标记
+    const word = hit[2] ?? hit[3];
     const after = text.slice(hit.index + hit[0].length, hit.index + hit[0].length + 2);
     if (after.startsWith("题") || after.startsWith("式") || after.startsWith("得") || after.startsWith("法")) continue;
-    // 裸「解」必须是带括号/冒号的明确标记（【解】/解：），不能误截正文里的「求解」「无解」「解集」
-    if (word === "解") {
-      const hasBracketOrColon = /[【\[\]】\s:：]/.test(hit[0].replace(/解/, ""));
-      const beforeChar = hit.index > 0 ? text[hit.index - 1] : "\n";
-      const atBoundary = /[\n\r\s.．、)）]/.test(beforeChar);
-      if (!hasBracketOrColon || !atBoundary) continue;
-    }
     markers.push({
       index: hit.index,
       length: hit[0].length,
@@ -407,18 +401,20 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
   // 直接按出现顺序取下来、按顺序填进题目，比让模型猜题号稳得多。
   const subject = (sqlite.prepare("SELECT subject, grade FROM documents WHERE id = ?").get(paper.id) as { subject: string | null; grade: string | null }) ?? { subject: "数学", grade: "" };
 
-  type ExtractedItem = { printedNumber: string; answerHint: string; analysis: string; sourceDoc: string };
+  type AnswerImageRef = { marker: string; key: string; label: string };
+  type ExtractedItem = { printedNumber: string; answerHint: string; analysis: string; sourceDoc: string; answerImages?: AnswerImageRef[] };
   const extracted: ExtractedItem[] = [];
   let anyPageFailed = false;
 
-  const collectSegments = (rawText: string, sourceDoc: string) => {
+  const collectSegments = (rawText: string, sourceDoc: string, imageMap?: Map<string, { key: string; label: string }>) => {
     const segments = splitAnswersByNumber(rawText);
     const added: ExtractedItem[] = [];
     for (const segment of segments) {
       // 整页转录会把题干、选项、水印都带进来，这里只留「【答案】…【解析】…」
       const { answer, body } = extractAnswerBody(segment.text);
+      const plainBody = body.replace(/⟦IMG:I\d+⟧/g, "").trim();
       const directShort = !answer ? extractDirectShortAnswer(segment.text) : "";
-      if (directShort && body.replace(/\s/g, "").length <= directShort.replace(/\s/g, "").length + 4) {
+      if (directShort && plainBody.replace(/\s/g, "").length <= directShort.replace(/\s/g, "").length + 4) {
         added.push({
           printedNumber: segment.number,
           answerHint: directShort,
@@ -428,25 +424,52 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
         continue;
       }
       // 正文太短说明这段只剩标题/页眉（该题解析在下一页），但已有明确答案的仍需保留
-      if (!answer && body.replace(/\s/g, "").length < 12) continue;
+      if (!answer && plainBody.replace(/\s/g, "").length < 12) continue;
+      const answerImages: AnswerImageRef[] = [];
+      let finalBody = body;
+      if (imageMap && imageMap.size > 0) {
+        finalBody = body.replace(/⟦IMG:(I\d+)⟧/g, (_whole, id: string) => {
+          const info = imageMap.get(id);
+          if (!info) return "";
+          const existingIdx = answerImages.findIndex(item => item.key === info.key);
+          if (existingIdx >= 0) return `[[image:${existingIdx + 1}]]`;
+          answerImages.push({ marker: id, key: info.key, label: info.label });
+          return `[[image:${answerImages.length}]]`;
+        });
+      } else {
+        finalBody = body.replace(/⟦IMG:I\d+⟧/g, "").trim();
+      }
       added.push({
         printedNumber: segment.number,
         // 优先用【答案】里明确印出来的；没有再从正文里找「故选C」这类线索
-        answerHint: answer || answerHintFromText(body),
-        analysis: body,
+        answerHint: answer || answerHintFromText(finalBody),
+        analysis: finalBody.replace(/\n{3,}/g, "\n\n").trim(),
         sourceDoc,
+        ...(answerImages.length ? { answerImages } : {}),
       });
     }
     return added;
   };
 
   for (const answerDoc of answers) {
-    // Word 解析文档如果已有本地精确解析结果（含 MathType/OMML 公式），优先直接提取，0 耗时且公式无损
+    // Word 解析文档如果已有本地精确解析结果（含 MathType/OMML 公式、答案表格、配图），优先直接提取，0 耗时且公式无损
     if (answerDoc.mimeType && isWordDocument(answerDoc.mimeType)) {
       const wordParse = await loadWordParse(answerDoc.id).catch(() => null);
       if (wordParse && wordParse.report.layout !== "positioned") {
-        const wordExtracted = collectSegments(wordPlainTextWithFormulas(wordParse), answerDoc.name);
-        if (wordExtracted.length >= Math.max(2, Math.floor(questions.length * 0.5))) {
+        const keys = wordStorageKeys(answerDoc.id);
+        const imageMap = new Map<string, { key: string; label: string }>();
+        for (const asset of wordParse.assets) {
+          if (asset.role !== "image") continue;
+          const key = asset.key || keys.asset(asset.id, asset.mime);
+          imageMap.set(asset.id, { key, label: `解析配图 ${imageMap.size + 1}` });
+        }
+        const minWordHits = answers.length > 1 ? 2 : Math.max(2, Math.floor(questions.length * 0.5));
+        const wordExtracted = collectSegments(
+          wordPlainTextWithFormulas(wordParse, { keepImageMarkers: true }),
+          answerDoc.name,
+          imageMap,
+        );
+        if (wordExtracted.length >= minWordHits) {
           extracted.push(...wordExtracted);
           continue;
         }
@@ -458,9 +481,10 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
     ).all(answerDoc.id) as Array<{ pageNumber: number; storageKey: string }>;
     if (!pages.length) { result.errors.push(`${answerDoc.name}：没有已保存的页面`); continue; }
 
-    // 每次最多 2 页一批（减少单次输出量，避免 token 截断）
-    // 每批 3 页：2 页时模型常看不到一道题的完整解析，容易把小问拆散
+    // 每批 3 页转录，但把整份解析文档所有批次的文字拼在一起后再统一按题号切分，
+    // 彻底避免「题干在上一批页底、解析在下一批页顶」导致的跨页断题丢失。
     const BATCH = 3;
+    const docBatchTexts: string[] = [];
     for (let start = 0; start < pages.length; start += BATCH) {
       const batch = pages.slice(start, start + BATCH);
       const images = await Promise.all(batch.map(async (page) => {
@@ -491,11 +515,14 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
           : Array.isArray(parsed.items)
             ? (parsed.items as Array<Record<string, unknown>>).map((item) => String(item.analysis ?? item.text ?? "")).join("\n")
             : "";
-        extracted.push(...collectSegments(rawText, answerDoc.name));
+        if (rawText.trim()) docBatchTexts.push(rawText.trim());
       } catch (error) {
         anyPageFailed = true;
         result.errors.push(`${answerDoc.name} 第 ${start + 1}–${Math.min(start + BATCH, pages.length)} 页：${error instanceof Error ? error.message : "答案识别失败"}`);
       }
+    }
+    if (docBatchTexts.length) {
+      extracted.push(...collectSegments(docBatchTexts.join("\n"), answerDoc.name));
     }
   }
 
@@ -519,20 +546,49 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
 
   const timestamp = now();
   const appliedIds: Array<{ id: string; number: string; confidence: number }> = [];
+  const paperFirstPageId = (sqlite.prepare(
+    "SELECT id FROM pages WHERE document_id = ? ORDER BY page_number LIMIT 1",
+  ).get(paper.id) as { id: string } | undefined)?.id ?? null;
+
+  const attachAnswerImages = (transaction: ReturnType<typeof getSqlite>, questionId: string, images?: AnswerImageRef[]) => {
+    if (!images?.length || !paperFirstPageId) return;
+    const existingKeys = new Set(
+      (transaction.prepare("SELECT source_key AS sourceKey FROM question_assets WHERE question_id = ? AND role = 'answer'").all(questionId) as Array<{ sourceKey: string | null }>)
+        .map(row => row.sourceKey).filter((value): value is string => Boolean(value)),
+    );
+    let nextPosition = (transaction.prepare("SELECT COALESCE(MAX(position), -1) AS maxPos FROM question_assets WHERE question_id = ?").get(questionId) as { maxPos: number }).maxPos + 1;
+    for (const img of images) {
+      if (existingKeys.has(img.key)) continue;
+      existingKeys.add(img.key);
+      transaction.prepare(
+        `INSERT INTO question_assets
+          (id, question_id, page_id, kind, role, label, source_key, crop_key, bbox_json, position, created_at)
+         VALUES (?, ?, ?, 'figure', 'answer', ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        crypto.randomUUID(), questionId, paperFirstPageId, img.label, img.key, img.key,
+        JSON.stringify({ x: 0, y: 0, width: 1, height: 1 }), nextPosition++, timestamp,
+      );
+    }
+  };
 
   if (useAnchor) {
     // 按题号归并：同一题号的多段按出现顺序拼接（小问拆开的会重新连起来）
-    const merged = new Map<string, { answerHint: string; analysis: string }>();
+    const merged = new Map<string, { answerHint: string; analysis: string; answerImages: AnswerImageRef[] }>();
     for (const item of usableItems) {
       const key = normalizeNumber(item.printedNumber);
       const existing = merged.get(key);
       if (!existing) {
-        merged.set(key, { answerHint: item.answerHint, analysis: item.analysis });
+        merged.set(key, { answerHint: item.answerHint, analysis: item.analysis, answerImages: [...(item.answerImages ?? [])] });
       } else {
+        const offset = existing.answerImages.length;
+        const shiftedAnalysis = offset > 0 && item.answerImages?.length
+          ? item.analysis.replace(/\[\[image:(\d+)\]\]/g, (_m, n: string) => `[[image:${Number(n) + offset}]]`)
+          : item.analysis;
         // 答案取第一个非空的，解析片段按顺序接上
         merged.set(key, {
           answerHint: existing.answerHint || item.answerHint,
-          analysis: [existing.analysis, item.analysis].filter(Boolean).join("\n"),
+          analysis: [existing.analysis, shiftedAnalysis].filter(Boolean).join("\n"),
+          answerImages: [...existing.answerImages, ...(item.answerImages ?? [])],
         });
       }
     }
@@ -553,6 +609,7 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
           value.answerHint, value.answerHint, value.analysis, value.analysis,
           timestamp, target.id,
         );
+        attachAnswerImages(transaction, target.id, value.answerImages);
         appliedIds.push({ id: target.id, number: target.number, confidence: 0.95 });
       }
     });
@@ -584,6 +641,7 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
           item.answerHint, item.answerHint, item.analysis, item.analysis,
           timestamp, target.id,
         );
+        attachAnswerImages(transaction, target.id, item.answerImages);
         appliedIds.push({ id: target.id, number: target.number, confidence: 0.85 });
       });
     });
@@ -625,9 +683,10 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
   }
   for (const answerDoc of answers) {
     if (failedDocs.has(answerDoc.name)) continue;
-    // 只清题目，不动文档：文档要留在套里供对照和重新裁剪识别
+    // 只清题目，不动文档：文档要留在套里供对照和重新裁剪识别；并把状态收口为 complete 避免残留 reviewing
     sqliteTransaction((transaction) => {
       transaction.prepare("DELETE FROM questions WHERE document_id = ?").run(answerDoc.id);
+      transaction.prepare("UPDATE documents SET status = 'complete', updated_at = ? WHERE id = ? AND owner_id = ?").run(now(), answerDoc.id, ownerId);
     });
   }
   // 解析文档现在都保留，所以「删除的重复题目」不再按文档数统计，改为按清理掉的题目数
@@ -717,7 +776,8 @@ export async function autoAlignSet(ownerId: string, setId: string): Promise<SetR
   autoAligningSets.add(setId);
   try {
     return await recognizeSet(ownerId, setId);
-  } catch {
+  } catch (error) {
+    console.error("[autoAlignSet] failed for set", setId, error);
     // 自动对齐失败不影响导入本身，用户仍可在试卷库里手动点「按套识别」。
     return null;
   } finally {

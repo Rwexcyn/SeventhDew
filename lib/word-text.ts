@@ -191,12 +191,61 @@ export function restoreWordFormulas(question: Question, parse: WordParse) {
   return { issues, used };
 }
 
+const TABLE_NUM_RE = /^(?:第\s*)?(\d{1,3})\s*(?:题)?[.．、]?$/;
+const TABLE_HEADER_LABEL_RE = /^(?:题号|序号|题目|小题|题次|答案|参考答案|选项|得分|分值|标准答案)$/;
+
+function isPlausibleQuestionNumCell(cell: string): number | null {
+  const match = TABLE_NUM_RE.exec(cell.trim());
+  if (!match) return null;
+  const n = Number(match[1]);
+  return n >= 1 && n <= 200 ? n : null;
+}
+
+/**
+ * Expand classic horizontal/vertical answer-key tables like:
+ *   | 题号 | 1 | 2 | 3 | 4 |
+ *   | 答案 | A | D | C | B |
+ * into standard numbered lines ("1．A", "2．D", ...) so splitAnswersByNumber picks up every item.
+ */
+export function expandAnswerTableRows(rows: string[][]): string[] | null {
+  if (rows.length < 2) return null;
+  const pairs: string[] = [];
+  let matchedRowPairs = 0;
+  for (let r = 0; r + 1 < rows.length; r += 1) {
+    const top = rows[r].map(c => c.trim());
+    const bot = rows[r + 1].map(c => c.trim());
+    if (top.length < 2 || bot.length < 2) continue;
+    const cols = Math.min(top.length, bot.length);
+    const rowPairs: Array<{ num: number; ans: string }> = [];
+    for (let c = 0; c < cols; c += 1) {
+      const num = isPlausibleQuestionNumCell(top[c]);
+      if (num === null) continue;
+      const ans = bot[c];
+      if (!ans || TABLE_HEADER_LABEL_RE.test(ans)) continue;
+      rowPairs.push({ num, ans });
+    }
+    // Check that numbers look like an ascending question sequence (not random data table numbers)
+    const ascending = rowPairs.length >= 2 && rowPairs.every((item, idx) => idx === 0 || item.num > rowPairs[idx - 1].num);
+    const botLooksLikeHeaderNums = rowPairs.length >= 2 && rowPairs.every((item, idx) => {
+      const n = isPlausibleQuestionNumCell(item.ans);
+      return n !== null && (idx === 0 || n === (isPlausibleQuestionNumCell(rowPairs[idx - 1].ans) ?? -99) + 1);
+    });
+    if (ascending && !botLooksLikeHeaderNums) {
+      matchedRowPairs += 1;
+      for (const item of rowPairs) pairs.push(`${item.num}．${item.ans}`);
+      r += 1; // consume paired answer row
+    }
+  }
+  return matchedRowPairs > 0 && pairs.length >= 2 ? pairs : null;
+}
+
 /**
  * Render a WordParse back to plain text with exact $...$ LaTeX restored.
  * Used for lossless answer-key extraction and answer-only document detection.
  */
-export function wordPlainTextWithFormulas(parse: WordParse): string {
+export function wordPlainTextWithFormulas(parse: WordParse, options?: { keepImageMarkers?: boolean }): string {
   const formulas = new Map(parse.formulas.map(formula => [formula.id, formula]));
+  const assets = new Map(parse.assets.map(asset => [asset.id, asset]));
   const restore = (text: string) => {
     let out = "";
     let last = 0;
@@ -204,7 +253,12 @@ export function wordPlainTextWithFormulas(parse: WordParse): string {
       out += text.slice(last, match.index);
       last = match.index! + match[0].length;
       const id = match[1];
-      if (!id.startsWith("F")) continue;
+      if (id.startsWith("I")) {
+        if (options?.keepImageMarkers && assets.get(id)?.role === "image") {
+          out += `\n⟦IMG:${id}⟧\n`;
+        }
+        continue;
+      }
       const formula = formulas.get(id);
       if (!formula) continue;
       const latex = formulaLatex(formula).trim();
@@ -215,9 +269,13 @@ export function wordPlainTextWithFormulas(parse: WordParse): string {
     return out + text.slice(last);
   };
   return parse.blocks
-    .map(block => block.type === "paragraph"
-      ? restore(block.text)
-      : block.rows.map(row => row.map(restore).join(" | ")).join("\n"))
+    .map(block => {
+      if (block.type === "paragraph") return restore(block.text);
+      const restoredRows = block.rows.map(row => row.map(restore));
+      const expanded = expandAnswerTableRows(restoredRows);
+      if (expanded) return expanded.join("\n");
+      return restoredRows.map(row => row.join(" | ")).join("\n");
+    })
     .join("\n");
 }
 
@@ -246,4 +304,16 @@ export function isWordAnswerOnlyDocument(parse: WordParse): boolean {
   if (shortAnswerLines.length >= 5 && shortAnswerLines.length / numberedLines.length >= 0.35) return true;
   if (hasAnswerHeader && shortAnswerLines.length >= 3) return true;
   return false;
+}
+
+/**
+ * Verify a Word document actually contains solution/answer markers (used when paired with a sibling question paper
+ * in the same set so full-solution docs skip redundant whole-paper question extraction).
+ */
+export function isWordSolutionDocument(parse: WordParse): boolean {
+  if (isWordAnswerOnlyDocument(parse)) return true;
+  if (parse.report.layout === "positioned") return false;
+  const text = wordPlainTextWithFormulas(parse);
+  const answerMarkers = (text.match(/[【\[]\s*(?:答案|参考答案|解析|详解|分析)\s*[】\]]|(?:^|\n)\s*(?:答案|解析|详解)\s*[:：]|故选\s*[A-H]/g) ?? []).length;
+  return answerMarkers >= 4;
 }

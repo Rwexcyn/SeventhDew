@@ -82,12 +82,58 @@ function enforceChoiceAnswer(outcome: { answer: string; confident: boolean; reas
   return { ...outcome, confident: false, reason: "答案不是选项字母，需人工确认" };
 }
 
+function formatOptionsForPrompt(optionsJson: string | null | undefined): string {
+  if (!optionsJson) return "";
+  try {
+    const parsed = JSON.parse(optionsJson) as Array<{ key?: string; content?: string }>;
+    if (!Array.isArray(parsed) || !parsed.length) return "";
+    return parsed
+      .filter((item): item is { key: string; content: string } => Boolean(item) && typeof item.key === "string" && typeof item.content === "string")
+      .map(item => `${item.key}. ${item.content.trim()}`)
+      .join("\n");
+  } catch {
+    return "";
+  }
+}
+
+function compactHead(text: string): string {
+  return text.replace(/[\s，。！？；：、,.!?;:（）()【】\[\]$\d]+/g, "").slice(0, 18);
+}
+
+/**
+ * Determine if an aligned solution text for an essay/proof question is already a clean,
+ * complete worked solution (not accidentally a copied stem fragment). Preserving it directly
+ * avoids LLM truncation/compression of long multi-part proofs.
+ */
+function isCleanWorkedSolution(stem: string, source: string): boolean {
+  const clean = source.replace(/\[\[image:\d+\]\]/g, "").trim();
+  if (clean.length < 40) return false;
+  const stemHead = compactHead(stem);
+  const srcHead = compactHead(clean);
+  if (stemHead.length >= 10 && srcHead.startsWith(stemHead)) return false;
+  return /(?:证明|解|由|因为|所以|设|故|得|综上|（1）|\(1\)|=)/.test(clean);
+}
+
+async function runWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, Math.max(1, items.length)) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 /** 把一套里的指定题目按题型规整答案。返回每题结果。 */
 export async function normalizeSetAnswers(ownerId: string, setId: string, profileId?: string): Promise<NormalizeOutcome[]> {
   await ensureDatabase();
   const sqlite = getSqlite();
   const rows = sqlite.prepare(
-    `SELECT q.id, q.number, q.type, q.stem, COALESCE(q.analysis,'') AS analysis,
+    `SELECT q.id, q.number, q.type, q.stem, q.options_json AS optionsJson,
+            COALESCE(q.analysis,'') AS analysis,
             COALESCE(q.reference_analysis,'') AS referenceAnalysis,
             COALESCE(q.reference_answer,'') AS referenceAnswer,
             COALESCE(q.answer,'') AS answer
@@ -97,62 +143,82 @@ export async function normalizeSetAnswers(ownerId: string, setId: string, profil
         AND COALESCE(d.source_role,'paper') = 'paper'
       ORDER BY CAST(q.number AS INTEGER)`,
   ).all(setId, ownerId) as Array<{
-    id: string; number: string; type: string; stem: string;
+    id: string; number: string; type: string; stem: string; optionsJson: string | null;
     analysis: string; referenceAnalysis: string; referenceAnswer: string; answer: string;
   }>;
 
-  const outcomes: NormalizeOutcome[] = [];
-  for (const row of rows) {
+  const outcomes = await runWithConcurrency(rows, 4, async (row): Promise<NormalizeOutcome> => {
     // 优先用解析原文；没有就用当前 analysis
     const source = (row.referenceAnalysis || row.analysis || "").trim();
     const directAnswer = (row.referenceAnswer || row.answer || "").trim();
+
+    // 规则快速通道 1：单选/多选已有干净选项字母时，0 LLM 直接精准采用
+    if ((row.type === "single" || row.type === "multiple") && directAnswer) {
+      const compact = Array.from(new Set(directAnswer.replace(/[\s,，、]/g, "").toUpperCase().split(""))).sort().join("");
+      const valid = /^[A-H]{1,8}$/.test(compact) && (row.type === "single" ? compact.length === 1 : compact.length >= 2);
+      if (valid) {
+        return { questionId: row.id, number: row.number, type: row.type, answer: compact, confident: true, reason: "" };
+      }
+    }
+
+    // 规则快速通道 2：填空题已有简洁明确的参考答案（非长篇推导）时，直接采用
+    if (row.type === "fill" && directAnswer && directAnswer.length <= 160 && !directAnswer.includes("\n") && !/(?:因为|所以|解[:：]|证明)/.test(directAnswer)) {
+      return { questionId: row.id, number: row.number, type: row.type, answer: directAnswer, confident: true, reason: "" };
+    }
+
+    // 规则快速通道 3：解答题已有干净完整的解答过程时，100% 保真保留原文，避免模型重写压缩/截断
+    if (row.type === "answer" && source && isCleanWorkedSolution(row.stem, source)) {
+      const preserved = source.replace(/\[\[image:\d+\]\]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+      return { questionId: row.id, number: row.number, type: row.type, answer: preserved, confident: true, reason: "" };
+    }
+
     if (!source) {
-      // 纯参考答案文档（如「1．A」「9．ABD」「12．$-\frac{3}{5}$」）没有过程解析，但已有明确参考答案
-      if (directAnswer) {
-        if (row.type === "single" || row.type === "multiple") {
-          const compact = Array.from(new Set(directAnswer.replace(/[\s,，、]/g, "").toUpperCase().split(""))).sort().join("");
-          const valid = /^[A-H]{1,8}$/.test(compact) && (row.type === "single" ? compact.length === 1 : compact.length >= 2);
-          outcomes.push({
-            questionId: row.id,
-            number: row.number,
-            type: row.type,
-            answer: valid ? compact : directAnswer,
-            confident: valid,
-            reason: valid ? "" : "纯答案格式需人工确认",
-          });
-          continue;
-        }
-        if (row.type === "fill") {
-          outcomes.push({ questionId: row.id, number: row.number, type: row.type, answer: directAnswer, confident: true, reason: "" });
-          continue;
+      return { questionId: row.id, number: row.number, type: row.type, answer: directAnswer, confident: false, reason: "缺少解析，无法确认答案" };
+    }
+
+    const optionsText = formatOptionsForPrompt(row.optionsJson);
+    const promptText = [
+      `题型：${row.type}`,
+      `题号：${row.number}`,
+      `题干：${row.stem.slice(0, 600)}`,
+      optionsText ? `选项：\n${optionsText}` : "",
+      `解析原文：${source.slice(0, 6000)}`,
+    ].filter(Boolean).join("\n");
+
+    const callOnce = () => callTextModel({
+      ownerId,
+      profileId,
+      purpose: "answer_import",
+      jsonMode: true,
+      // 解答题的答案就是完整过程，输出量大得多；给足额度避免 JSON 被截断。
+      maxOutputTokens: row.type === "answer" ? 6000 : 1200,
+      temperature: 0.1,
+      system: NORMALIZE_SYSTEM,
+      text: promptText,
+    });
+
+    try {
+      let response;
+      try {
+        response = await callOnce();
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message : "";
+        if (/HTTP (?:429|500|502|503|504)|network_error|timeout/i.test(msg)) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          response = await callOnce();
+        } else {
+          throw firstErr;
         }
       }
-      // 没有解析可依，保留原答案但标为需人工
-      outcomes.push({ questionId: row.id, number: row.number, type: row.type, answer: row.answer, confident: false, reason: "缺少解析，无法确认答案" });
-      continue;
-    }
-    try {
-      const response = await callTextModel({
-        ownerId,
-        profileId,
-        purpose: "answer_import",
-        jsonMode: true,
-        // 解答题的答案就是完整过程，输出量大得多；给足额度避免 JSON 被截断。
-        maxOutputTokens: row.type === "answer" ? 6000 : 1200,
-        temperature: 0.1,
-        system: NORMALIZE_SYSTEM,
-        text: `题型：${row.type}\n题号：${row.number}\n题干：${row.stem.slice(0, 400)}\n解析原文：${source.slice(0, 6000)}`,
-      });
       const parsed = enforceChoiceAnswer(parseNormalize(response.content), row.type);
       if (!parsed.answer) {
-        outcomes.push({ questionId: row.id, number: row.number, type: row.type, answer: row.answer, confident: false, reason: parsed.reason || "未能从解析中确定答案" });
-        continue;
+        return { questionId: row.id, number: row.number, type: row.type, answer: row.answer, confident: false, reason: parsed.reason || "未能从解析中确定答案" };
       }
-      outcomes.push({ questionId: row.id, number: row.number, type: row.type, answer: parsed.answer, confident: parsed.confident, reason: parsed.reason });
+      return { questionId: row.id, number: row.number, type: row.type, answer: parsed.answer, confident: parsed.confident, reason: parsed.reason };
     } catch (error) {
-      outcomes.push({ questionId: row.id, number: row.number, type: row.type, answer: row.answer, confident: false, reason: error instanceof Error ? error.message : "答案整理失败" });
+      return { questionId: row.id, number: row.number, type: row.type, answer: row.answer, confident: false, reason: error instanceof Error ? error.message : "答案整理失败" };
     }
-  }
+  });
 
   // 写回：答案统一替换；高把握的一步到位直接入库，其余留给人工
   const timestamp = now();

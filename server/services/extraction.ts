@@ -1,6 +1,7 @@
 import { isWordDocument } from "../../lib/word-mime";
 import { loadWordParse, restoreWordFormulas, wordModelText, wordStorageKeys } from "../../lib/word-import";
-import { isWordAnswerOnlyDocument } from "../../lib/word-text";
+import { isWordAnswerOnlyDocument, isWordSolutionDocument } from "../../lib/word-text";
+import { roleFromName } from "../../lib/paper-pairing";
 import { result } from "../core/result";
 import { extractionInputSchema } from "../../lib/api-contracts";
 import { snapshotTeachingSkill } from "../../lib/teaching-skills";
@@ -335,13 +336,23 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
     const wordParse = wordDocument ? await loadWordParse(documentId) : null;
     if (wordDocument && !wordParse) throw new ModelCallError("Word 解析结果缺失，请重新导入该 Word 文件", "word_parse_missing", false, 409);
     const existingSavedCount = (sqlite.prepare("SELECT COUNT(*) AS count FROM questions WHERE document_id = ?").get(documentId) as { count: number }).count;
-    if (wordParse && existingSavedCount === 0 && isWordAnswerOnlyDocument(wordParse)) {
-      // 纯答案 Word 文件：无需让视觉模型硬出空题干，直接标为「解析」，由按套识别无损提取答案对齐到原卷。
+    const isPairedWordSolution = (() => {
+      if (!wordParse || existingSavedCount > 0) return false;
+      if (roleFromName(ownedDocument.name) !== "answer") return false;
+      const setRow = sqlite.prepare("SELECT paper_set_id AS paperSetId FROM documents WHERE id = ? AND owner_id = ?").get(documentId, ownerId) as { paperSetId: string | null } | undefined;
+      if (!setRow?.paperSetId) return false;
+      const siblings = sqlite.prepare(
+        "SELECT id, name FROM documents WHERE paper_set_id = ? AND owner_id = ? AND id <> ? AND source_removed_at IS NULL",
+      ).all(setRow.paperSetId, ownerId, documentId) as Array<{ id: string; name: string }>;
+      return siblings.some(sibling => roleFromName(sibling.name) === "paper") && isWordSolutionDocument(wordParse);
+    })();
+    if (wordParse && existingSavedCount === 0 && (isWordAnswerOnlyDocument(wordParse) || isPairedWordSolution)) {
+      // 纯答案或同套已配原卷的 Word 全解析文件：跳过重复的整卷出题，直接标为「解析」，由按套识别无损提取答案和配图。
       const answerOnlyAt = now();
       persistWholeDocumentResult({
         documentId,
         workerId: payload.workerId,
-        parsedContent: { answerOnly: true, source: "word_parse", streamIssues: [], documentMeta: {} },
+        parsedContent: { answerOnly: true, source: isPairedWordSolution ? "word_paired_solution" : "word_parse", streamIssues: [], documentMeta: {} },
         normalized: { questions: [], documentMeta: {}, diagnostics: { acceptedQuestionNumbers: [], discardedQuestionNumbers: [], missingQuestionNumbers: [] } },
         sourcePages,
         profile,
@@ -580,9 +591,27 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
         answerOnly: true,
       });
     }
-    const incomplete = extractionCompletenessError(streamedQuestions.values(), sourceInventory?.questionCount ?? questionTotal, receivedDone);
+    let effectiveTotal = sourceInventory?.questionCount ?? questionTotal;
+    // When there is no independent PDF inventory and the model's meta.questionCount was under-reported
+    // (e.g. reporting a single section count like 3 while cleanly streaming all 1..19 questions + done),
+    // trust the contiguous streamed sequence instead of failing the whole paper.
+    if (!sourceInventory && receivedDone && streamedQuestions.size > 0 && effectiveTotal !== null && streamedQuestions.size > effectiveTotal) {
+      const nums = Array.from(streamedQuestions.keys()).filter(n => /^[1-9]\d*$/.test(n)).map(Number);
+      const maxNum = nums.length ? Math.max(...nums) : 0;
+      const isContiguous = maxNum === streamedQuestions.size && Array.from({ length: maxNum }, (_, i) => String(i + 1)).every(n => streamedQuestions.has(n));
+      if (isContiguous) {
+        effectiveTotal = maxNum;
+        questionTotal = maxNum;
+        for (const q of streamedQuestions.values()) {
+          if (q.extractionIssues?.length) {
+            q.extractionIssues = q.extractionIssues.filter(issue => issue.code !== "unexpected_number");
+          }
+        }
+      }
+    }
+    const incomplete = extractionCompletenessError(streamedQuestions.values(), effectiveTotal, receivedDone);
     if (incomplete) throw new ModelCallError(incomplete, "incomplete_extraction", true, 502);
-    questionTotal ??= sourceInventory?.questionCount ?? Math.max(...Array.from(completedNumbers, Number));
+    questionTotal = effectiveTotal ?? Math.max(...Array.from(completedNumbers, Number));
     const missingNumbers = Array.from({ length: questionTotal }, (_, index) => index + 1).filter(number => !completedNumbers.has(String(number)));
     sqliteTransaction(transaction => {
       const timestamp = now();
