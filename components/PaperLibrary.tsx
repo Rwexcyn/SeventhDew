@@ -592,7 +592,7 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
         </div>
         {error && createParentId === undefined && !renameTarget && <p className="paper-library-error">{error}</p>}
         {visibleFolders.length > 0 && <div className="asset-folders">{visibleFolders.map(folder => <div key={folder.id}><button className="btn" onClick={() => openFolder(folder.id)}><Folder size={15} /> {folder.name}</button><button className="btn btn-small" aria-label={`重命名${folder.name}`} onClick={() => beginRename({ kind: "folder", id: folder.id, name: folder.name })}><Pencil size={13} /></button><button className="btn btn-small" aria-label={`删除空文件夹${folder.name}`} disabled={busy} onClick={() => void run(() => removeFolder(folder))}><Trash2 size={13} /></button></div>)}</div>}
-        <p className="resource-selection-hint">全选范围：当前筛选结果 · 切换类型、文件夹、搜索或排序会清空选择</p>
+        {selectedPapers.length > 0 && <p className="resource-selection-hint">全选范围：当前筛选结果 · 切换类型、文件夹、搜索或排序会清空选择</p>}
         {notice && <p className="resource-operation-notice" role="status">{notice}</p>}
         {selectedPapers.length > 0 && <div className="resource-bulkbar" role="region" aria-label="试卷批量操作" aria-busy={busy}>
           <strong>已选 {selectedPapers.length} 份</strong>
@@ -644,7 +644,7 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
                     </div>
                   </div>
                 </td>
-                <td className="asset-scope-cell"><span className="asset-scope-text">{[paper.subject, paper.grade || (paper.stage ? stageLabel(isEducationStage(paper.stage) ? paper.stage : "middle") : "")].filter(Boolean).join(" · ") || "未设置"}</span>
+                <td className="asset-scope-cell"><span className="asset-scope-text">{[paper.grade || (paper.stage ? stageLabel(isEducationStage(paper.stage) ? paper.stage : "middle") : ""), paper.subject].filter(Boolean).join(" · ") || "未设置"}</span>
                   {gradeNotice && <button type="button" className="grade-conflict" disabled={busy} title={`文件名写的是${gradeNotice.expected}，当前标的是${gradeNotice.actual}。点击把这份卷子和它的题目转到${gradeNotice.expected}`} onClick={() => void fixGrade(paper, gradeNotice.expected)}><TriangleAlert size={12} aria-hidden="true" />改为{gradeNotice.expected}</button>}
                 </td>
                 <td>{paper.questionCount} 题{uploaded && paper.questionCount > paper.approvedCount && <small>{paper.approvedCount} 题已入库</small>}</td>

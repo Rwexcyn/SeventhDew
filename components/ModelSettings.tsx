@@ -299,7 +299,7 @@ export function ModelSettings({ view }: { view: "configuration" | "usage" }) {
       <header className="page-header model-settings-header">
         <div><span className="eyebrow">{usageView ? <BarChart3 size={14} /> : <KeyRound size={14} />} {usageView ? "模型成本与调用" : "模型连接与安全"}</span><h1>{usageView ? "模型用量" : "模型配置"}</h1><p>{usageView ? "按月份和模型查看 Token、识别页数与估算费用，不与连接配置混在同一长页面。" : "添加、测试和维护识题模型；API Key 会加密保存，价格按每百万 Token 填写且全部选填。"}</p></div>
         <div className="model-page-actions">
-          {!usageView && <button className="btn btn-primary" type="button" onClick={resetEditor}><Plus size={15} /> 添加模型</button>}
+          {!usageView && editingId && <button className="btn btn-primary" type="button" onClick={resetEditor}><Plus size={15} /> 添加模型</button>}
           <Link className="btn" href={usageView ? "/settings/models" : "/settings/usage"}>{usageView ? <KeyRound size={15} /> : <BarChart3 size={15} />} {usageView ? "模型配置" : "查看用量"}</Link>
           <button className="btn" type="button" disabled={loading} onClick={() => void refresh()}><RefreshCw className={loading ? "spin" : ""} size={15} /> {usageView ? "刷新用量" : "刷新配置"}</button>
         </div>

@@ -275,3 +275,50 @@ html:not([data-appearance="dark"]) .paper-library-page .asset-table .asset-name-
 .school-mode-card p { margin: 0; color: #5f7589; font-size: 14px; line-height: 1.8; }
 .school-mode-actions { display: flex; justify-content: center; gap: 10px; margin: 22px 0 14px; }
 .school-mode-card small { color: #8aa0b4; font-size: 12px; }
+
+/* ---------- Round 2 polish ---------- */
+/* Workbench: grade · subject on one line. */
+html:not([data-appearance="dark"]) .wb-scope-line { white-space: nowrap; color: #3d566d; font-weight: 500; }
+
+/* Bank: filter controls share one look (height, border, radius). */
+html:not([data-appearance="dark"]) .bank-explorer-page .clear-filter,
+html:not([data-appearance="dark"]) .bank-explorer-page .bank-more-filters > summary,
+html:not([data-appearance="dark"]) .bank-explorer-page .bank-filter-row select,
+html:not([data-appearance="dark"]) .bank-explorer-page .bank-search-row-v2 select {
+  min-height: 34px; padding: 0 12px; border: 1px solid var(--zy-border); border-radius: 10px;
+  background: #ffffff; color: #3d566d; font-size: 13px; display: inline-flex; align-items: center; gap: 6px;
+}
+html:not([data-appearance="dark"]) .bank-explorer-page .clear-filter:hover:not(:disabled),
+html:not([data-appearance="dark"]) .bank-explorer-page .bank-more-filters > summary:hover {
+  background: var(--zy-tint); border-color: var(--zy-tint-border); color: var(--zy-primary-deep);
+}
+html:not([data-appearance="dark"]) .bank-explorer-page .clear-filter:disabled { opacity: 0.55; }
+
+/* Bank: question-card icon buttons are readable; add-to-basket is the clear primary. */
+html:not([data-appearance="dark"]) .question-actions .row-action {
+  min-width: 32px; height: 32px; border-radius: 9px; color: #5f84a6; transition: background 0.15s, color 0.15s;
+}
+html:not([data-appearance="dark"]) .question-actions .row-action:hover:not(:disabled) { background: var(--zy-tint); color: var(--zy-primary-deep); }
+html:not([data-appearance="dark"]) .question-actions .question-add-to-basket { border-radius: 999px; padding-inline: 12px; font-weight: 600; }
+html:not([data-appearance="dark"]) .question-actions .question-add-to-basket.in-basket { box-shadow: 0 3px 10px rgba(75, 155, 224, 0.28); }
+
+/* Question cards: soft lift on hover. */
+html:not([data-appearance="dark"]) .question-card { border-radius: 12px; transition: box-shadow 0.18s, border-color 0.18s; }
+html:not([data-appearance="dark"]) .question-card:hover { box-shadow: var(--zr-shadow-md); border-color: var(--zy-tint-border); }
+
+/* Papers: selection hint is compact. */
+html:not([data-appearance="dark"]) .resource-selection-hint { margin: 0; padding: 6px 16px; background: var(--zy-tint); color: var(--zy-primary-deep); font-size: 12px; }
+
+/* Models: timeout field doesn't leave an awkward half-row. */
+html:not([data-appearance="dark"]) .model-editor-fields label:nth-last-child(2) { grid-column: 1 / -1; }
+
+/* Round 3: exact equal heights for bank filter controls; stronger add-to-basket. */
+html:not([data-appearance="dark"]) .bank-explorer-page .clear-filter,
+html:not([data-appearance="dark"]) .bank-explorer-page .bank-more-filters > summary,
+html:not([data-appearance="dark"]) .bank-explorer-page .bank-filter-row select,
+html:not([data-appearance="dark"]) .bank-explorer-page .bank-search-row-v2 select { height: 34px !important; min-height: 34px !important; box-sizing: border-box; }
+html:not([data-appearance="dark"]) .question-actions .question-add-to-basket:not(.in-basket) {
+  border: 1px solid var(--zy-primary) !important; color: var(--zy-primary) !important; background: #ffffff !important;
+}
+html:not([data-appearance="dark"]) .question-actions .question-add-to-basket:not(.in-basket):hover { background: var(--zy-primary) !important; color: #ffffff !important; }
+html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: nowrap; width: 96px; }

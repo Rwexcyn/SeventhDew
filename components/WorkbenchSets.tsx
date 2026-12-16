@@ -283,8 +283,7 @@ function SetRow({ set, status, expanded, pagePercent, reviewPercent, onToggle }:
         </div>
       </td>
       <td>
-        <span className="wb-cell-primary">{set.grade || "未设置年级"}</span>
-        <span className="wb-cell-secondary">{set.subject || "未设置学科"}</span>
+        <span className="wb-cell-primary wb-scope-line">{set.grade || "未设置年级"} · {set.subject || "未设置学科"}</span>
         {mismatch && <Link className="wb-grade-warn" href="/papers" title={`套名含「${mismatch.expected}」，当前标为「${mismatch.actual}」，前往试卷库一键改正`}><TriangleAlert size={11} /> 应为{mismatch.expected}</Link>}
       </td>
       <td>
