@@ -15,8 +15,10 @@
 
 .title {
   margin: 0 0 6px;
-  font-size: 22px;
-  color: #1d2a33;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  color: #1f2e3d;
 }
 
 .subtitle {
@@ -63,17 +65,19 @@
 }
 
 .stat {
-  border: 1px solid #e6eaee;
-  border-radius: 12px;
-  padding: 12px 14px;
-  background: #ffffff;
+  border: 1px solid #e1ecf6;
+  border-radius: 14px;
+  padding: 16px 18px;
+  background: linear-gradient(160deg, #ffffff 55%, #f1f8ff);
+  box-shadow: 0 2px 10px rgba(75, 155, 224, .06);
 }
 
 .statValue {
-  font-size: 22px;
+  font-size: 30px;
   font-weight: 700;
-  color: #13435e;
+  color: #2466a3;
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .statLabel {
@@ -94,20 +98,28 @@
   align-items: center;
   gap: 6px;
   border-radius: 9px;
-  border: 1px solid #1d5a7c;
-  background: #1d5a7c;
+  border: 1px solid #4b9be0;
+  background: #4b9be0;
   color: #ffffff;
   font-size: 13px;
+  font-weight: 600;
   padding: 8px 14px;
   cursor: pointer;
+  text-decoration: none;
+  transition: background .15s, border-color .15s, box-shadow .15s;
 }
+
+.button:hover:not(:disabled) { background: #3888ce; border-color: #3888ce; box-shadow: 0 4px 12px rgba(75, 155, 224, .22); }
 
 .button:disabled { opacity: .55; cursor: default; }
 
 .buttonGhost {
   background: #ffffff;
-  color: #1d5a7c;
+  color: #2466a3;
+  border-color: #b5d8f7;
 }
+
+.buttonGhost:hover:not(:disabled) { background: #edf6fe; border-color: #8fc3f0; box-shadow: none; }
 
 .buttonDanger {
   background: #ffffff;
@@ -216,14 +228,32 @@
 .itemLink:hover { text-decoration: underline; }
 
 .empty {
-  border: 1px dashed #dfe6ec;
-  border-radius: 14px;
-  padding: 34px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 1px dashed #b5d8f7;
+  border-radius: 16px;
+  padding: 48px 20px 44px;
   text-align: center;
-  color: #7d8894;
+  color: #6b7f92;
   font-size: 13px;
-  background: #fbfcfd;
+  background: linear-gradient(180deg, #f7fbff, #ffffff);
 }
+
+.emptyIcon {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  margin-bottom: 14px;
+  border-radius: 50%;
+  background: #e3f1fd;
+  color: #4b9be0;
+}
+
+.emptyTitle { color: #1f2e3d; font-size: 16px; font-weight: 650; }
+
+.emptyCta { margin-top: 18px; padding: 10px 22px; border-radius: 999px; }
 
 .error {
   border: 1px solid #e6cecb;

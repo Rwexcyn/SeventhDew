@@ -109,6 +109,11 @@ type VariationModelProfile = { id: string; displayName: string; enabled: boolean
 
 const defaultSelection: ExplorerSelection = { kind: "all" };
 
+/** Raw hash-named uploads (e.g. 4d11…7370.pdf) are unreadable; show a friendly label instead. */
+function friendlyDocName(name: string) {
+  return /^[0-9a-f]{16,}(\.[a-z0-9]+)?$/i.test(name.trim()) ? "未命名试卷" : name;
+}
+
 export function QuestionBank({
   ownerId,
   requestedDocumentId,
@@ -296,7 +301,7 @@ export function QuestionBank({
   }, [variationTarget, variationProfilesRefresh]);
 
   function toPresenterQuestion(question: QuestionWithSource): PresenterQuestion {
-    const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || question.source.documentName;
+    const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || friendlyDocName(question.source.documentName);
     return {
       id: question.id,
       number: question.number,
@@ -936,7 +941,7 @@ export function QuestionBank({
                 const checked = selectedIds.has(question.id);
                 const inBasket = basketIds.has(question.id);
                 const expanded = expandAllAnswers || (question.id in expandedIds);
-                const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || question.source.documentName;
+                const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || friendlyDocName(question.source.documentName);
                 const used = question.lastUsed;
                 const usageLabel = used ? [used.paperTitle, used.className, new Date(used.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })].filter(Boolean).join(" · ") : undefined;
                 return <article key={question.id} className={`question-card ${checked ? "selected " : ""}${expanded ? "expanded" : ""}`}>

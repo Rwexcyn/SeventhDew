@@ -14,6 +14,7 @@ import "./select-controls.css";
 import "./teacher-workflow.css";
 import "./theme-blue.css";
 import "./teacher-polish.css";
+import "./ui-refresh.css";
 import { UndoDeleteProvider } from "../components/UndoDelete";
 
 export const metadata: Metadata = {

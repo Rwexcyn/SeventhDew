@@ -133,7 +133,7 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
         ["preprocessing", "处理中", counts.preprocessing, `${processingPages} 页待识别`],
         ["pending_review", "待审核", counts.pending_review, "按套进入审核"],
         ["reviewed", "已入库", counts.reviewed, "套内题目已全部入库"],
-      ] as const).map(([id, label, value, hint]) => <button type="button" key={id} onClick={() => setGroup(id)} aria-label={`${label} ${value} 套，查看对应套`}>
+      ] as const).map(([id, label, value, hint]) => <button type="button" key={id} data-tone={id} data-zero={value === 0 ? "true" : undefined} onClick={() => setGroup(id)} aria-label={`${label} ${value} 套，查看对应套`}>
         <span className="wb-metric-label">{label}{id === "preprocessing" ? <LoaderCircle size={16} /> : id === "pending_review" ? <ScanText size={16} /> : <Check size={16} />}</span>
         <span className="wb-metric-value">{value.toLocaleString("zh-CN")}<small>套试卷</small></span>
         <span className="wb-metric-speed"><span>{hint}</span></span>
@@ -155,7 +155,7 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
       <div className="wb-table-scroll" tabIndex={0} role="region" aria-label="按套试卷表格">
         <table className="wb-table wb-set-table">
           <caption className="wb-sr-only">按套识别进度</caption>
-          <thead><tr><th scope="col">套名</th><th scope="col">学科 / 年级</th><th scope="col">文件</th><th scope="col">识别进度</th><th scope="col">审核进度</th><th scope="col">状态</th><th scope="col">更新时间</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">套名</th><th scope="col">学科 / 年级</th><th scope="col">识别进度</th><th scope="col">审核进度</th><th scope="col">状态</th><th scope="col">更新时间</th><th scope="col">操作</th></tr></thead>
           <tbody>{visibleSets.map((set) => {
             const status = statusOf(set);
             const isExpanded = expanded.includes(set.id);
@@ -287,15 +287,14 @@ function SetRow({ set, status, expanded, pagePercent, reviewPercent, onToggle }:
         <span className="wb-cell-secondary">{set.subject || "未设置学科"}</span>
         {mismatch && <Link className="wb-grade-warn" href="/papers" title={`套名含「${mismatch.expected}」，当前标为「${mismatch.actual}」，前往试卷库一键改正`}><TriangleAlert size={11} /> 应为{mismatch.expected}</Link>}
       </td>
-      <td><span className="wb-cell-primary">{set.fileCount} 份</span><span className="wb-cell-secondary">{set.answerFileCount ? `${set.answerFileCount} 份解析` : "仅原卷"}</span></td>
       <td>
-        <div className="wb-set-progress" title={`已完成 ${set.completedPageCount}/${set.pageCount} 页${set.failedPageCount ? `，${set.failedPageCount} 页失败` : ""}`}>
+        <div className={`wb-set-progress${pagePercent >= 100 ? " done" : ""}`} title={`已完成 ${set.completedPageCount}/${set.pageCount} 页${set.failedPageCount ? `，${set.failedPageCount} 页失败` : ""}`}>
           <span>{set.pageCount ? `${set.completedPageCount}/${set.pageCount} 页` : "—"}</span>
           <div role="progressbar" aria-label={`${set.name} 识别进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pagePercent}><i style={{ width: `${pagePercent}%` }} /></div>
         </div>
       </td>
       <td>
-        <div className="wb-set-progress" title={set.questionCount ? `已入库 ${set.approvedCount}/${set.questionCount} 题` : "暂无题目"}>
+        <div className={`wb-set-progress${reviewPercent >= 100 ? " done" : ""}`} title={set.questionCount ? `已入库 ${set.approvedCount}/${set.questionCount} 题` : "暂无题目"}>
           <span>{set.questionCount ? `${set.approvedCount}/${set.questionCount} 题` : "—"}</span>
           <div role="progressbar" aria-label={`${set.name} 审核进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={reviewPercent}><i style={{ width: `${reviewPercent}%` }} /></div>
         </div>
@@ -324,7 +323,7 @@ function SetRow({ set, status, expanded, pagePercent, reviewPercent, onToggle }:
         {rowError && <small role="alert" title={rowError}>{rowError.slice(0, 18)}</small>}
       </div></td>
     </tr>
-    {expanded && <tr className="wb-set-files-row"><td colSpan={8}>
+    {expanded && <tr className="wb-set-files-row"><td colSpan={7}>
       <ul className="wb-set-files">
         {set.files.map((file) => <li key={file.id}>
           <span className={`wb-file-role ${file.role}`}>{file.role === "answer" ? "解析" : "原卷"}</span>

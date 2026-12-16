@@ -1,0 +1,265 @@
+/* ==========================================================================
+   UI Refresh layer — airy sky-blue, softer depth, clearer hierarchy.
+   Loaded LAST (after teacher-polish.css). Light/eye-care only: every rule is
+   scoped with html:not([data-appearance="dark"]) so the night mode is untouched.
+   ========================================================================== */
+
+html:not([data-appearance="dark"]) {
+  --zr-shadow-sm: 0 1px 3px rgba(40, 90, 140, 0.06);
+  --zr-shadow-md: 0 4px 16px rgba(60, 130, 200, 0.09);
+  --zr-shadow-lg: 0 10px 28px rgba(60, 130, 200, 0.14);
+  --zr-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+}
+
+/* ---------- 0. Global finishing touches ---------- */
+html:not([data-appearance="dark"]) ::selection { background: #cfe6fb; color: #17324d; }
+
+html:not([data-appearance="dark"]) *::-webkit-scrollbar { width: 10px; height: 10px; }
+html:not([data-appearance="dark"]) *::-webkit-scrollbar-thumb {
+  background: #cfe0ef; border-radius: 999px; border: 2px solid transparent; background-clip: padding-box;
+}
+html:not([data-appearance="dark"]) *::-webkit-scrollbar-thumb:hover { background: #a9c9e6; background-clip: padding-box; border: 2px solid transparent; }
+html:not([data-appearance="dark"]) *::-webkit-scrollbar-track { background: transparent; }
+
+/* Headings: one consistent sans-serif voice (question text keeps its serif). */
+html:not([data-appearance="dark"]) .page-header h1,
+html:not([data-appearance="dark"]) .bank-title-row h1,
+html:not([data-appearance="dark"]) .model-settings-header h1,
+html:not([data-appearance="dark"]) .wb-header h1 {
+  font-family: var(--zr-sans);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: #1f2e3d;
+}
+html:not([data-appearance="dark"]) .page-header h1 { font-size: clamp(26px, 2.6vw, 34px); }
+
+/* Quiet, consistent header buttons (no floaty drop shadows). */
+html:not([data-appearance="dark"]) .page-header .btn,
+html:not([data-appearance="dark"]) .model-page-actions .btn,
+html:not([data-appearance="dark"]) .bank-header-actions .btn,
+html:not([data-appearance="dark"]) .wb-header-actions .wb-button {
+  box-shadow: none !important;
+  border-radius: 10px;
+}
+html:not([data-appearance="dark"]) .btn:not(.btn-primary):not(.btn-dark):hover:not(:disabled),
+html:not([data-appearance="dark"]) .wb-button:not(.wb-primary):hover:not(:disabled) {
+  background: var(--zy-tint);
+  border-color: var(--zy-tint-border);
+  color: var(--zy-primary-deep);
+}
+html:not([data-appearance="dark"]) .btn-primary:hover:not(:disabled),
+html:not([data-appearance="dark"]) .wb-button.wb-primary:hover:not(:disabled) {
+  box-shadow: 0 6px 16px rgba(75, 155, 224, 0.28) !important;
+}
+
+/* Cards: slightly rounder, blue-tinted hairline and soft depth. */
+html:not([data-appearance="dark"]) .card {
+  border-color: var(--zy-border);
+  border-radius: 14px;
+  box-shadow: var(--zr-shadow-sm);
+}
+
+/* Inputs: clear sky-blue focus ring. */
+html:not([data-appearance="dark"]) input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+html:not([data-appearance="dark"]) select:focus-visible,
+html:not([data-appearance="dark"]) textarea:focus-visible {
+  outline: none;
+  border-color: var(--zy-primary) !important;
+  box-shadow: 0 0 0 3px rgba(75, 155, 224, 0.18) !important;
+}
+
+/* Gentle entrance for page content. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-appearance="dark"]) .app-main > * { animation: zr-rise 0.28s ease-out both; }
+  @keyframes zr-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+}
+
+/* ---------- 1. Sidebar: teaching-scope box no longer a dark-slate leftover ---------- */
+html:not([data-appearance="dark"]) .shell-ui .scope-trigger,
+html:not([data-appearance="dark"]) .sidebar .scope-trigger {
+  border: 1px solid var(--zy-tint-border) !important;
+  border-radius: 12px !important;
+  background: linear-gradient(160deg, #f4faff, var(--zy-tint)) !important;
+  box-shadow: none !important;
+}
+html:not([data-appearance="dark"]) .shell-ui .scope-trigger:hover,
+html:not([data-appearance="dark"]) .sidebar .scope-trigger:hover {
+  border-color: #8fc3f0 !important;
+  background: var(--zy-tint-hover) !important;
+}
+html:not([data-appearance="dark"]) .sidebar .scope-trigger strong { color: #1f2e3d !important; }
+html:not([data-appearance="dark"]) .sidebar .scope-trigger small { color: #5f84a6 !important; }
+html:not([data-appearance="dark"]) .sidebar .scope-trigger i { background: #ffffff !important; color: var(--zy-primary) !important; }
+
+/* ---------- 2. Workbench ---------- */
+/* KPI cards: coloured accent rail + clearer numbers; empty ones recede. */
+html:not([data-appearance="dark"]) .wb-overview > button {
+  --tone: #4b9be0;
+  position: relative;
+  overflow: hidden;
+  padding: 18px 22px 16px 24px;
+  text-align: left;
+  box-shadow: var(--zr-shadow-sm) !important;
+}
+html:not([data-appearance="dark"]) .wb-overview > button::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--tone);
+}
+html:not([data-appearance="dark"]) .wb-overview > button[data-tone="pending_review"] { --tone: #f2a43a; background: linear-gradient(160deg, #ffffff 60%, #fff8ec) !important; }
+html:not([data-appearance="dark"]) .wb-overview > button[data-tone="preprocessing"] { --tone: #4b9be0; }
+html:not([data-appearance="dark"]) .wb-overview > button[data-tone="reviewed"] { --tone: #5ec3a4; }
+html:not([data-appearance="dark"]) .wb-overview > button .wb-metric-label svg { color: var(--tone); }
+html:not([data-appearance="dark"]) .wb-overview > button .wb-metric-value { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; }
+html:not([data-appearance="dark"]) .wb-overview > button[data-zero="true"] { background: #fafcfe !important; }
+html:not([data-appearance="dark"]) .wb-overview > button[data-zero="true"] .wb-metric-value { color: #9db4c8; }
+html:not([data-appearance="dark"]) .wb-overview > button[data-zero="true"]::before { opacity: 0.35; }
+html:not([data-appearance="dark"]) .wb-overview > button:hover { box-shadow: var(--zr-shadow-md) !important; }
+
+/* Header action cluster: quiet "open bank" link, grouped neatly. */
+html:not([data-appearance="dark"]) .wb-header-actions { gap: 10px; }
+html:not([data-appearance="dark"]) .wb-button.wb-quiet { color: #5f84a6; }
+
+/* Library table: readable set names, tinted header, softer rows. */
+html:not([data-appearance="dark"]) .wb-library { overflow: hidden; }
+html:not([data-appearance="dark"]) .wb-set-table { min-width: 900px; }
+html:not([data-appearance="dark"]) .wb-set-table th {
+  background: #f3f8fd; color: #5b7690; font-weight: 600; letter-spacing: 0.02em; border-color: #e1ecf6;
+}
+html:not([data-appearance="dark"]) .wb-set-table td { border-bottom-color: #edf3f9; }
+html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { width: 84px; }
+html:not([data-appearance="dark"]) .wb-set-table th:nth-child(3),
+html:not([data-appearance="dark"]) .wb-set-table th:nth-child(4) { width: 118px; }
+html:not([data-appearance="dark"]) .wb-set-table th:nth-child(5) { width: 92px; }
+html:not([data-appearance="dark"]) .wb-set-table th:nth-child(6) { width: 96px; }
+html:not([data-appearance="dark"]) .wb-set-table th:nth-child(7) { width: 132px; }
+html:not([data-appearance="dark"]) .wb-set-table th:first-child { width: auto; }
+html:not([data-appearance="dark"]) .wb-set-table th,
+html:not([data-appearance="dark"]) .wb-set-table td { padding-inline: 10px; }
+html:not([data-appearance="dark"]) .wb-set-table th:first-child,
+html:not([data-appearance="dark"]) .wb-set-table td:first-child { padding-left: 16px; }
+html:not([data-appearance="dark"]) .wb-set-name > div { min-width: 0; }
+html:not([data-appearance="dark"]) .wb-set-name strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: #1f2e3d; }
+html:not([data-appearance="dark"]) .wb-set-name small { display: block; margin-top: 3px; color: #8aa0b4; font-size: 12px; }
+
+/* Progress bars: slim rounded tracks; finished ones turn mint. */
+html:not([data-appearance="dark"]) .wb-set-progress [role="progressbar"] {
+  height: 6px; border-radius: 999px; background: #e6f0f9; overflow: hidden;
+}
+html:not([data-appearance="dark"]) .wb-set-progress [role="progressbar"] > i { border-radius: 999px; }
+html:not([data-appearance="dark"]) .wb-set-progress.done [role="progressbar"] > i {
+  background: linear-gradient(90deg, #86d9c0, #4dbf9b) !important;
+}
+
+/* Tabs + search sit on one tidy toolbar. */
+html:not([data-appearance="dark"]) .wb-toolbar { gap: 12px; padding-block: 10px; }
+html:not([data-appearance="dark"]) .wb-search input,
+html:not([data-appearance="dark"]) .wb-sort { border-radius: 10px; border-color: var(--zy-border); background: #fafcff; }
+
+/* ---------- 3. Question bank ---------- */
+html:not([data-appearance="dark"]) .bank-tabbar-clean {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px; margin: 0 0 14px;
+  background: #ffffff; border: 1px solid var(--zy-border); border-radius: 12px; box-shadow: var(--zr-shadow-sm);
+}
+html:not([data-appearance="dark"]) .bank-tabbar-left { display: flex; align-items: center; gap: 8px; }
+html:not([data-appearance="dark"]) .resource-folder-toggle {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+  border: 1px solid var(--zy-tint-border); border-radius: 9px;
+  background: var(--zy-tint); color: var(--zy-primary-deep); font-weight: 600; cursor: pointer;
+}
+html:not([data-appearance="dark"]) .resource-folder-toggle:hover,
+html:not([data-appearance="dark"]) .resource-folder-toggle.active { background: var(--zy-tint-hover); border-color: #8fc3f0; }
+html:not([data-appearance="dark"]) .bank-tabbar .bank-open-basket {
+  display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px;
+  border: 1px solid var(--zy-primary) !important; border-radius: 999px !important;
+  background: var(--zy-primary) !important; color: #ffffff !important; font-weight: 600; cursor: pointer;
+  box-shadow: 0 4px 12px rgba(75, 155, 224, 0.25); transition: background 0.15s, transform 0.15s;
+}
+html:not([data-appearance="dark"]) .bank-tabbar .bank-open-basket:hover { background: var(--zy-primary-hover) !important; transform: translateY(-1px); }
+html:not([data-appearance="dark"]) .bank-tabbar .bank-open-basket b {
+  min-width: 20px; padding: 0 6px; border-radius: 999px; background: #ffffff !important; color: var(--zy-primary-deep) !important; text-align: center;
+}
+html:not([data-appearance="dark"]) .bank-explorer.card { box-shadow: var(--zr-shadow-md) !important; }
+
+/* Question cards: soft lift on hover, tidy source chip. */
+html:not([data-appearance="dark"]) .question-meta .question-source-link {
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 9px; border-radius: 999px; background: #f1f7fd; color: #4a6f92; border: 0;
+}
+html:not([data-appearance="dark"]) .question-meta .question-source-link:hover { background: var(--zy-tint-hover); color: var(--zy-primary-deep); }
+html:not([data-appearance="dark"]) .bank-options b { background: var(--zy-tint) !important; color: var(--zy-primary-deep) !important; }
+html:not([data-appearance="dark"]) .answer-preview { background: #f4f9fe !important; border: 1px solid #e3eef9; }
+html:not([data-appearance="dark"]) .answer-preview > div > b { color: var(--zy-primary-deep) !important; }
+
+/* ---------- 4. Paper library ---------- */
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  background: #eef3f7; color: #5a6f80;
+}
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill > i { width: 6px; height: 6px; border-radius: 50%; background: #8da0ae; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.good { background: #e6f7f0; color: #17794f; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.good > i { background: #22a062; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.info { background: var(--zy-tint); color: var(--zy-primary-deep); }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.info > i { background: var(--zy-primary); }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.warn { background: #fff4e0; color: #9a5d0a; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.warn > i { background: #e0912a; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.bad { background: #fdebe8; color: #b0382a; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-pill.bad > i { background: #d94b3d; }
+
+html:not([data-appearance="dark"]) .paper-library-page .asset-row-actions { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-row-actions .asset-menu { flex: none; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-row-actions > a {
+  display: inline-flex; align-items: center; padding: 4px 9px; font-size: 12px; border: 1px solid var(--zy-tint-border);
+  border-radius: 999px; background: var(--zy-tint); color: var(--zy-primary-deep); font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+html:not([data-appearance="dark"]) .paper-library-page .asset-row-actions > a:hover { background: var(--zy-tint-hover); border-color: #8fc3f0; }
+
+/* ---------- 5. Model settings ---------- */
+/* "¥" prefix never collides with the placeholder again. */
+html:not([data-appearance="dark"]) .price-fields label > div { position: relative; }
+html:not([data-appearance="dark"]) .price-fields input { padding-left: 30px !important; }
+html:not([data-appearance="dark"]) .price-fields label b { left: 12px; color: #5f84a6; font-size: 13px; }
+
+html:not([data-appearance="dark"]) .model-profile-card {
+  border: 1px solid var(--zy-border); border-radius: 14px; box-shadow: var(--zr-shadow-sm); transition: box-shadow 0.15s, border-color 0.15s;
+}
+html:not([data-appearance="dark"]) .model-profile-card:hover { box-shadow: var(--zr-shadow-md); }
+html:not([data-appearance="dark"]) .model-profile-card.editing { border-color: var(--zy-primary); box-shadow: 0 0 0 3px rgba(75, 155, 224, 0.14); }
+html:not([data-appearance="dark"]) .model-profile-copy small { font-size: 12px; color: #7a92a8; word-break: break-all; }
+html:not([data-appearance="dark"]) .model-profile-copy p { font-size: 13px; color: #3d566d; }
+html:not([data-appearance="dark"]) .model-price-line { font-size: 12px; color: #6f879c; }
+
+html:not([data-appearance="dark"]) .model-profile-footer .btn,
+html:not([data-appearance="dark"]) .model-profile-footer .btn-small {
+  min-height: 30px; padding: 4px 11px; font-size: 12px; border-radius: 8px; box-shadow: none !important;
+}
+html:not([data-appearance="dark"]) .connection-state {
+  padding: 3px 10px; border-radius: 999px; background: #eef3f7; color: #6f8394; font-size: 12px; font-weight: 600;
+}
+html:not([data-appearance="dark"]) .connection-state.success { background: #e6f7f0; color: #17794f; }
+html:not([data-appearance="dark"]) .connection-state.failed { background: #fdebe8; color: #b0382a; }
+
+html:not([data-appearance="dark"]) .model-manager-grid > *,
+html:not([data-appearance="dark"]) .model-profile-card,
+html:not([data-appearance="dark"]) .model-editor,
+html:not([data-appearance="dark"]) .model-editor-fields > * { min-width: 0; }
+html:not([data-appearance="dark"]) .model-service-picker { display: grid; gap: 6px; }
+html:not([data-appearance="dark"]) .model-service-picker label { white-space: normal; }
+html:not([data-appearance="dark"]) .model-editor .model-service-picker input[type="radio"] {
+  width: 16px !important; height: 16px !important; min-width: 16px; flex: none; margin: 0; padding: 0;
+  accent-color: var(--zy-primary);
+}
+html:not([data-appearance="dark"]) .model-service-picker label {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--zy-border); border-radius: 10px; background: #fbfdff; cursor: pointer;
+}
+html:not([data-appearance="dark"]) .model-service-picker label:has(input:checked) { border-color: var(--zy-primary); background: var(--zy-tint); color: var(--zy-primary-deep); font-weight: 600; }
+html:not([data-appearance="dark"]) .model-editor { box-shadow: var(--zr-shadow-md); }
+
+/* ---------- 6. Wrong book / shared small bits ---------- */
+html:not([data-appearance="dark"]) .paper-library-empty { color: #6b8196; }
+html:not([data-appearance="dark"]) .paper-library-empty svg { color: var(--zy-primary); opacity: 0.8; }
+
+/* Papers: leave room for the pill action + "···" menu so it never clips. */
+html:not([data-appearance="dark"]) .paper-library-page .asset-table { min-width: 980px; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-table th:last-child { width: 176px; }
+html:not([data-appearance="dark"]) .paper-library-page .asset-table .asset-name-column { width: 34%; }

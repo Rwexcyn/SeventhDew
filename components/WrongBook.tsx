@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { BookMarked, LoaderCircle, Presentation, RefreshCcw, Users } from "lucide-react";
 import { useEducationScope } from "./AppShell";
 import { typeLabels } from "../lib/question-labels";
@@ -112,7 +113,7 @@ export function WrongBook() {
     </header>
 
     <div className={styles.toolbar}>
-      <button type="button" className={styles.button} onClick={() => void load(mode)} disabled={loading}>
+      <button type="button" className={`${styles.button} ${styles.buttonGhost}`} onClick={() => void load(mode)} disabled={loading}>
         {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCcw size={15} />}
         {loading ? "读取中…" : "刷新"}
       </button>
@@ -138,13 +139,14 @@ export function WrongBook() {
     {loading && !data ? <div className={styles.skeleton}>正在读取错题…</div> : null}
 
     {data && !data.questions.length && !loading ? <div className={styles.empty}>
-      {mode === "self" ? <BookMarked size={22} style={{ marginBottom: 8, opacity: .5 }} /> : <Users size={22} style={{ marginBottom: 8, opacity: .5 }} />}
-      <div>{mode === "self" ? "还没有标记任何错题" : "还没有学生错题数据"}</div>
+      <span className={styles.emptyIcon}>{mode === "self" ? <BookMarked size={26} /> : <Users size={26} />}</span>
+      <div className={styles.emptyTitle}>{mode === "self" ? "还没有标记任何错题" : "还没有学生错题数据"}</div>
       <div style={{ marginTop: 6, fontSize: 12 }}>
         {mode === "self"
           ? "去「题库」勾选题目，点批量操作里的「标记为错题」。"
           : "先到「作业批改」给某份作业逐题打分，得分低于满分的题会自动出现在这里。"}
       </div>
+      {mode === "self" ? <Link href="/bank" className={`${styles.button} ${styles.emptyCta}`}>前往题库选题</Link> : null}
     </div> : null}
 
     {data && data.questions.length ? <div className={styles.groupList}>

@@ -648,7 +648,7 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
                   {gradeNotice && <button type="button" className="grade-conflict" disabled={busy} title={`文件名写的是${gradeNotice.expected}，当前标的是${gradeNotice.actual}。点击把这份卷子和它的题目转到${gradeNotice.expected}`} onClick={() => void fixGrade(paper, gradeNotice.expected)}><TriangleAlert size={12} aria-hidden="true" />改为{gradeNotice.expected}</button>}
                 </td>
                 <td>{paper.questionCount} 题{uploaded && paper.questionCount > paper.approvedCount && <small>{paper.approvedCount} 题已入库</small>}</td>
-                <td><span className="asset-status">{status}</span></td>
+                <td><span className={`asset-status asset-pill ${/已入库|已完成/.test(status) ? "good" : /删除|异常|失败|缺少/.test(status) ? "bad" : /待审核|识别中/.test(status) ? "warn" : /空白/.test(status) ? "muted" : "info"}`}><i aria-hidden="true" />{status}</span></td>
                 <td><time dateTime={paper.updatedAt}>{formatTime(paper.updatedAt)}</time></td>
                 <td><div className="asset-row-actions">{previewUrl ? <Link href={uploaded ? previewUrl : editUrl!}>{uploaded ? "查看重建原卷" : "继续编辑"}</Link> : <span>缺少原卷</span>}
                   <details className="asset-menu" open={openMenu === menuKey} onToggle={event => menuToggle(menuKey, event.currentTarget)}><summary aria-label={`${displayTitle} 操作`}><MoreHorizontal size={18} /></summary><div>
