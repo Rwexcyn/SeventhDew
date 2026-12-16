@@ -263,3 +263,15 @@ html:not([data-appearance="dark"]) .paper-library-empty svg { color: var(--zy-pr
 html:not([data-appearance="dark"]) .paper-library-page .asset-table { min-width: 980px; }
 html:not([data-appearance="dark"]) .paper-library-page .asset-table th:last-child { width: 176px; }
 html:not([data-appearance="dark"]) .paper-library-page .asset-table .asset-name-column { width: 34%; }
+
+/* School-mode notice (shown instead of a silent redirect). */
+.school-mode-notice { display: grid; place-items: center; min-height: 60vh; }
+.school-mode-card {
+  max-width: 520px; padding: 44px 40px 32px; text-align: center;
+  background: linear-gradient(180deg, #f7fbff, #ffffff); border: 1px dashed #b5d8f7; border-radius: 20px;
+}
+.school-mode-icon { display: inline-grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; background: #e3f1fd; color: #4b9be0; }
+.school-mode-card h1 { margin: 16px 0 10px; font-family: inherit; font-size: 22px; font-weight: 650; color: #1f2e3d; }
+.school-mode-card p { margin: 0; color: #5f7589; font-size: 14px; line-height: 1.8; }
+.school-mode-actions { display: flex; justify-content: center; gap: 10px; margin: 22px 0 14px; }
+.school-mode-card small { color: #8aa0b4; font-size: 12px; }
