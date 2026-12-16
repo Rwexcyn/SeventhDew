@@ -319,3 +319,20 @@ html:not([data-appearance="dark"]) .question-actions .question-add-to-basket:not
 }
 html:not([data-appearance="dark"]) .question-actions .question-add-to-basket:not(.in-basket):hover { background: var(--zy-primary) !important; color: #ffffff !important; }
 html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: nowrap; width: 96px; }
+
+/* Import dialog: optional per-file role chip (自动 / 原卷 / 解析) */
+.wb-role-chip {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #d7e4f0;
+  background: #f5f9fd;
+  color: #5b7690;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.wb-role-chip:hover:not(:disabled) { border-color: #8fc3f0; background: #edf6fe; color: #2466a3; }
+.wb-role-chip.paper { border-color: #9dd4c2; background: #e8f8f2; color: #16754e; }
+.wb-role-chip.answer { border-color: #8ec5f4; background: #e6f3fe; color: #1f64a3; }

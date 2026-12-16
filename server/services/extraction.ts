@@ -336,6 +336,15 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
     const wordParse = wordDocument ? await loadWordParse(documentId) : null;
     if (wordDocument && !wordParse) throw new ModelCallError("Word 解析结果缺失，请重新导入该 Word 文件", "word_parse_missing", false, 409);
     const existingSavedCount = (sqlite.prepare("SELECT COUNT(*) AS count FROM questions WHERE document_id = ?").get(documentId) as { count: number }).count;
+    const isExplicitPairedAnswer = (() => {
+      if (existingSavedCount > 0 || ownedDocument.sourceRole !== "answer") return false;
+      const setRow = sqlite.prepare("SELECT paper_set_id AS paperSetId FROM documents WHERE id = ? AND owner_id = ?").get(documentId, ownerId) as { paperSetId: string | null } | undefined;
+      if (!setRow?.paperSetId) return false;
+      const siblingCount = (sqlite.prepare(
+        "SELECT COUNT(*) AS count FROM documents WHERE paper_set_id = ? AND owner_id = ? AND id <> ? AND source_removed_at IS NULL",
+      ).get(setRow.paperSetId, ownerId, documentId) as { count: number }).count;
+      return siblingCount > 0;
+    })();
     const isPairedWordSolution = (() => {
       if (!wordParse || existingSavedCount > 0) return false;
       if (roleFromName(ownedDocument.name) !== "answer") return false;
@@ -346,13 +355,13 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
       ).all(setRow.paperSetId, ownerId, documentId) as Array<{ id: string; name: string }>;
       return siblings.some(sibling => roleFromName(sibling.name) === "paper") && isWordSolutionDocument(wordParse);
     })();
-    if (wordParse && existingSavedCount === 0 && (isWordAnswerOnlyDocument(wordParse) || isPairedWordSolution)) {
-      // 纯答案或同套已配原卷的 Word 全解析文件：跳过重复的整卷出题，直接标为「解析」，由按套识别无损提取答案和配图。
+    if (existingSavedCount === 0 && (isExplicitPairedAnswer || (wordParse && (isWordAnswerOnlyDocument(wordParse) || isPairedWordSolution)))) {
+      // 用户显式标记为解析、纯答案 Word、或同套已配原卷的 Word 全解析文件：跳过重复的整卷出题，直接标为「解析」，由按套识别提取答案。
       const answerOnlyAt = now();
       persistWholeDocumentResult({
         documentId,
         workerId: payload.workerId,
-        parsedContent: { answerOnly: true, source: isPairedWordSolution ? "word_paired_solution" : "word_parse", streamIssues: [], documentMeta: {} },
+        parsedContent: { answerOnly: true, source: isExplicitPairedAnswer ? "explicit_answer" : isPairedWordSolution ? "word_paired_solution" : "word_parse", streamIssues: [], documentMeta: {} },
         normalized: { questions: [], documentMeta: {}, diagnostics: { acceptedQuestionNumbers: [], discardedQuestionNumbers: [], missingQuestionNumbers: [] } },
         sourcePages,
         profile,

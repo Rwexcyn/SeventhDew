@@ -73,6 +73,18 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
   const { subject, stage } = useEducationScope();
   useEffect(() => { void readPendingUploads().then(items => setRecoverable(items.filter(item => item.metadata.subject === subject && stageFromGrade(item.metadata.grade) === stage))).catch(() => undefined); }, [subject, stage]);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  // 可选：导入前手动标注角色（默认 auto 自动判断；对非标准命名扫描件可点一下切成 原卷/解析）
+  const [fileRoles, setFileRoles] = useState<Record<string, "auto" | "paper" | "answer">>({});
+  const activeBatchRolesRef = useRef<Record<string, "auto" | "paper" | "answer">>({});
+  const fileRoleKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
+  const cycleFileRole = (file: File) => {
+    const key = fileRoleKey(file);
+    setFileRoles(prev => {
+      const cur = prev[key] ?? "auto";
+      const next = cur === "auto" ? "paper" : cur === "paper" ? "answer" : "auto";
+      return { ...prev, [key]: next };
+    });
+  };
   // 组队：把这次选的几份文件标记成"同一套卷"（1 份原卷 + N 份解析）
   const [groupMode, setGroupMode] = useState(true);
   const [groupName, setGroupName] = useState("");
@@ -302,6 +314,8 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
       if (profileId) provisional.append("profileId", profileId);
       const group = groupFor(file.name);
       if (group) { if (group.setId) { provisional.append("paperSetId", group.setId); if (group.declared) provisional.append("paperSetMode", "folder"); } else if (group.setName) { provisional.append("paperSetName", group.setName); if (group.declared) provisional.append("paperSetMode", "folder"); } }
+      const chosenRole = activeBatchRolesRef.current[fileRoleKey(file)];
+      if (chosenRole === "paper" || chosenRole === "answer") provisional.append("sourceRole", chosenRole);
       Object.entries(metadata).forEach(([key, value]) => provisional.append(key, value));
       const provisionalResult = uploadResponseSchema.parse(await fetchUploadJson(uploadUrl, { method: "POST", body: provisional }));
       if (!provisionalResult.id) throw new Error("原卷预登记失败");
@@ -331,6 +345,8 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
         original.append("pageCount", String(pageCount));
         const originalGroup = groupFor(file.name);
         if (originalGroup) { if (originalGroup.setId) { original.append("paperSetId", originalGroup.setId); if (originalGroup.declared) original.append("paperSetMode", "folder"); } else if (originalGroup.setName) { original.append("paperSetName", originalGroup.setName); if (originalGroup.declared) original.append("paperSetMode", "folder"); } }
+        const pdfRole = activeBatchRolesRef.current[fileRoleKey(file)];
+        if (pdfRole === "paper" || pdfRole === "answer") original.append("sourceRole", pdfRole);
         Object.entries(metadata).forEach(([key, value]) => original.append(key, value));
         const documentResult = await fetchUploadJson<{ id?: string }>(uploadUrl, { method: "POST", body: original });
         if (!documentResult.id) throw new Error("原卷保存失败");
@@ -494,8 +510,10 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
     try {
       if (concurrencyDraftDirtyRef.current && !await applyConcurrency()) return;
       const files = importKind === "images" ? [await imagePaperFile(imagePages, imageTitle || imagePages[0].sourceName.replace(/\.[^.]+$/, ""))] : [...selectedFiles];
+      activeBatchRolesRef.current = { ...fileRoles };
       setSelectedFiles([]);
       setFileFolders([]);
+      setFileRoles({});
       setFileError("");
       const persisted = await processFiles(files);
       if (persisted && importKind === "images") { setImagePages([]); setImageTitle(""); }
@@ -600,7 +618,7 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
           </div>
           {fileError && <p role="alert" className="wb-field-error">{fileError}</p>}
           <p className="wb-field-hint">PDF 最大 100 MB，Word 最大 60 MB。试卷名称会自动整理，识别进度可在工作台查看。</p>
-          {selectedFiles.length > 0 && <div className="wb-file-selection"><div><strong>已选 {selectedFiles.length} 份</strong><button className="wb-text-button" type="button" disabled={uploadInBrowser} onClick={() => { setSelectedFiles([]); setFileFolders([]); }}>清空</button></div><ul>{selectedFiles.map((file, index) => <li key={`${file.name}-${file.lastModified}`}><FileText size={16} /><span title={file.name}>{file.name}<small>{file.size >= 1024 * 1024 ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(file.size / 1024))} KB`}</small></span><button type="button" className="wb-icon-button" aria-label={`移除 ${file.name}`} disabled={uploadInBrowser} onClick={() => { setSelectedFiles(files => files.filter((_, i) => i !== index)); setFileFolders(list => list.filter((_, i) => i !== index)); }}><X size={15} /></button></li>)}</ul>{paperSets.length > 0 && !fileFolders.some(Boolean) && <div className="wb-group-bar"><label className="wb-set-pick">归入已有套<select value={targetSetId} disabled={uploadInBrowser} onChange={(event) => { setTargetSetId(event.target.value); if (event.target.value) setGroupMode(false); }}><option value="">（不指定，自动配对）</option>{paperSets.map((set) => <option key={set.id} value={set.id}>{set.name}{set.fileCount ? ` · ${set.fileCount} 份` : ""}</option>)}</select></label></div>}{selectedFiles.length > 1 && !targetSetId && !fileFolders.some(Boolean) && <div className="wb-group-bar"><label><input type="checkbox" checked={groupMode} onChange={(event) => setGroupMode(event.target.checked)} /> 这几份是同一套</label>{groupMode && <label className="wb-group-name">套名<input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="如 2026年4月嘉兴二模" /></label>}{groupMode && <span className="wb-group-hint">不用标原卷/解析，识别后按内容自动判断</span>}</div>}</div>}
+          {selectedFiles.length > 0 && <div className="wb-file-selection"><div><strong>已选 {selectedFiles.length} 份</strong><button className="wb-text-button" type="button" disabled={uploadInBrowser} onClick={() => { setSelectedFiles([]); setFileFolders([]); setFileRoles({}); }}>清空</button></div><ul>{selectedFiles.map((file, index) => { const roleChoice = fileRoles[fileRoleKey(file)] ?? "auto"; return <li key={`${file.name}-${file.lastModified}`}><FileText size={16} /><span title={file.name}>{file.name}<small>{file.size >= 1024 * 1024 ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(file.size / 1024))} KB`}</small></span><button type="button" className={`wb-role-chip ${roleChoice}`} disabled={uploadInBrowser} title="点击切换文件角色：自动判断 → 原卷 → 解析" onClick={() => cycleFileRole(file)}>{roleChoice === "answer" ? "解析" : roleChoice === "paper" ? "原卷" : "自动"}</button><button type="button" className="wb-icon-button" aria-label={`移除 ${file.name}`} disabled={uploadInBrowser} onClick={() => { setSelectedFiles(files => files.filter((_, i) => i !== index)); setFileFolders(list => list.filter((_, i) => i !== index)); }}><X size={15} /></button></li>; })}</ul>{paperSets.length > 0 && !fileFolders.some(Boolean) && <div className="wb-group-bar"><label className="wb-set-pick">归入已有套<select value={targetSetId} disabled={uploadInBrowser} onChange={(event) => { setTargetSetId(event.target.value); if (event.target.value) setGroupMode(false); }}><option value="">（不指定，自动配对）</option>{paperSets.map((set) => <option key={set.id} value={set.id}>{set.name}{set.fileCount ? ` · ${set.fileCount} 份` : ""}</option>)}</select></label></div>}{selectedFiles.length > 1 && !targetSetId && !fileFolders.some(Boolean) && <div className="wb-group-bar"><label><input type="checkbox" checked={groupMode} onChange={(event) => setGroupMode(event.target.checked)} /> 这几份是同一套</label>{groupMode && <label className="wb-group-name">套名<input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="如 2026年4月嘉兴二模" /></label>}{groupMode && <span className="wb-group-hint">默认自动判断原卷/解析；非标准文件名可点击右侧「自动」手动切换</span>}</div>}</div>}
         </div>}
         {importNotice && <p className="wb-field-hint" role="status">{importNotice}</p>}
         {namingWarnings.length > 0 && <details className="wb-field-hint"><summary>{namingWarnings.length} 份试卷未能自动整理名称，已保留原名</summary><ul>{namingWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}

@@ -226,11 +226,10 @@ export async function normalizeSetAnswers(ownerId: string, setId: string, profil
     for (const outcome of outcomes) {
       if (!outcome.answer) continue;
       transaction.prepare(
-        // 规整结果说了算：高把握直接入库，没把握就退回待审——
-        // 不能因为题目之前恰好是 approved 就跳过（那会把 AI 发现的疑点掩盖掉）。
+        // 高把握直接入库；原本已是 approved 的题目更新更完整答案/配图后保留 approved，避免重跑对齐把已审题目降级。
         `UPDATE questions SET answer = ?, ${staleAiReviewSql()},
-           needs_human_review = ?,
-           status = CASE WHEN ? = 1 THEN 'approved' ELSE 'needs_attention' END,
+           needs_human_review = CASE WHEN status = 'approved' THEN 0 ELSE ? END,
+           status = CASE WHEN status = 'approved' OR ? = 1 THEN 'approved' ELSE 'needs_attention' END,
            updated_at = ?
          WHERE id = ?`,
       ).run(outcome.answer, outcome.confident ? 0 : 1, outcome.confident ? 1 : 0, timestamp, outcome.questionId);

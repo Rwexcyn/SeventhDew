@@ -247,8 +247,10 @@ export async function uploadDocument(ownerId: string, form: FormData, targetScop
     }
   }
 
-  getSqlite().prepare("UPDATE documents SET source_role = 'paper', paired_document_id = NULL, paper_set_id = COALESCE(?, paper_set_id) WHERE id = ? AND owner_id = ?")
-    .run(paperSetId, id, ownerId);
+  const rawExplicitRole = String(form.get("sourceRole") ?? "").trim();
+  const initialSourceRole = rawExplicitRole === "answer" ? "answer" : "paper";
+  getSqlite().prepare("UPDATE documents SET source_role = ?, paired_document_id = NULL, paper_set_id = COALESCE(?, paper_set_id) WHERE id = ? AND owner_id = ?")
+    .run(initialSourceRole, paperSetId, id, ownerId);
 
   // 不再做「新原卷认领旧解析」：角色不再由文件名决定，谁是原卷要等套内全部识别完
   // 由 answerness 评分给出。配对关系统一由「按套识别」建立。
