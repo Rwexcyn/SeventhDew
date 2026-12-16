@@ -25,3 +25,15 @@ export function extractionCompletenessError(
   if (!receivedDone) return "模型输出中断，未收到结束事件，需要重新识别";
   return null;
 }
+
+/**
+ * 纯答案文件（如「【答案】xxx.docx」）：模型能逐题读出答案，但整份文件没有任何题干。
+ * 这类文件不是识别失败，而是「解析」：不入题库，只负责把答案对齐到原卷题目上。
+ */
+export function isAnswerOnlyExtraction(rows: Iterable<{ stem?: unknown; answer?: unknown }>) {
+  const list = Array.from(rows);
+  if (list.length < 3) return false;
+  if (list.some(row => String(row.stem ?? "").trim())) return false;
+  const answered = list.filter(row => String(row.answer ?? "").trim()).length;
+  return answered / list.length >= 0.8;
+}

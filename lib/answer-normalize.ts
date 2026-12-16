@@ -89,6 +89,7 @@ export async function normalizeSetAnswers(ownerId: string, setId: string, profil
   const rows = sqlite.prepare(
     `SELECT q.id, q.number, q.type, q.stem, COALESCE(q.analysis,'') AS analysis,
             COALESCE(q.reference_analysis,'') AS referenceAnalysis,
+            COALESCE(q.reference_answer,'') AS referenceAnswer,
             COALESCE(q.answer,'') AS answer
        FROM questions q
        JOIN documents d ON d.id = q.document_id
@@ -97,14 +98,35 @@ export async function normalizeSetAnswers(ownerId: string, setId: string, profil
       ORDER BY CAST(q.number AS INTEGER)`,
   ).all(setId, ownerId) as Array<{
     id: string; number: string; type: string; stem: string;
-    analysis: string; referenceAnalysis: string; answer: string;
+    analysis: string; referenceAnalysis: string; referenceAnswer: string; answer: string;
   }>;
 
   const outcomes: NormalizeOutcome[] = [];
   for (const row of rows) {
     // 优先用解析原文；没有就用当前 analysis
     const source = (row.referenceAnalysis || row.analysis || "").trim();
+    const directAnswer = (row.referenceAnswer || row.answer || "").trim();
     if (!source) {
+      // 纯参考答案文档（如「1．A」「9．ABD」「12．$-\frac{3}{5}$」）没有过程解析，但已有明确参考答案
+      if (directAnswer) {
+        if (row.type === "single" || row.type === "multiple") {
+          const compact = Array.from(new Set(directAnswer.replace(/[\s,，、]/g, "").toUpperCase().split(""))).sort().join("");
+          const valid = /^[A-H]{1,8}$/.test(compact) && (row.type === "single" ? compact.length === 1 : compact.length >= 2);
+          outcomes.push({
+            questionId: row.id,
+            number: row.number,
+            type: row.type,
+            answer: valid ? compact : directAnswer,
+            confident: valid,
+            reason: valid ? "" : "纯答案格式需人工确认",
+          });
+          continue;
+        }
+        if (row.type === "fill") {
+          outcomes.push({ questionId: row.id, number: row.number, type: row.type, answer: directAnswer, confident: true, reason: "" });
+          continue;
+        }
+      }
       // 没有解析可依，保留原答案但标为需人工
       outcomes.push({ questionId: row.id, number: row.number, type: row.type, answer: row.answer, confident: false, reason: "缺少解析，无法确认答案" });
       continue;

@@ -190,3 +190,60 @@ export function restoreWordFormulas(question: Question, parse: WordParse) {
   if (reviewMarker) issues.push({ code: "word_formula_review", kind: "uncertain", message: "本题含 Word 中无法自动转换的公式，已按页面图片识别，请对照原卷核对" });
   return { issues, used };
 }
+
+/**
+ * Render a WordParse back to plain text with exact $...$ LaTeX restored.
+ * Used for lossless answer-key extraction and answer-only document detection.
+ */
+export function wordPlainTextWithFormulas(parse: WordParse): string {
+  const formulas = new Map(parse.formulas.map(formula => [formula.id, formula]));
+  const restore = (text: string) => {
+    let out = "";
+    let last = 0;
+    for (const match of text.matchAll(TOKEN)) {
+      out += text.slice(last, match.index);
+      last = match.index! + match[0].length;
+      const id = match[1];
+      if (!id.startsWith("F")) continue;
+      const formula = formulas.get(id);
+      if (!formula) continue;
+      const latex = formulaLatex(formula).trim();
+      if (!latex) continue;
+      if (out.endsWith("$")) out += " ";
+      out += formula.display ? `$$${latex}$$` : `$${latex}$`;
+    }
+    return out + text.slice(last);
+  };
+  return parse.blocks
+    .map(block => block.type === "paragraph"
+      ? restore(block.text)
+      : block.rows.map(row => row.map(restore).join(" | ")).join("\n"))
+    .join("\n");
+}
+
+const SHORT_ANSWER_LINE_RE = /^(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]\s*(?:[A-H]{1,8}|(?:\$[^$\n]+\$|[-+−]?\d[\d./a-zA-Z\s,，;；（）()+\-*/^√πe]*))$/;
+const CHOICE_OPTION_LINE_RE = /(?:^|\s)[A-D]\s*[.．、:：]/;
+
+/**
+ * Detect a pure answer-key Word document (e.g. "参考答案 / 1．A / 2．D / 12．$-\frac{3}{5}$ / 15．（1）证明：...").
+ * Strictly excludes real question papers and full-solution papers that contain choice options (A./B./C./D.).
+ */
+export function isWordAnswerOnlyDocument(parse: WordParse): boolean {
+  if (parse.report.layout === "positioned") return false;
+  const lines = wordPlainTextWithFormulas(parse)
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map(line => line.trim())
+    .filter(Boolean);
+  if (lines.length < 4) return false;
+  // Real papers and full-solution files contain A./B./C./D. option markers; pure answer keys do not.
+  const optionLines = lines.filter(line => CHOICE_OPTION_LINE_RE.test(line)).length;
+  if (optionLines >= 4) return false;
+  const numberedLines = lines.filter(line => /^(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]/.test(line));
+  if (numberedLines.length < 3) return false;
+  const shortAnswerLines = numberedLines.filter(line => SHORT_ANSWER_LINE_RE.test(line));
+  const hasAnswerHeader = lines.slice(0, 6).some(line => /^(?:参考答案|答案|标准答案|参考答案及评分标准|评分标准|答案与解析|答案解析)$/.test(line.replace(/[\s【】\[\]()（）]/g, "")));
+  if (shortAnswerLines.length >= 5 && shortAnswerLines.length / numberedLines.length >= 0.35) return true;
+  if (hasAnswerHeader && shortAnswerLines.length >= 3) return true;
+  return false;
+}

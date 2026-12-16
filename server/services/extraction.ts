@@ -1,5 +1,6 @@
 import { isWordDocument } from "../../lib/word-mime";
 import { loadWordParse, restoreWordFormulas, wordModelText, wordStorageKeys } from "../../lib/word-import";
+import { isWordAnswerOnlyDocument } from "../../lib/word-text";
 import { result } from "../core/result";
 import { extractionInputSchema } from "../../lib/api-contracts";
 import { snapshotTeachingSkill } from "../../lib/teaching-skills";
@@ -29,7 +30,7 @@ import { runtimeLog } from "../../lib/runtime-log.mjs";
 import { createQuestionReview, createQuestionReviewQueue } from "../../lib/question-ai-review";
 import { loadQuestionForAiReview, reviewExtractedQuestion } from "./question-ai-review";
 import { automaticAiReviewEnabled } from "../../lib/ai-review-settings";
-import { extractionCompletenessError, extractionResumeState } from "../../lib/extraction-completeness";
+import { extractionCompletenessError, extractionResumeState, isAnswerOnlyExtraction } from "../../lib/extraction-completeness";
 
 
 const PIPELINE_VERSION = "whole-document-candidates-v4";
@@ -333,6 +334,32 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
     const wordDocument = isWordDocument(ownedDocument.mimeType);
     const wordParse = wordDocument ? await loadWordParse(documentId) : null;
     if (wordDocument && !wordParse) throw new ModelCallError("Word 解析结果缺失，请重新导入该 Word 文件", "word_parse_missing", false, 409);
+    const existingSavedCount = (sqlite.prepare("SELECT COUNT(*) AS count FROM questions WHERE document_id = ?").get(documentId) as { count: number }).count;
+    if (wordParse && existingSavedCount === 0 && isWordAnswerOnlyDocument(wordParse)) {
+      // 纯答案 Word 文件：无需让视觉模型硬出空题干，直接标为「解析」，由按套识别无损提取答案对齐到原卷。
+      const answerOnlyAt = now();
+      persistWholeDocumentResult({
+        documentId,
+        workerId: payload.workerId,
+        parsedContent: { answerOnly: true, source: "word_parse", streamIssues: [], documentMeta: {} },
+        normalized: { questions: [], documentMeta: {}, diagnostics: { acceptedQuestionNumbers: [], discardedQuestionNumbers: [], missingQuestionNumbers: [] } },
+        sourcePages,
+        profile,
+        finishedAt: answerOnlyAt,
+      });
+      sqlite.prepare("UPDATE documents SET source_role = 'answer', updated_at = ? WHERE id = ? AND owner_id = ?").run(answerOnlyAt, documentId, ownerId);
+      return result({
+        runId: activeRun.id,
+        provider: profile.provider,
+        model: profile.model,
+        modelProfileId: profile.id,
+        mode: "whole-document",
+        idempotentReplay: false,
+        pageCount: sourcePages.length,
+        questions: [],
+        answerOnly: true,
+      });
+    }
     const prepared = await prepareExtractionInput({
       originalPath: wordDocument ? resolveStorageKey(wordStorageKeys(documentId).rendered)
         : ownedDocument.mimeType === "application/pdf" && ownedDocument.originalKey ? resolveStorageKey(ownedDocument.originalKey) : undefined,
@@ -526,6 +553,33 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
       },
     });
     for (const record of parser.finish()) await handleRecord(record);
+    if (streamedQuestions.size === 0 && resumedNumbers.size === 0 && isAnswerOnlyExtraction(rawQuestions.values())) {
+      // 纯答案文件：不入题库，标为「解析」，由按套识别把答案对到原卷题目上。
+      const answerOnlyAt = now();
+      persistWholeDocumentResult({
+        documentId,
+        workerId: payload.workerId,
+        parsedContent: { answerOnly: true, answerCount: rawQuestions.size, streamIssues, documentMeta },
+        normalized: { questions: [], documentMeta, diagnostics: { acceptedQuestionNumbers: [], discardedQuestionNumbers: [], missingQuestionNumbers: [] } },
+        sourcePages,
+        profile,
+        finishedAt: answerOnlyAt,
+      });
+      sqlite.prepare("UPDATE documents SET source_role = 'answer', updated_at = ? WHERE id = ? AND owner_id = ?").run(answerOnlyAt, documentId, ownerId);
+      modelTrace?.validation("complete", { answerOnly: true, answerCount: rawQuestions.size });
+      return result({
+        runId: activeRun.id,
+        provider: profile.provider,
+        model: profile.model,
+        modelProfileId: profile.id,
+        mode: "whole-document",
+        idempotentReplay: false,
+        traceId: modelTrace?.id,
+        pageCount: sourcePages.length,
+        questions: [],
+        answerOnly: true,
+      });
+    }
     const incomplete = extractionCompletenessError(streamedQuestions.values(), sourceInventory?.questionCount ?? questionTotal, receivedDone);
     if (incomplete) throw new ModelCallError(incomplete, "incomplete_extraction", true, 502);
     questionTotal ??= sourceInventory?.questionCount ?? Math.max(...Array.from(completedNumbers, Number));

@@ -13,6 +13,7 @@ type AnswerUpdate = { number?: unknown; answer?: unknown; analysis?: unknown; co
 type RunPayload = {
   answerUpdates?: AnswerUpdate[];
   _pipeline?: { unmatchedAnswerUpdateNumbers?: unknown[] };
+  answerOnly?: boolean;
 };
 
 export async function finalizeDocument(ownerId: string, documentId: string, workerId: string | null = null) {
@@ -41,10 +42,12 @@ export async function finalizeDocument(ownerId: string, documentId: string, work
   ).all(documentId, `${documentId}:page:%:extract-v4`, `${documentId}:page:%:extract-v3`) as Array<{ pageNumber: number; status: string; rawJson: string | null; error: string | null }>;
   const updates: AnswerUpdate[] = [];
   const pipelineUnmatchedNumbers: string[] = [];
+  let answerOnly = false;
   for (const run of runs) {
     if (run.status !== "complete" || !run.rawJson) continue;
     try {
       const parsed = JSON.parse(run.rawJson) as RunPayload;
+      if (parsed.answerOnly === true) answerOnly = true;
       if (Array.isArray(parsed.answerUpdates)) updates.push(...parsed.answerUpdates);
       if (Array.isArray(parsed._pipeline?.unmatchedAnswerUpdateNumbers)) {
         pipelineUnmatchedNumbers.push(...parsed._pipeline.unmatchedAnswerUpdateNumbers.map(String));
@@ -72,7 +75,9 @@ export async function finalizeDocument(ownerId: string, documentId: string, work
   );
   const integrityFailure = failedRuns.length
     ? null
-    : unmatchedAnswerUpdateNumbers.length
+    : answerOnly && integrity.pagesComplete && existingQuestionNumbers.size === 0
+      ? null
+      : unmatchedAnswerUpdateNumbers.length
       ? `识别结果包含第 ${unmatchedAnswerUpdateNumbers.join("、")} 题的答案或解析，但题目主体未成功落库，请重新进行整卷识别`
       : integrity.reviewReady ? null : integrityError(integrity);
   const terminalError = failedRuns.length
@@ -86,6 +91,11 @@ export async function finalizeDocument(ownerId: string, documentId: string, work
     // Replaying raw model JSON here can overwrite a repaired question with stale or
     // historically misnumbered content, so finalization is deliberately state-only.
     finalizeDocumentState(transaction, { documentId, terminalError, timestamp });
+    // 纯答案文件：不进审核，直接标为已完成的「解析」，等待对齐到原卷。
+    if (!terminalError && answerOnly) {
+      transaction.prepare("UPDATE documents SET status = 'complete', source_role = 'answer', updated_at = ? WHERE id = ? AND owner_id = ?").run(timestamp, documentId, ownerId);
+      transaction.prepare("UPDATE document_jobs SET stream_message = '纯答案文件，已作为解析等待对齐' WHERE document_id = ?").run(documentId);
+    }
     if (!terminalError && (activeJob?.aiReviewEnabled === 0 || !automaticAiReviewEnabled(ownerId))) {
       clearDocumentReviewRequirements(transaction, documentId, timestamp);
       transaction.prepare("UPDATE document_jobs SET stream_message='整卷识别完成，可一键全部入库' WHERE document_id=?").run(documentId);

@@ -6,6 +6,9 @@ import { getFile } from "./file-storage";
 import { now } from "./server";
 import { snapshotTeachingSkill } from "./teaching-skills";
 import { staleAiReviewSql } from "./question-ai-review";
+import { isWordDocument } from "./word-mime";
+import { loadWordParse } from "./word-import";
+import { wordPlainTextWithFormulas } from "./word-text";
 
 
 // 「按套识别」编排：一套 = 1 份原卷 + N 份解析。
@@ -13,7 +16,7 @@ import { staleAiReviewSql } from "./question-ai-review";
 // 这里做「解析 → 答案对齐」这一步：把解析文档的页面喂给视觉模型，识别出
 // 每题 answer + analysis，再按题号对齐到原卷已识别的题目（含待审核的题）。
 
-type SetDocument = { id: string; name: string; role: string; pageCount: number; status: string; questionCount: number; answeredCount: number; createdAt: string };
+type SetDocument = { id: string; name: string; role: string; mimeType?: string | null; pageCount: number; status: string; questionCount: number; answeredCount: number; createdAt: string };
 type PaperQuestion = { id: string; number: string; stem: string; type: string };
 
 export type SetRecognitionResult = {
@@ -181,16 +184,26 @@ export function extractAnswerBody(segmentText: string): { answer: string; body: 
   let hit: RegExpExecArray | null;
   while ((hit = globalRe.exec(text)) !== null) {
     const word = hit[1];
-    // 「解答题」「解析式」「解题」这类是题干用词，不是标记
+    // 「解答题」「解析式」「解题」「解法」这类是正文用词，不是解析标记
     const after = text.slice(hit.index + hit[0].length, hit.index + hit[0].length + 2);
-    if (after.startsWith("题") || after.startsWith("式") || after.startsWith("得")) continue;
+    if (after.startsWith("题") || after.startsWith("式") || after.startsWith("得") || after.startsWith("法")) continue;
+    // 裸「解」必须是带括号/冒号的明确标记（【解】/解：），不能误截正文里的「求解」「无解」「解集」
+    if (word === "解") {
+      const hasBracketOrColon = /[【\[\]】\s:：]/.test(hit[0].replace(/解/, ""));
+      const beforeChar = hit.index > 0 ? text[hit.index - 1] : "\n";
+      const atBoundary = /[\n\r\s.．、)）]/.test(beforeChar);
+      if (!hasBracketOrColon || !atBoundary) continue;
+    }
     markers.push({
       index: hit.index,
       length: hit[0].length,
       kind: word === "答案" || word === "参考答案" ? "answer" : "body",
     });
   }
-  if (!markers.length) return { answer: "", body: stripPageFurniture(text) };
+  if (!markers.length) {
+    const cleaned = stripPageFurniture(text).replace(/^(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]\s*/, "").trim();
+    return { answer: "", body: cleaned };
+  }
 
   const firstAnswer = markers.find((marker) => marker.kind === "answer");
   const firstBody = markers.find((marker) => marker.kind === "body");
@@ -242,6 +255,24 @@ export function stripPageFurniture(text: string): string {
     .trim();
 }
 
+/**
+ * 纯参考答案（如「1．A」「9．ABD」「12．$-\frac{3}{5}$」）没有【答案】/【解析】前缀且长度很短。
+ * 识别这类直接给出的简短答案，避免被「正文长度 < 12」规则误丢。
+ */
+export function extractDirectShortAnswer(segmentText: string): string {
+  const cleaned = stripPageFurniture(segmentText)
+    .replace(/^(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]\s*/, "")
+    .trim();
+  if (!cleaned || cleaned.includes("\n")) return "";
+  if (cleaned.length > 160) return "";
+  if (/^(?:选择题|单选题|多选题|填空题|解答题|参考答案|答案|评分标准|略|见解析)$/.test(cleaned)) return "";
+  // 纯选项字母、含 LaTeX 公式或简洁数值/区间结果
+  if (/^[A-H]{1,8}$/i.test(cleaned.replace(/[\s,，、]/g, ""))) return cleaned.replace(/[\s,，、]/g, "").toUpperCase();
+  if (/\$[^$]+\$/.test(cleaned) && cleaned.length <= 160) return cleaned;
+  if (/^[-+−]?\d[\d./a-zA-Z\s,，;；（）()[\]+\-*/^√πe]*$/.test(cleaned) && cleaned.length <= 60) return cleaned;
+  return "";
+}
+
 export function answerHintFromText(text: string): string {
   const patterns = [
     /故选\s*[:：]?\s*([A-D]{1,4})/,
@@ -290,7 +321,7 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
   if (!set) throw new Error("试卷不存在");
 
   const docs = sqlite.prepare(
-    `SELECT id, name, COALESCE(source_role,'paper') AS role, page_count AS pageCount, status, created_at AS createdAt,
+    `SELECT id, name, COALESCE(source_role,'paper') AS role, mime_type AS mimeType, page_count AS pageCount, status, created_at AS createdAt,
             (SELECT COUNT(*) FROM questions q WHERE q.document_id = documents.id) AS questionCount,
             (SELECT COUNT(*) FROM questions q WHERE q.document_id = documents.id AND TRIM(COALESCE(q.answer, '')) <> '') AS answeredCount
        FROM documents WHERE paper_set_id = ? AND owner_id = ? AND source_removed_at IS NULL`,
@@ -380,7 +411,48 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
   const extracted: ExtractedItem[] = [];
   let anyPageFailed = false;
 
+  const collectSegments = (rawText: string, sourceDoc: string) => {
+    const segments = splitAnswersByNumber(rawText);
+    const added: ExtractedItem[] = [];
+    for (const segment of segments) {
+      // 整页转录会把题干、选项、水印都带进来，这里只留「【答案】…【解析】…」
+      const { answer, body } = extractAnswerBody(segment.text);
+      const directShort = !answer ? extractDirectShortAnswer(segment.text) : "";
+      if (directShort && body.replace(/\s/g, "").length <= directShort.replace(/\s/g, "").length + 4) {
+        added.push({
+          printedNumber: segment.number,
+          answerHint: directShort,
+          analysis: "",
+          sourceDoc,
+        });
+        continue;
+      }
+      // 正文太短说明这段只剩标题/页眉（该题解析在下一页），但已有明确答案的仍需保留
+      if (!answer && body.replace(/\s/g, "").length < 12) continue;
+      added.push({
+        printedNumber: segment.number,
+        // 优先用【答案】里明确印出来的；没有再从正文里找「故选C」这类线索
+        answerHint: answer || answerHintFromText(body),
+        analysis: body,
+        sourceDoc,
+      });
+    }
+    return added;
+  };
+
   for (const answerDoc of answers) {
+    // Word 解析文档如果已有本地精确解析结果（含 MathType/OMML 公式），优先直接提取，0 耗时且公式无损
+    if (answerDoc.mimeType && isWordDocument(answerDoc.mimeType)) {
+      const wordParse = await loadWordParse(answerDoc.id).catch(() => null);
+      if (wordParse && wordParse.report.layout !== "positioned") {
+        const wordExtracted = collectSegments(wordPlainTextWithFormulas(wordParse), answerDoc.name);
+        if (wordExtracted.length >= Math.max(2, Math.floor(questions.length * 0.5))) {
+          extracted.push(...wordExtracted);
+          continue;
+        }
+      }
+    }
+
     const pages = sqlite.prepare(
       "SELECT page_number AS pageNumber, storage_key AS storageKey FROM pages WHERE document_id = ? ORDER BY page_number",
     ).all(answerDoc.id) as Array<{ pageNumber: number; storageKey: string }>;
@@ -419,24 +491,7 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
           : Array.isArray(parsed.items)
             ? (parsed.items as Array<Record<string, unknown>>).map((item) => String(item.analysis ?? item.text ?? "")).join("\n")
             : "";
-        // 切分交给代码：按题号正则切，模型只管照着抄，不会把几十道题并成一条
-        const segments = splitAnswersByNumber(rawText);
-        if (process.env.JIANTI_DEBUG_ALIGN) {
-          console.log(`[align-debug]   切开 ${segments.length} 段，题号: ${segments.map((segment) => segment.number).join(",")}`);
-        }
-        for (const segment of segments) {
-          // 整页转录会把题干、选项、水印都带进来，这里只留「【答案】…【解析】…」
-          const { answer, body } = extractAnswerBody(segment.text);
-          // 正文太短说明这段只剩标题/页眉（该题解析在下一页），跳过，别用它覆盖已有内容
-          if (body.replace(/\s/g, "").length < 12) continue;
-          extracted.push({
-            printedNumber: segment.number,
-            // 优先用【答案】里明确印出来的；没有再从正文里找「故选C」这类线索
-            answerHint: answer || answerHintFromText(body),
-            analysis: body,
-            sourceDoc: answerDoc.name,
-          });
-        }
+        extracted.push(...collectSegments(rawText, answerDoc.name));
       } catch (error) {
         anyPageFailed = true;
         result.errors.push(`${answerDoc.name} 第 ${start + 1}–${Math.min(start + BATCH, pages.length)} 页：${error instanceof Error ? error.message : "答案识别失败"}`);

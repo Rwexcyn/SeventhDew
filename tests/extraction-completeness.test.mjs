@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractionCompletenessError, extractionResumeState } from "../lib/extraction-completeness.ts";
+import { extractionCompletenessError, extractionResumeState, isAnswerOnlyExtraction } from "../lib/extraction-completeness.ts";
+import { isWordAnswerOnlyDocument, wordPlainTextWithFormulas } from "../lib/word-text.ts";
 import { getDocumentIntegrity, integrityError } from "../lib/document-integrity.ts";
 import Database from "better-sqlite3";
 import { countsTowardExtractionCircuit } from "../lib/extraction-circuit.ts";
@@ -47,4 +48,49 @@ test("completed page runs cannot make blank persisted questions eligible for adm
   db.prepare("UPDATE questions SET stem='实际题干'").run();
   assert.equal(getDocumentIntegrity(db, "d").reviewReady, true);
   db.close();
+});
+
+test("answer-only files (answers but no stems) are recognised as 解析, not as failures", () => {
+  const answers = [1, 2, 3, 4].map(n => ({ stem: "", answer: `答案${n}` }));
+  assert.equal(isAnswerOnlyExtraction(answers), true);
+  assert.equal(isAnswerOnlyExtraction([...answers, { stem: "有题干", answer: "A" }]), false);
+  assert.equal(isAnswerOnlyExtraction(answers.slice(0, 2)), false);
+  assert.equal(isAnswerOnlyExtraction([{ stem: "", answer: "" }, { stem: "", answer: "" }, { stem: "", answer: "" }]), false);
+});
+
+test("Word answer-only document detection & lossless formula restoration", () => {
+  const makeParse = (texts, formulas = []) => ({
+    version: 1,
+    blocks: texts.map(text => ({ type: "paragraph", text })),
+    formulas,
+    assets: [],
+    report: {
+      paragraphs: texts.length, tables: 0, images: 0, imagesUnreadable: 0, objectPreviews: 0,
+      numberedParagraphs: texts.length, textBoxes: 0, reviewFormulas: 0,
+      formulas: {}, unsupported: {}, warnings: [], formulaImages: 0, layout: "flow",
+      positionedPictures: 0, convertedFrom: null,
+    },
+  });
+  const answerKey = makeParse(
+    ["参考答案", "1．A", "2．D", "3．C", "9．ABD", "12．⟦F1⟧", "15．（1）证明：由题意得⟦F2⟧"],
+    [
+      { id: "F1", source: "mathtype", latex: "-\\frac{3}{5}", display: false, status: "converted", problems: [], preview: null },
+      { id: "F2", source: "mathtype", latex: "x=1", display: false, status: "converted", problems: [], preview: null },
+    ],
+  );
+  assert.equal(isWordAnswerOnlyDocument(answerKey), true);
+  assert.match(wordPlainTextWithFormulas(answerKey), /12．\$-\s*\\frac\{3\}\{5\}\$|12．\$-\\frac\{3\}\{5\}\$/);
+
+  const realPaper = makeParse([
+    "一、选择题",
+    "1．已知集合 A={1,2}，则下列说法正确的是（ ）",
+    "A. 1∈A  B. 2∉A  C. 3∈A  D. ∅=A",
+    "2．已知函数 f(x)=x^2，则 f(2) 等于（ ）",
+    "A. 1  B. 2  C. 3  D. 4",
+    "3．第三题题干",
+    "A. x  B. y  C. z  D. w",
+    "4．第四题题干",
+    "A. 1  B. 2  C. 3  D. 4",
+  ]);
+  assert.equal(isWordAnswerOnlyDocument(realPaper), false);
 });
