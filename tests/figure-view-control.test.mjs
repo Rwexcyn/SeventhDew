@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  evaluateMathExpression,
   evaluatePolyhedronView,
   findBestPolyhedronView,
   listSpaceSegments,
@@ -104,4 +105,60 @@ test('listSpaceSegments 正确还原顶点名，且 cuboid / pyramid 也支持�
     params: { sides: 4, r: 2, h: 3 },
   });
   assert.notEqual(renderFigureSvg(pyramid).svg, renderFigureSvg({ ...pyramid, viewYaw: 25, viewPitch: 15 }).svg);
+});
+
+test('立体图新增 viewRoll（画面旋转）与 viewFlipX（左右镜像），文字保持正向', () => {
+  const base = unrotatedQ22Spec();
+  const clamped = normalizeFigureSpec({ ...base, viewRoll: 360, viewFlipX: true });
+  assert.equal(clamped.viewRoll, 180);
+  assert.equal(clamped.viewFlipX, true);
+
+  const rolledSvg = renderFigureSvg({ ...base, viewRoll: 90 }).svg;
+  const flippedSvg = renderFigureSvg({ ...base, viewFlipX: true }).svg;
+  const baseSvg = renderFigureSvg(base).svg;
+  assert.notEqual(rolledSvg, baseSvg);
+  assert.notEqual(flippedSvg, baseSvg);
+  assert.doesNotMatch(rolledSvg, /<text[^>]*transform=/);
+  for (const label of ['A', 'B', 'C', 'D', 'P', 'E']) {
+    assert.match(rolledSvg, new RegExp(`>${label}</text>`));
+    assert.match(flippedSvg, new RegExp(`>${label}</text>`));
+  }
+
+  const cuboid = normalizeFigureSpec({ template: 'cuboid', labels: ['A', 'B', 'C', 'D', 'A₁', 'B₁', 'C₁', 'D₁'], params: { w: 2, d: 2, h: 3 }, viewRoll: -30, viewFlipX: true });
+  assert.notEqual(renderFigureSvg(cuboid).svg, renderFigureSvg({ ...cuboid, viewRoll: undefined, viewFlipX: undefined }).svg);
+
+  const pyramid = normalizeFigureSpec({ template: 'pyramid', labels: ['P', 'A', 'B', 'C', 'D'], params: { sides: 4, r: 2, h: 3 }, viewRoll: 45 });
+  assert.notEqual(renderFigureSvg(pyramid).svg, renderFigureSvg({ ...pyramid, viewRoll: undefined }).svg);
+});
+
+test('axes 平面坐标系支持函数表达式（含未知参数兜底）、圆、点与连线绘制', () => {
+  assert.ok(Math.abs(evaluateMathExpression('sin(1.5*x + 0.5)', 0) - Math.sin(0.5)) < 1e-6);
+  assert.ok(Math.abs(evaluateMathExpression('2x^2 - 3x + 1', 2) - 3) < 1e-6);
+  assert.ok(Math.abs(evaluateMathExpression('\\frac{1}{2}x + 1', 4) - 3) < 1e-6);
+  // 含未知字母参数 ω、φ 时自动代合理示意常数，不返回 NaN
+  assert.ok(Number.isFinite(evaluateMathExpression('sin(ωx + φ)', 0.5)));
+
+  const spec = normalizeFigureSpec({
+    template: 'axes',
+    labels: [],
+    params: { xMin: -3, xMax: 3, yMin: -1.5, yMax: 1.5 },
+    curves: [
+      { kind: 'function', expr: 'sin(1.5*x + 0.5)', xMin: -2.5, xMax: 2.5 },
+      { kind: 'circle', cx: 0, cy: 0, r: 1, dashed: true },
+    ],
+    points: [
+      { id: 'A', x: -0.33, y: 0, label: 'A' },
+      { id: 'B', x: 0.71, y: 1, label: 'B' },
+      { id: 'C', x: 1.75, y: 0.04, label: 'C' },
+    ],
+    segments: [{ from: 'A', to: 'C', dashed: true }],
+    caption: '正弦函数部分图象示意图',
+  });
+  assert.equal(spec.curves?.length, 2);
+  const svg = renderFigureSvg(spec).svg;
+  assert.match(svg, /<path d="M/);
+  assert.match(svg, /<ellipse /);
+  assert.match(svg, />A<\/text>/);
+  assert.match(svg, />B<\/text>/);
+  assert.match(svg, />C<\/text>/);
 });

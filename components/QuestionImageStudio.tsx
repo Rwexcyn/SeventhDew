@@ -270,13 +270,15 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
     setTab("ai");
   }
 
-  function update3dView(patch: { viewYaw?: number; viewPitch?: number; showHidden?: boolean }) {
+  function update3dView(patch: { viewYaw?: number; viewPitch?: number; viewRoll?: number; viewFlipX?: boolean; showHidden?: boolean }) {
     setSpec((current) => {
       if (!current) return current;
       const nextYaw = patch.viewYaw !== undefined ? (Math.abs(patch.viewYaw) > 0 ? patch.viewYaw : undefined) : current.viewYaw;
       const nextPitch = patch.viewPitch !== undefined ? (Math.abs(patch.viewPitch) > 0 ? patch.viewPitch : undefined) : current.viewPitch;
+      const nextRoll = patch.viewRoll !== undefined ? (Math.abs(patch.viewRoll) > 0 ? patch.viewRoll : undefined) : current.viewRoll;
+      const nextFlipX = patch.viewFlipX !== undefined ? (patch.viewFlipX ? true : undefined) : current.viewFlipX;
       const nextShowHidden = patch.showHidden !== undefined ? patch.showHidden : current.showHidden;
-      return { ...current, viewYaw: nextYaw, viewPitch: nextPitch, showHidden: nextShowHidden };
+      return { ...current, viewYaw: nextYaw, viewPitch: nextPitch, viewRoll: nextRoll, viewFlipX: nextFlipX, showHidden: nextShowHidden };
     });
   }
 
@@ -465,8 +467,8 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
                   {spec.template === "polyhedron" && (
                     <button type="button" className="btn btn-small" disabled={busy} onClick={autoOptimizeView}><Compass size={12} /> 自动避让视角</button>
                   )}
-                  {((spec.viewYaw ?? 0) !== 0 || (spec.viewPitch ?? 0) !== 0) && (
-                    <button type="button" className="btn btn-small" disabled={busy} onClick={() => update3dView({ viewYaw: 0, viewPitch: 0 })}><RotateCcw size={12} /> 重置视角</button>
+                  {((spec.viewYaw ?? 0) !== 0 || (spec.viewPitch ?? 0) !== 0 || (spec.viewRoll ?? 0) !== 0 || Boolean(spec.viewFlipX)) && (
+                    <button type="button" className="btn btn-small" disabled={busy} onClick={() => update3dView({ viewYaw: 0, viewPitch: 0, viewRoll: 0, viewFlipX: false })}><RotateCcw size={12} /> 重置视角</button>
                   )}
                 </div>
               </div>
@@ -479,12 +481,30 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
                   <span>俯仰角度 <b>{spec.viewPitch ?? 0}°</b></span>
                   <input type="range" aria-label="俯仰角度" min={-35} max={45} step={3} value={spec.viewPitch ?? 0} disabled={busy} onChange={(event) => update3dView({ viewPitch: Number(event.target.value) })} />
                 </label>
+                <label>
+                  <span>画面旋转 <b>{spec.viewRoll ?? 0}°</b></span>
+                  <input type="range" aria-label="画面旋转角度" min={-180} max={180} step={5} value={spec.viewRoll ?? 0} disabled={busy} onChange={(event) => update3dView({ viewRoll: Number(event.target.value) })} />
+                </label>
               </div>
               <div className="figure-3d-visibility">
                 <label className="figure-3d-checkbox">
                   <input type="checkbox" checked={spec.showHidden !== false} disabled={busy} onChange={(event) => update3dView({ showHidden: event.target.checked })} />
                   <span>显示被遮挡虚线</span>
                 </label>
+                <label className="figure-3d-checkbox">
+                  <input type="checkbox" checked={Boolean(spec.viewFlipX)} disabled={busy} onChange={(event) => update3dView({ viewFlipX: event.target.checked })} />
+                  <span>左右镜像</span>
+                </label>
+                <div className="figure-3d-quick-rot">
+                  <button type="button" className="btn btn-small" disabled={busy} onClick={() => {
+                    const next = (((spec.viewRoll ?? 0) - 90 + 540) % 360) - 180;
+                    update3dView({ viewRoll: next });
+                  }}>↺ 左转90°</button>
+                  <button type="button" className="btn btn-small" disabled={busy} onClick={() => {
+                    const next = (((spec.viewRoll ?? 0) + 90 + 540) % 360) - 180;
+                    update3dView({ viewRoll: next });
+                  }}>↻ 右转90°</button>
+                </div>
                 {segmentItems.length > 0 && <small>{spec.template === "polyhedron" ? "点击下方棱名切换：实线 → 虚线 → 辅助" : "点击下方线段切换实/虚线"}</small>}
               </div>
               {segmentItems.length > 0 && <div className="figure-edge-chips" role="group" aria-label="棱线虚实切换">

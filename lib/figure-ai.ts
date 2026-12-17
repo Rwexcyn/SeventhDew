@@ -69,7 +69,9 @@ const SYSTEM = [
   "只输出一个 JSON 对象，不要 markdown、不要解释。",
   "",
   "第一步必须先判断题型：",
-  "- 平面几何（三角形、圆、直线、坐标系、圆锥曲线）：template 用 triangle / axes / conic，不要用 spacePoints。",
+  "- 平面几何与函数图象（三角形、圆、直线、坐标系、正弦/余弦/指对数/多项式函数图象、圆锥曲线）：template 用 triangle / axes / conic，不要用 spacePoints。",
+  "  · 若题目有函数图象（如 f(x)=sin(ωx+φ)、f(x)=ax^3+bx、y=e^x、y=ln x）或平面圆/直线，必须用 template=\"axes\"，并填写 curves、points、segments！",
+  "  · 特别注意：当函数含未知符号参数（如 ω、φ、a、b、k 等）时，绝对不能留空 curves 或直接输出未赋值的字母；必须结合原图形态选取一组具体合理的数值（例如 f(x)=sin(ωx+φ) 选 expr:\"sin(1.5*x + 0.5)\"，并把图中标出的点 A、B、C 算到曲线与坐标轴对应的真实坐标上，再连出线段 AC 等），在 caption 里注明「示意，请按题目核对」。",
   "- 标准立体图形：正方体/长方体用 cuboid；圆柱/圆锥/圆台/球/棱台用 solid。",
   "- 简单标准棱锥才用 pyramid：必须同时满足「没有 E/F/M/H 等额外点、没有 CE/PM/BD/EF 等额外线段或辅助线、底面是正方形或正多边形、顶点在底面中心正上方」。",
   "- 多面体 / 楔形 / 棱柱 / 带额外点或非标准底的棱锥（底面是平行四边形、直角梯形、矩形、菱形等非正多边形，或顶点不在底面中心正上，或有额外点/辅助线）：必须用 template=\"polyhedron\"，spacePoints 放全部顶点，spaceSegments 放全部棱和辅助线。不要用 pyramid / cuboid / solid 硬套；把多面体硬画成四棱锥 P-ABCD、或把带 E/M/CE 的棱锥画成纯标准 pyramid 都是严重错误。",
@@ -166,8 +168,9 @@ export async function generateLabeledFigure(ownerId: string, questionId: string,
   // 仍不合格（或模型调用失败）则用确定性预设兜底，保证图形稳定正确。
   const preset = detectPolyhedronPreset({ stem: question.stem, analysis: question.analysis, description });
   const generalPolyhedron = preset === null && (looksLikeGeneralPolyhedron(question.stem) || looksLikeComplexPyramid(question.stem));
+  const looksLikeFunctionGraph = !preset && !generalPolyhedron && /(?:sin|cos|tan|ln|log|e\^|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\)|图象|图像|曲线|抛物线|双曲线|椭圆|函数)/i.test(question.stem);
   const polyhedronRetry = preset !== null || generalPolyhedron;
-  const totalAttempts = polyhedronRetry ? 2 : 1;
+  const totalAttempts = polyhedronRetry || looksLikeFunctionGraph ? 2 : 1;
   const baseText = questionPrompt(question, description, referenceImage);
 
   let correction = "";
@@ -251,6 +254,17 @@ export async function generateLabeledFigure(ownerId: string, questionId: string,
       if (!fallbackCandidate) fallbackCandidate = candidate;
       if (!lastAttempt) {
         correction = buildPolyhedronRetryText(null, [`上一轮用了 template="${spec.template}"，但题干是多面体/带额外点的非标准棱锥，必须用 template="polyhedron"`], { general: true });
+        continue;
+      }
+      accepted = candidate;
+      break;
+    }
+
+    // 函数图象题防止只返回空坐标轴（curves 为空）：自动带纠正提示重试一次
+    if (looksLikeFunctionGraph && spec.template === "axes" && (!spec.curves || spec.curves.length === 0)) {
+      if (!fallbackCandidate) fallbackCandidate = candidate;
+      if (!lastAttempt) {
+        correction = "上一轮只返回了空坐标系（curves 为空），画面里没有函数曲线！请务必在 curves 中写出可计算的具体数值表达式（如 {\"kind\":\"function\",\"expr\":\"sin(1.5*x + 0.5)\",\"xMin\":-2.5,\"xMax\":2.5}），若题干有未知参数 ω/φ/a/k 请按原图形状选定具体合理数值，并在 points/segments 中标出图上的点与连线。";
         continue;
       }
       accepted = candidate;

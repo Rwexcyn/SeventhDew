@@ -1328,11 +1328,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .figure-view-badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 99px; font-size: 9px; font-weight: 600; }
 .figure-view-badge.ok { background: #e8f4ee; color: #1f6b47; }
 .figure-view-badge.warn { background: #fff3e4; color: #9c5312; }
-.figure-3d-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.figure-3d-sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .figure-3d-sliders label { display: grid; gap: 3px; color: #476070; font-size: 10px; }
 .figure-3d-sliders label span { display: flex; justify-content: space-between; align-items: center; }
 .figure-3d-sliders label b { color: #1b4f6e; font-variant-numeric: tabular-nums; }
 .figure-3d-sliders input[type="range"] { width: 100%; margin: 0; accent-color: #1f5c7e; cursor: pointer; }
+.figure-3d-quick-rot { display: inline-flex; gap: 6px; align-items: center; }
+.figure-3d-quick-rot .btn-small { padding: 2px 7px; font-size: 11px; height: 24px; }
 .figure-3d-visibility { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-top: 2px; border-top: 1px solid #e6edf2; }
 .figure-3d-checkbox { display: inline-flex; align-items: center; gap: 5px; color: #364e5e; font-size: 10px; cursor: pointer; }
 .figure-3d-checkbox input { margin: 0; accent-color: #1f5c7e; }

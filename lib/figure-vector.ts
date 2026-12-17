@@ -22,6 +22,8 @@ export type FigureSpec = {
   points?: FigurePoint[];
   /** 点与点之间的连线（PF₁、PQ 这类辅助线） */
   segments?: FigureSegment[];
+  /** 平面坐标系内的函数曲线或圆（用于 axes 模板，如正弦函数、指对数函数、抛物线、圆） */
+  curves?: FigureCurve[];
   /** 是否画不可见棱（虚线）。默认 true */
   showHidden?: boolean;
   /** 图注，导出时显示在图下方 */
@@ -38,6 +40,24 @@ export type FigureSpec = {
   viewYaw?: number;
   /** 立体图俯仰角微调（度，-35..45；0 或未填表示默认俯仰） */
   viewPitch?: number;
+  /** 立体图画面平面旋转 / 滚转角度（度，-180..180；旋转几何本身，文字标注保持正向） */
+  viewRoll?: number;
+  /** 立体图左右镜像翻转（几何水平翻转，文字标注保持正向） */
+  viewFlipX?: boolean;
+};
+
+export type FigureCurve = {
+  /** 曲线类型：默认 "function" (y = f(x))；也可为 "circle"（用 cx, cy, r） */
+  kind?: "function" | "circle";
+  /** 函数表达式，如 "sin(1.5*x + 0.5)"、"x^2 - 2*x"、"ln(x)" */
+  expr?: string;
+  xMin?: number;
+  xMax?: number;
+  cx?: number;
+  cy?: number;
+  r?: number;
+  label?: string;
+  dashed?: boolean;
 };
 
 export type SpacePoint = { id?: string; x: number; y: number; z: number; label?: string };
@@ -90,6 +110,214 @@ function centroid(points: Point[]): Point {
   };
 }
 
+/** 对投影后的 2D 点应用水平镜像与画面平面滚转（度），保持几何居中且不旋转文字。 */
+function transformProjected2D(point: Point, viewRoll = 0, viewFlipX = false): Point {
+  let x = viewFlipX ? -point.x : point.x;
+  let y = point.y;
+  if (Math.abs(viewRoll) > 1e-4) {
+    const rad = (viewRoll * Math.PI) / 180;
+    const cosR = Math.cos(rad);
+    const sinR = Math.sin(rad);
+    const rx = x * cosR - y * sinR;
+    const ry = x * sinR + y * cosR;
+    x = rx;
+    y = ry;
+  }
+  return { x, y };
+}
+
+/**
+ * 安全数学表达式求值器（零 eval，供函数图象曲线渲染使用）。
+ * 支持 + - * / ^、隐式乘法（如 2x、2sin(x)）、常用初等函数与常数 pi/π/e；
+ * 若模型不小心输出含未赋值字母（如 ω、φ、w、phi、a、k），自动代入合理示意常数避免画成空图。
+ */
+export function evaluateMathExpression(rawExpr: string, xValue: number): number {
+  const normalized = normalizeMathExpr(rawExpr);
+  if (!normalized) return Number.NaN;
+  const tokens = tokenizeMathExpr(normalized);
+  if (!tokens.length) return Number.NaN;
+  let pos = 0;
+
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseExpr = (): number => {
+    let left = parseTerm();
+    while (peek() === "+" || peek() === "-") {
+      const op = consume();
+      const right = parseTerm();
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  };
+
+  const parseTerm = (): number => {
+    let left = parsePower();
+    while (peek() === "*" || peek() === "/") {
+      const op = consume();
+      const right = parsePower();
+      left = op === "*" ? left * right : left / right;
+    }
+    return left;
+  };
+
+  const parsePower = (): number => {
+    let base = parseUnary();
+    if (peek() === "^") {
+      consume();
+      const exp = parsePower();
+      base = Math.pow(base, exp);
+    }
+    return base;
+  };
+
+  const parseUnary = (): number => {
+    if (peek() === "+") { consume(); return parseUnary(); }
+    if (peek() === "-") { consume(); return -parseUnary(); }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): number => {
+    const tok = peek();
+    if (!tok) return Number.NaN;
+    if (tok === "(") {
+      consume();
+      const val = parseExpr();
+      if (peek() === ")") consume();
+      return val;
+    }
+    if (/^\d/.test(tok)) {
+      consume();
+      return Number(tok);
+    }
+    if (/^[a-zA-Z_]+$/.test(tok)) {
+      consume();
+      const name = tok.toLowerCase();
+      if (name === "x" || name === "t") return xValue;
+      if (name === "pi") return Math.PI;
+      if (name === "e") return Math.E;
+      // 函数调用，允许 sin(x) 或 sin x
+      let arg: number;
+      if (peek() === "(") {
+        consume();
+        arg = parseExpr();
+        if (peek() === ")") consume();
+      } else {
+        arg = parseUnary();
+      }
+      switch (name) {
+        case "sin": return Math.sin(arg);
+        case "cos": return Math.cos(arg);
+        case "tan": return Math.tan(arg);
+        case "asin": case "arcsin": return Math.asin(arg);
+        case "acos": case "arccos": return Math.acos(arg);
+        case "atan": case "arctan": return Math.atan(arg);
+        case "sinh": return Math.sinh(arg);
+        case "cosh": return Math.cosh(arg);
+        case "tanh": return Math.tanh(arg);
+        case "exp": return Math.exp(arg);
+        case "ln": case "log": return Math.log(arg);
+        case "log10": case "lg": return Math.log10(arg);
+        case "log2": return Math.log2(arg);
+        case "sqrt": return Math.sqrt(arg);
+        case "cbrt": return Math.cbrt(arg);
+        case "abs": return Math.abs(arg);
+        case "floor": return Math.floor(arg);
+        case "ceil": return Math.ceil(arg);
+        default: return Number.NaN;
+      }
+    }
+    return Number.NaN;
+  };
+
+  try {
+    const result = parseExpr();
+    return Number.isFinite(result) ? result : Number.NaN;
+  } catch {
+    return Number.NaN;
+  }
+}
+
+function normalizeMathExpr(raw: string): string {
+  let s = String(raw ?? "").trim();
+  if (!s) return "";
+  // 去掉 y = / f(x) = 前缀和外层 $
+  s = s.replace(/^\$+|\$+$/g, "").trim();
+  s = s.replace(/^(?:y|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\))\s*=\s*/i, "");
+  // 兼容常见 LaTeX 与中文符号
+  s = s
+    .replaceAll("−", "-")
+    .replaceAll("–", "-")
+    .replaceAll("×", "*")
+    .replaceAll("·", "*")
+    .replaceAll("÷", "/")
+    .replaceAll("（", "(")
+    .replaceAll("）", ")")
+    .replaceAll("**", "^")
+    .replace(/\\left|\\right/g, "")
+    .replace(/\\(?:sin|cos|tan|ln|log|lg|exp|sqrt|abs|pi)/g, (m) => m.slice(1))
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "(($1)/($2))")
+    .replace(/Math\./g, "")
+    .replaceAll("π", "pi")
+    .replace(/ω|omega/gi, "1.5")
+    .replace(/φ|ϕ|phi/gi, "0.5")
+    .replace(/θ|theta/gi, "0.5");
+  // 未赋值的常见单字母参数兜底（仅当它不是函数名或 x/e/t 时）
+  const known = new Set(["x", "t", "e", "pi", "sin", "cos", "tan", "asin", "acos", "atan", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "exp", "ln", "log", "log10", "log2", "lg", "sqrt", "cbrt", "abs", "floor", "ceil"]);
+  s = s.replace(/\b([a-zA-Z_]+)\b/g, (word) => {
+    const lower = word.toLowerCase();
+    if (known.has(lower)) return lower;
+    if (lower === "w") return "1.5";
+    if (lower === "a" || lower === "k") return "1";
+    if (lower === "b" || lower === "c" || lower === "m") return "0.5";
+    return word;
+  });
+  return s;
+}
+
+function tokenizeMathExpr(expr: string): string[] {
+  const raw: string[] = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) { i += 1; continue; }
+    if (/\d|\./.test(ch)) {
+      let j = i + 1;
+      while (j < expr.length && /[\d.]/.test(expr[j])) j += 1;
+      raw.push(expr.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < expr.length && /[a-zA-Z0-9_]/.test(expr[j])) j += 1;
+      raw.push(expr.slice(i, j));
+      i = j;
+      continue;
+    }
+    if ("+-*/^()".includes(ch)) {
+      raw.push(ch);
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  // 补隐式乘法：2x -> 2*x, 2(x+1) -> 2*(x+1), )x -> )*x, x(x+1) -> x*(x+1), pi x -> pi*x
+  const funcs = new Set(["sin", "cos", "tan", "asin", "acos", "atan", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "exp", "ln", "log", "log10", "log2", "lg", "sqrt", "cbrt", "abs", "floor", "ceil"]);
+  const out: string[] = [];
+  for (let k = 0; k < raw.length; k += 1) {
+    const cur = raw[k];
+    if (out.length > 0) {
+      const prev = out[out.length - 1];
+      const prevVal = /^\d/.test(prev) || prev === ")" || (/^[a-zA-Z_]/.test(prev) && !funcs.has(prev.toLowerCase()));
+      const curVal = /^\d/.test(cur) || cur === "(" || /^[a-zA-Z_]/.test(cur);
+      if (prevVal && curVal) out.push("*");
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ 长方体 */
 
 function renderCuboid(spec: FigureSpec, width: number, height: number): string {
@@ -99,8 +327,10 @@ function renderCuboid(spec: FigureSpec, width: number, height: number): string {
   const showHidden = spec.showHidden !== false;
   const viewYaw = spec.viewYaw ?? 0;
   const viewPitch = spec.viewPitch ?? 0;
+  const viewRoll = spec.viewRoll ?? 0;
+  const viewFlipX = Boolean(spec.viewFlipX);
 
-  if (Math.abs(viewYaw) > 1e-4 || Math.abs(viewPitch) > 1e-4) {
+  if (Math.abs(viewYaw) > 1e-4 || Math.abs(viewPitch) > 1e-4 || Math.abs(viewRoll) > 1e-4 || viewFlipX) {
     const rad = (viewYaw * Math.PI) / 180;
     const cosY = Math.cos(rad);
     const sinY = Math.sin(rad);
@@ -109,12 +339,13 @@ function renderCuboid(spec: FigureSpec, width: number, height: number): string {
     const rawProject = (x: number, y: number, z: number): Point => {
       const dx = x - w / 2;
       const dy = y - d / 2;
+      const dz = z - h / 2;
       const rx = dx * cosY - dy * sinY;
       const ry = dx * sinY + dy * cosY;
-      return {
+      return transformProjected2D({
         x: rx + ry * depthRatio,
-        y: -z - ry * depthRatio * pitchScale,
-      };
+        y: -dz - ry * depthRatio * pitchScale,
+      }, viewRoll, viewFlipX);
     };
     const depthOf = (x: number, y: number) => {
       const dx = x - w / 2;
@@ -298,25 +529,48 @@ function renderPyramid(spec: FigureSpec, width: number, height: number): string 
     base.push({ x: centerX + rx * Math.cos(angle), y: baseCenterY + ry * Math.sin(angle) });
   }
   const apex: Point = { x: centerX, y: baseCenterY - peak };
-  const center = centroid([...base, apex]);
+  const rawCenter = centroid([...base, apex]);
+  const viewRoll = spec.viewRoll ?? 0;
+  const viewFlipX = Boolean(spec.viewFlipX);
+  let screenBase = base;
+  let screenApex = apex;
+  const hiddenFlags = base.map((from, index) => {
+    const to = base[(index + 1) % sides];
+    return showHidden && (from.y + to.y) / 2 <= baseCenterY;
+  });
+  const topMostIdx = base.reduce((best, point, idx) => (point.y < base[best].y ? idx : best), 0);
+
+  if (Math.abs(viewRoll) > 1e-4 || viewFlipX) {
+    const allRaw = [...base, apex].map((p) => transformProjected2D({ x: p.x - rawCenter.x, y: p.y - rawCenter.y }, viewRoll, viewFlipX));
+    const minX = Math.min(...allRaw.map((p) => p.x));
+    const maxX = Math.max(...allRaw.map((p) => p.x));
+    const minY = Math.min(...allRaw.map((p) => p.y));
+    const maxY = Math.max(...allRaw.map((p) => p.y));
+    const usableW = Math.max(60, width - margin * 2);
+    const usableH = Math.max(60, height - margin * 2);
+    const fit = Math.min(usableW / Math.max(1, maxX - minX), usableH / Math.max(1, maxY - minY));
+    const ox = margin + usableW / 2 - ((minX + maxX) / 2) * fit;
+    const oy = margin + usableH / 2 - ((minY + maxY) / 2) * fit;
+    const mapped = allRaw.map((p) => ({ x: ox + p.x * fit, y: oy + p.y * fit }));
+    screenBase = mapped.slice(0, sides);
+    screenApex = mapped[sides];
+  }
+  const center = centroid([...screenBase, screenApex]);
 
   const parts: string[] = [];
-  // 底面棱的可见性看"棱中点是否落在中心线以下"（离观察者更近），
-  // 比"两端都在后半圈"更稳：四棱锥只有最远顶点相邻的两条棱该虚。
   for (let index = 0; index < sides; index += 1) {
-    const from = base[index];
-    const to = base[(index + 1) % sides];
-    const midY = (from.y + to.y) / 2;
-    parts.push(line(from, to, showHidden && midY <= baseCenterY));
+    const from = screenBase[index];
+    const to = screenBase[(index + 1) % sides];
+    parts.push(line(from, to, hiddenFlags[index]));
   }
-  for (const point of base) parts.push(line(apex, point, false));
+  for (const point of screenBase) parts.push(line(screenApex, point, false));
 
   const names = spec.labels.length >= sides + 1 ? spec.labels : ["P", ...Array.from({ length: sides }, (_, index) => "ABCDEF"[index])];
-  parts.push(label(apex, names[0] ?? "P", { x: 0, y: -17 }));
-  const topMost = base.reduce((best, point) => (point.y < best.y ? point : best), base[0]);
-  base.forEach((point, index) => {
-    // 最远的底面顶点正对顶点 P 的棱，标签一律改横向放，否则会压线
-    const shift = point === topMost ? { x: 24, y: 6 } : outward(point, center, 20);
+  parts.push(label(screenApex, names[0] ?? "P", Math.abs(viewRoll) > 1e-4 ? outward(screenApex, center, 17) : { x: 0, y: -17 }));
+  screenBase.forEach((point, index) => {
+    const shift = Math.abs(viewRoll) <= 1e-4 && !viewFlipX && index === topMostIdx
+      ? { x: 24, y: 6 }
+      : outward(point, center, 20);
     parts.push(label(point, names[index + 1] ?? "", shift));
   });
 
@@ -376,16 +630,20 @@ function renderAxes(spec: FigureSpec, width: number, height: number): string {
   const xMax = spec.params.xMax ?? 3;
   const yMin = spec.params.yMin ?? -3;
   const yMax = spec.params.yMax ?? 3;
-  const padding = 42;
-  const toX = (value: number) => padding + ((value - xMin) / Math.max(0.001, xMax - xMin)) * (width - padding * 2);
-  const toY = (value: number) => height - padding - ((value - yMin) / Math.max(0.001, yMax - yMin)) * (height - padding * 2);
+  const padding = 38;
+  const plotW = Math.max(40, width - padding * 2);
+  const plotH = Math.max(40, height - padding * 2);
+  const xSpan = Math.max(0.001, xMax - xMin);
+  const ySpan = Math.max(0.001, yMax - yMin);
+  const toX = (value: number) => padding + ((value - xMin) / xSpan) * plotW;
+  const toY = (value: number) => height - padding - ((value - yMin) / ySpan) * plotH;
 
   const originX = toX(0);
   const originY = toY(0);
   const parts: string[] = [];
 
-  if (xMin <= 0 && xMax >= 0) parts.push(line({ x: toX(xMin), y: originY }, { x: toX(xMax), y: originY }, false));
-  if (yMin <= 0 && yMax >= 0) parts.push(line({ x: originX, y: toY(yMax) }, { x: originX, y: toY(yMin) }, false));
+  if (yMin <= 0 && yMax >= 0) parts.push(line({ x: toX(xMin), y: originY }, { x: toX(xMax), y: originY }, false));
+  if (xMin <= 0 && xMax >= 0) parts.push(line({ x: originX, y: toY(yMax) }, { x: originX, y: toY(yMin) }, false));
 
   // 箭头
   const arrow = (x: number, y: number, angle: number) => {
@@ -394,12 +652,76 @@ function renderAxes(spec: FigureSpec, width: number, height: number): string {
     const right = angle - Math.PI * 0.82;
     return `<path d="M${x.toFixed(1)} ${y.toFixed(1)} L${(x + size * Math.cos(left)).toFixed(1)} ${(y + size * Math.sin(left)).toFixed(1)} L${(x + size * Math.cos(right)).toFixed(1)} ${(y + size * Math.sin(right)).toFixed(1)} Z" fill="${INK}" />`;
   };
-  if (xMin <= 0 && xMax >= 0) parts.push(arrow(toX(xMax), originY, 0));
-  if (yMin <= 0 && yMax >= 0) parts.push(arrow(originX, toY(yMax), -Math.PI / 2));
+  if (yMin <= 0 && yMax >= 0) parts.push(arrow(toX(xMax), originY, 0));
+  if (xMin <= 0 && xMax >= 0) parts.push(arrow(originX, toY(yMax), -Math.PI / 2));
+
+  // 函数曲线与圆
+  for (const curve of (spec.curves ?? []).slice(0, 8)) {
+    const stroke = curve.dashed ? HIDDEN : ACCENT;
+    const dashAttr = curve.dashed ? ' stroke-dasharray="6 4"' : "";
+    if (curve.kind === "circle") {
+      const cx = Number(curve.cx ?? 0);
+      const cy = Number(curve.cy ?? 0);
+      const r = Math.abs(Number(curve.r ?? 1));
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) continue;
+      const rx = (r / xSpan) * plotW;
+      const ry = (r / ySpan) * plotH;
+      parts.push(`<ellipse cx="${toX(cx).toFixed(1)}" cy="${toY(cy).toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="1.6"${dashAttr} />`);
+      continue;
+    }
+    if (!curve.expr) continue;
+    const cMin = Number.isFinite(curve.xMin) ? Math.max(xMin, Number(curve.xMin)) : xMin;
+    const cMax = Number.isFinite(curve.xMax) ? Math.min(xMax, Number(curve.xMax)) : xMax;
+    if (cMax <= cMin) continue;
+    const steps = 220;
+    let dPath = "";
+    let prevY: number | null = null;
+    for (let step = 0; step <= steps; step += 1) {
+      const x = cMin + ((cMax - cMin) * step) / steps;
+      const y = evaluateMathExpression(curve.expr, x);
+      const outOfBounds = !Number.isFinite(y) || y < yMin - ySpan * 0.35 || y > yMax + ySpan * 0.35;
+      const jumpTooLarge = prevY !== null && Math.abs(y - prevY) > ySpan * 0.85;
+      if (outOfBounds || jumpTooLarge) {
+        prevY = null;
+        continue;
+      }
+      const sx = toX(x);
+      const sy = clampValue(toY(y), padding - 6, height - padding + 6);
+      dPath += `${prevY === null ? "M" : "L"}${sx.toFixed(1)} ${sy.toFixed(1)} `;
+      prevY = y;
+    }
+    if (dPath.trim()) {
+      parts.push(`<path d="${dPath.trim()}" fill="none" stroke="${stroke}" stroke-width="1.7"${dashAttr} stroke-linecap="round" stroke-linejoin="round" />`);
+    }
+  }
+
+  // 点与连线
+  const resolved = new Map<string, Point>();
+  resolved.set("O", { x: originX, y: originY });
+  const extraPoints = (spec.points ?? []).slice(0, 12);
+  for (const point of extraPoints) {
+    const pt = { x: toX(point.x), y: toY(point.y) };
+    resolved.set(point.id, pt);
+    if (point.label) resolved.set(point.label, pt);
+  }
+  for (const segment of (spec.segments ?? []).slice(0, 16)) {
+    const from = resolved.get(segment.from.trim());
+    const to = resolved.get(segment.to.trim());
+    if (!from || !to) continue;
+    parts.push(line(from, to, Boolean(segment.dashed)));
+  }
+  for (const point of extraPoints) {
+    const pt = resolved.get(point.id);
+    if (!pt) continue;
+    parts.push(`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3" fill="${ACCENT}" stroke="#ffffff" stroke-width="0.9" />`);
+    const shiftX = pt.x >= originX ? 12 : -12;
+    const shiftY = pt.y <= originY ? -12 : 14;
+    parts.push(label(pt, point.label || point.id, { x: shiftX, y: shiftY }, 13));
+  }
 
   if (xMin <= 0 && xMax >= 0 && yMin <= 0 && yMax >= 0) parts.push(label({ x: originX, y: originY }, "O", { x: -13, y: 13 }, 14));
-  parts.push(`<text x="${(width - padding + 4).toFixed(1)}" y="${(originY - 12).toFixed(1)}" font-family="${FONT}" font-size="14" font-style="italic" fill="${INK}">x</text>`);
-  parts.push(`<text x="${(originX + 10).toFixed(1)}" y="${(padding - 6).toFixed(1)}" font-family="${FONT}" font-size="14" font-style="italic" fill="${INK}">y</text>`);
+  if (yMin <= 0 && yMax >= 0) parts.push(`<text x="${(width - padding + 4).toFixed(1)}" y="${(originY - 12).toFixed(1)}" font-family="${FONT}" font-size="14" font-style="italic" fill="${INK}">x</text>`);
+  if (xMin <= 0 && xMax >= 0) parts.push(`<text x="${(originX + 10).toFixed(1)}" y="${(padding - 6).toFixed(1)}" font-family="${FONT}" font-size="14" font-style="italic" fill="${INK}">y</text>`);
   return parts.join("");
 }
 
@@ -695,10 +1017,11 @@ function polyRaw(x: number, y: number, z: number): Point {
   };
 }
 
-function makePolyProjector(viewYaw = 0, viewPitch = 0, pivot: [number, number] = [0, 0]) {
+function makePolyProjector(viewYaw = 0, viewPitch = 0, pivot: [number, number] = [0, 0], viewRoll = 0, viewFlipX = false) {
   const hasYaw = Math.abs(viewYaw) > 1e-4;
   const hasPitch = Math.abs(viewPitch) > 1e-4;
-  if (!hasYaw && !hasPitch) return polyRaw;
+  const hasRoll = Math.abs(viewRoll) > 1e-4;
+  if (!hasYaw && !hasPitch && !hasRoll && !viewFlipX) return polyRaw;
   const rad = (viewYaw * Math.PI) / 180;
   const cosY = Math.cos(rad);
   const sinY = Math.sin(rad);
@@ -709,10 +1032,11 @@ function makePolyProjector(viewYaw = 0, viewPitch = 0, pivot: [number, number] =
     const dy = y - py;
     const rx = dx * cosY - dy * sinY;
     const ry = dx * sinY + dy * cosY;
-    return {
+    const projected: Point = {
       x: rx * POLY_EX.x + ry * POLY_EY.x + z * POLY_EZ.x,
       y: (rx * POLY_EX.y + ry * POLY_EY.y) * pitchScale + z * POLY_EZ.y,
     };
+    return transformProjected2D(projected, viewRoll, viewFlipX);
   };
 }
 
@@ -872,7 +1196,7 @@ export function renderPolyhedron(spec: FigureSpec, width: number, height: number
   const sideMargin = Math.max(34, Math.ceil(labelDistance + 18));
   const topMargin = Math.max(26, Math.ceil(labelDistance + 16));
   const bottomMargin = Math.max(38, Math.ceil(labelDistance + 23));
-  const project = makePolyProjector(spec.viewYaw ?? 0, spec.viewPitch ?? 0, polyhedronPivot(spec));
+  const project = makePolyProjector(spec.viewYaw ?? 0, spec.viewPitch ?? 0, polyhedronPivot(spec), spec.viewRoll ?? 0, Boolean(spec.viewFlipX));
 
   type Vertex = { label: string; coords: PolyVec; raw: Point };
   const vertices: Vertex[] = [];
@@ -1153,7 +1477,7 @@ export function evaluatePolyhedronView(
   const sideMargin = 40;
   const topMargin = 34;
   const bottomMargin = 44;
-  const project = makePolyProjector(viewYaw, viewPitch, polyhedronPivot(spec));
+  const project = makePolyProjector(viewYaw, viewPitch, polyhedronPivot(spec), spec.viewRoll ?? 0, Boolean(spec.viewFlipX));
 
   const vertices: Array<{ label: string; coords: PolyVec; raw: Point }> = [];
   for (const point of (spec.spacePoints ?? []).slice(0, 64)) {
@@ -1411,15 +1735,49 @@ export function normalizeFigureSpec(raw: unknown): FigureSpec | null {
     : undefined;
   const rawYaw = typeof value.viewYaw === "number" ? value.viewYaw : Number(value.viewYaw);
   const rawPitch = typeof value.viewPitch === "number" ? value.viewPitch : Number(value.viewPitch);
+  const rawRoll = typeof value.viewRoll === "number" ? value.viewRoll : Number(value.viewRoll);
   const viewYaw = Number.isFinite(rawYaw) && Math.abs(rawYaw) > 1e-4 ? Math.max(-180, Math.min(180, Math.round(rawYaw))) : undefined;
   const viewPitch = Number.isFinite(rawPitch) && Math.abs(rawPitch) > 1e-4 ? Math.max(-35, Math.min(45, Math.round(rawPitch))) : undefined;
+  const viewRoll = Number.isFinite(rawRoll) && Math.abs(rawRoll) > 1e-4 ? Math.max(-180, Math.min(180, Math.round(rawRoll))) : undefined;
+  const viewFlipX = value.viewFlipX === true ? true : undefined;
+  const curves = Array.isArray(value.curves)
+    ? value.curves.slice(0, 8).map((curve): FigureCurve | null => {
+      const entry = curve as unknown as Partial<FigureCurve>;
+      if (entry?.kind === "circle") {
+        const cx = Number(entry.cx ?? 0);
+        const cy = Number(entry.cy ?? 0);
+        const r = Math.abs(Number(entry.r ?? 0));
+        if (![cx, cy, r].every(Number.isFinite) || r <= 0) return null;
+        return {
+          kind: "circle",
+          cx: Math.max(-1000, Math.min(1000, cx)),
+          cy: Math.max(-1000, Math.min(1000, cy)),
+          r: Math.min(1000, r),
+          label: typeof entry.label === "string" ? entry.label.slice(0, 24) : undefined,
+          dashed: Boolean(entry.dashed) || undefined,
+        };
+      }
+      const expr = typeof entry?.expr === "string" ? entry.expr.trim().slice(0, 120) : "";
+      if (!expr) return null;
+      const xMin = entry?.xMin !== undefined && Number.isFinite(Number(entry.xMin)) ? Math.max(-1000, Math.min(1000, Number(entry.xMin))) : undefined;
+      const xMax = entry?.xMax !== undefined && Number.isFinite(Number(entry.xMax)) ? Math.max(-1000, Math.min(1000, Number(entry.xMax))) : undefined;
+      return {
+        kind: "function",
+        expr,
+        xMin,
+        xMax,
+        label: typeof entry?.label === "string" ? entry.label.slice(0, 24) : undefined,
+        dashed: Boolean(entry?.dashed) || undefined,
+      };
+    }).filter((item): item is FigureCurve => item !== null)
+    : undefined;
   return {
     template,
     labels,
     params,
     variant: typeof value.variant === "string" ? value.variant.slice(0, 20) : undefined,
     points: Array.isArray(value.points)
-      ? value.points.slice(0, 10).map((point, index) => {
+      ? value.points.slice(0, 12).map((point, index) => {
         const entry = point as unknown as FigurePoint;
         const x = Number(entry?.x);
         const y = Number(entry?.y);
@@ -1437,6 +1795,7 @@ export function normalizeFigureSpec(raw: unknown): FigureSpec | null {
         return { from: String(entry?.from ?? "").slice(0, 6), to: String(entry?.to ?? "").slice(0, 6), dashed: Boolean(entry?.dashed) };
       }).filter((segment) => segment.from && segment.to)
       : undefined,
+    curves: curves?.length ? curves : undefined,
     showHidden: value.showHidden !== false,
     caption: typeof value.caption === "string" ? value.caption.slice(0, 80) : undefined,
     width: typeof value.width === "number" ? value.width : undefined,
@@ -1457,6 +1816,8 @@ export function normalizeFigureSpec(raw: unknown): FigureSpec | null {
       : undefined,
     viewYaw,
     viewPitch,
+    viewRoll,
+    viewFlipX,
   };
 }
 
@@ -1466,7 +1827,7 @@ export function figureTemplateCatalog() {
     "cuboid 长方体/正方体：params{w:长, d:宽, h:高}，labels 按 A,B,C,D,A₁,B₁,C₁,D₁ 顺序",
     "pyramid 棱锥/四面体：params{sides:底面边数3-6, r:底面半径, h:高}，labels 第一个是顶点再跟底面顶点",
     "triangle 平面三角形：params{a:BC长, b:CA长, c:AB长, showSideLengths:0或1}，labels 为 A,B,C",
-    "axes 平面直角坐标系（只有坐标系、没有曲线时用这个）：params{xMin,xMax,yMin,yMax}，labels 留空",
+    "axes 平面直角坐标系与函数图象/圆/直线：params{xMin,xMax,yMin,yMax}，labels 留空；curves 放函数曲线或圆，函数写 {kind:'function', expr:'sin(1.5*x + 0.5)', xMin:-2.5, xMax:2.5}（支持 sin/cos/tan/exp/ln/log/sqrt/abs/pi/e/^，含未知参数 ω/φ/a/k 时必须结合原图代具体数值，切勿留空或写裸字母），圆写 {kind:'circle', cx:0, cy:0, r:2}；points 放图上标注的点 [{id:'A',x:-0.8,y:0},{id:'B',x:0.4,y:0.9},{id:'C',x:1.6,y:0.5}]；segments 放点间连线或虚线 [{from:'A',to:'C',dashed:false}]",
     "solid 旋转体/台体：variant 取 cylinder(圆柱)/cone(圆锥)/frustum(圆台)/sphere(球)/prismfrustum(棱台)；params{r:下底半径, r2:上底半径(仅圆台/棱台), h:高, showInsphere:1 画内接球}",
     "polyhedron 任意多面体/楔形/非标准棱柱（底面平行四边形 + 顶边 PQ、ABCDPQ 等多顶点立体，或任何套不进长方体/棱锥/旋转体的立体；不要硬套 pyramid/cuboid/solid）：spacePoints 列出全部顶点 [{id:'A',x:数值,y:数值,z:数值,label:'A'},...]（标签取 label，缺省用 id）；spaceSegments 列出全部棱 [{from:[x,y,z],to:[x,y,z],hidden:true/false,auxiliary:true/false}]；坐标约定 x 向右、y 向纸面后方、z 向上、底面 z=0。被遮挡的棱 hidden:true（深色虚线；showHidden:false 时不画）；题目给出的辅助线（如 MD、高、垂线）hidden:true 且 auxiliary:true（略浅虚线，始终保留）；可见棱不写 hidden。from/to 也可直接写顶点 id（如 from:'A',to:'B'）。labels/params 对 polyhedron 不需要，图注用 caption",
     "conic 圆锥曲线：variant 取 ellipse/hyperbola/parabola；椭圆与双曲线用 params{a,b}（a 半长轴、b 半短轴），抛物线用 params{p}；可选 params{showFoci:1/0, showAsymptotes:1/0, showDirectrix:1/0}；labels 前两个是焦点（如 F₁,F₂）。图上有额外点（P、Q）时用 points:[{id:P,x:数值,y:数值}]，坐标取图中坐标系里的真实值；点之间的连线用 segments:[{from:P,to:F1}]。注意：segments 里焦点一律写 F1（左）、F2（右），不要写 F 或 F′——F 只是图上显示的名字，由 labels 决定；虚线加 dashed:true",

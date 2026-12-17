@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import type { FigureSpec } from "../lib/figure-vector";
+import { evaluateMathExpression, type FigureSpec } from "../lib/figure-vector";
 
 /**
  * 用 JSXGraph 做「专业编辑」：点可拖、连线自动跟随、贴在曲线上的点会被约束住。
@@ -28,12 +28,13 @@ export const FigureBoard = forwardRef<FigureBoardHandle, Props>(function FigureB
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
 
-  // 只在模板/参数变化时重建棋盘；拖点过程中不重建，否则会把正在拖的点抽掉
+  // 只在模板/参数/曲线变化时重建棋盘；拖点过程中不重建，否则会把正在拖的点抽掉
   const signature = JSON.stringify({
     t: spec.template,
     v: spec.variant ?? "",
     p: spec.params,
     l: spec.labels,
+    c: spec.curves ?? [],
   });
 
   useEffect(() => {
@@ -55,27 +56,39 @@ export const FigureBoard = forwardRef<FigureBoardHandle, Props>(function FigureB
         const triangleA = Math.max(0.1, Math.abs(spec.params.a ?? 3));
         const triangleB = Math.max(0.1, Math.abs(spec.params.b ?? 3));
         const triangleC = Math.max(0.1, Math.abs(spec.params.c ?? 3));
-        const bound = spec.template === "conic"
-          ? (variant === "parabola" ? pm * 4 : Math.max(a, b) * 1.5)
-          : spec.template === "triangle" ? Math.max(triangleA, triangleB, triangleC, 1) * 1.3
-            : spec.template === "axes" ? Math.max(Math.abs(spec.params.xMax ?? 3), Math.abs(spec.params.yMax ?? 3), 1) * 1.2
+        let boundingbox: [number, number, number, number];
+        if (spec.template === "axes") {
+          const xMin = spec.params.xMin ?? -3;
+          const xMax = spec.params.xMax ?? 3;
+          const yMin = spec.params.yMin ?? -3;
+          const yMax = spec.params.yMax ?? 3;
+          const padX = Math.max(0.3, (xMax - xMin) * 0.12);
+          const padY = Math.max(0.3, (yMax - yMin) * 0.14);
+          boundingbox = [xMin - padX, yMax + padY, xMax + padX, yMin - padY];
+        } else {
+          const bound = spec.template === "conic"
+            ? (variant === "parabola" ? pm * 4 : Math.max(a, b) * 1.5)
+            : spec.template === "triangle" ? Math.max(triangleA, triangleB, triangleC, 1) * 1.3
               : 4;
-        const yBound = bound * (spec.template === "conic" ? 1 : spec.template === "triangle" ? 0.8 : 0.66);
+          const yBound = bound * (spec.template === "conic" ? 1 : spec.template === "triangle" ? 0.8 : 0.66);
+          boundingbox = [-bound, yBound, bound, -yBound];
+        }
 
         const board = JXG.JSXGraph.initBoard(hostRef.current, {
-          boundingbox: [-bound, yBound, bound, -yBound],
+          boundingbox,
           axis: spec.template !== "triangle",
           showNavigation: false,
           showCopyright: false,
           pan: { enabled: interactive, needShift: false },
           zoom: { enabled: interactive, wheel: interactive, needShift: false },
-          keepaspectratio: true,
+          keepaspectratio: spec.template !== "axes",
         });
         boardRef.current = board;
 
         // 曲线本体（只作参照，不参与拖动）
         let curveObj: any = null;
         if (spec.template === "conic") {
+          const conicBound = Math.max(Math.abs(boundingbox[0]), Math.abs(boundingbox[2]));
           if (variant === "ellipse") {
             curveObj = board.create("curve", [
               (t: number) => a * Math.cos(t),
@@ -96,9 +109,36 @@ export const FigureBoard = forwardRef<FigureBoardHandle, Props>(function FigureB
             curveObj = board.create("curve", [
               (t: number) => (t * t) / (2 * pm),
               (t: number) => t,
-              -bound,
-              bound,
+              -conicBound,
+              conicBound,
             ], { strokeColor: "#154d6d", strokeWidth: 2, fixed: true, highlight: false });
+          }
+        } else if (spec.template === "axes") {
+          const xMin = spec.params.xMin ?? -3;
+          const xMax = spec.params.xMax ?? 3;
+          for (const curve of (spec.curves ?? []).slice(0, 8)) {
+            const strokeColor = curve.dashed ? "#7c91a3" : "#154d6d";
+            const dash = curve.dashed ? 2 : 0;
+            if (curve.kind === "circle") {
+              const cx = Number(curve.cx ?? 0);
+              const cy = Number(curve.cy ?? 0);
+              const r = Math.abs(Number(curve.r ?? 1));
+              if (![cx, cy, r].every(Number.isFinite) || r <= 0) continue;
+              const obj = board.create("circle", [[cx, cy], r], {
+                strokeColor, strokeWidth: 2, dash, fixed: true, highlight: false,
+              });
+              if (!curveObj) curveObj = obj;
+            } else if (curve.expr) {
+              const expr = curve.expr;
+              const cMin = Number.isFinite(curve.xMin) ? Number(curve.xMin) : xMin;
+              const cMax = Number.isFinite(curve.xMax) ? Number(curve.xMax) : xMax;
+              const obj = board.create("functiongraph", [
+                (x: number) => evaluateMathExpression(expr, x),
+                cMin,
+                cMax,
+              ], { strokeColor, strokeWidth: 2, dash, fixed: true, highlight: false });
+              if (!curveObj) curveObj = obj;
+            }
           }
         }
 
@@ -142,7 +182,7 @@ export const FigureBoard = forwardRef<FigureBoardHandle, Props>(function FigureB
 
         for (const entry of spec.points ?? []) {
           const options = { size: 4, name: entry.label || entry.id, color: "#154d6d", label: { offset: [10, 12], fontSize: 14 } };
-          const onCurve = curveObj && isOnCurve(variant, a, b, pm, entry.x, entry.y);
+          const onCurve = spec.template === "conic" && curveObj && isOnCurve(variant, a, b, pm, entry.x, entry.y);
           // glider 是 JSXGraph 的"曲线上的点"：拖它只会沿曲线滑动，不会被拖离
           const element = onCurve
             ? board.create("glider", [entry.x, entry.y, curveObj], options)
