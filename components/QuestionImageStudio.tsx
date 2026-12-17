@@ -19,7 +19,8 @@ type Props = {
   pages: ReviewPage[];
   onInsert: (asset: QuestionWithSource["assets"][number]) => void;
   onDelete: (assetId: string) => void;
-  onAdvancedCrop: () => void;
+  onAdvancedCrop?: () => void;
+  initialTab?: Tab;
 };
 
 type Tab = "reference" | "ai" | "gallery";
@@ -114,12 +115,15 @@ async function cropImage(url: string, box: BoundingBox) {
   return canvas.toDataURL("image/jpeg", 0.9);
 }
 
-export function QuestionImageStudio({ open, onClose, question, pages, onInsert, onDelete, onAdvancedCrop }: Props) {
-  const [tab, setTab] = useState<Tab>("reference");
+export function QuestionImageStudio({ open, onClose, question, pages, onInsert, onDelete, onAdvancedCrop, initialTab }: Props) {
+  const hasPages = pages.length > 0;
+  const defaultTab: Tab = initialTab ?? (hasPages ? "reference" : "ai");
+  const [tab, setTab] = useState<Tab>(defaultTab);
   const [pageNumber, setPageNumber] = useState(() => resolveInitialPage(question, pages));
   const [cropBox, setCropBox] = useState<BoundingBox>({ x: 0, y: 0, width: 0, height: 0 });
   const [referenceUrl, setReferenceUrl] = useState("");
   const [referenceLabel, setReferenceLabel] = useState("");
+  const [description, setDescription] = useState("");
   const [drawing, setDrawing] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
@@ -163,17 +167,17 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
 
   useEffect(() => {
     if (!open) return;
-    setError(""); setNotice(""); setSpec(null); setSvg(""); setCaption(""); setModel("");
+    setError(""); setNotice(""); setSpec(null); setSvg(""); setCaption(""); setModel(""); setDescription("");
     // 优先定位到本题已有原卷题图资产所在页（Word 导入时题目文字页与配图页常常不同），其次才用 regions[0].page / question.page / 第一页。
     setPageNumber(resolveInitialPage(question, pages));
     // 不预填系统框：Word 导入的题目坐标常常不准，预填反而会框到别的题。
     // 让老师直接在原卷上拖一个框。
     setCropBox({ x: 0, y: 0, width: 0, height: 0 });
     // 不从旧的题图自动取参考：旧题图可能裁错题（实际遇到过）。
-    // 默认展示原卷整页，让老师自己框题目和配图。
+    // 默认展示原卷整页，让老师自己框题目和配图；无原卷页（如从题库直接插图）时直接进入 AI 生成页。
     setReferenceUrl("");
     setReferenceLabel("");
-    setTab("reference");
+    setTab(initialTab ?? (pages.length > 0 ? "reference" : "ai"));
   }, [open, question.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 切页后把当前页缩略图滚进可视区（窄屏横向滚动）；缩略图条在正常文档流中，不覆盖裁剪画布。
@@ -339,24 +343,23 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
   async function generate(referenceOverride?: string) {
     if (busy) return;
     const source = referenceOverride ?? referenceUrl;
-    if (!source) {
-      setError("请先在「1. 裁参考图」里框住题目和配图，再生成");
-      setTab("reference");
-      return;
-    }
     setStatus("generating"); setError(""); setNotice(""); setSvg("");
     try {
-      const referenceImage = await ensureDataUrl(source);
+      const referenceImage = source ? await ensureDataUrl(source) : undefined;
       const response = await fetch(`/api/questions/${question.id}/labeled-figure`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "generate", referenceImage }),
+        body: JSON.stringify({
+          action: "generate",
+          description: description.trim() || undefined,
+          referenceImage,
+        }),
       });
       const result = await response.json().catch(() => ({})) as { error?: string; spec?: FigureSpec; svg?: string; caption?: string; model?: string };
       if (!response.ok) throw new Error(result.error ?? "AI 生成失败");
       if (!result.spec || !result.svg) throw new Error("AI 没有返回图形");
       setSpec(result.spec); setSvg(result.svg); setCaption(result.caption ?? result.spec.caption ?? ""); setModel(result.model ?? "");
-      lastGeneratedRef.current = source;
-      setNotice("AI 已读题干和参考图，请核对字母/辅助线后再插入");
+      if (source) lastGeneratedRef.current = source;
+      setNotice(referenceImage ? "AI 已读题干和参考图，请核对字母/辅助线后再插入" : "AI 已根据题干与描述生成图形，核对后点击「插入题目图」即可");
     } catch (caught) { setError(caught instanceof Error ? caught.message : "AI 生成失败"); }
     finally { setStatus("idle"); }
   }
@@ -398,11 +401,11 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
   return <div className="image-studio-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="image-studio-modal" role="dialog" aria-modal="true" aria-label="题目图片">
       <header className="image-studio-head">
-        <div><h2>题目图片</h2><p>裁参考图 → AI 读题生成带字母的图形 → 插入题目</p></div>
+        <div><h2>题目图片</h2><p>{hasPages ? "裁参考图或直接文字描述 → AI 生成带字母的图形 → 插入题目" : "AI 读题或按你的文字描述生成带字母的插图 → 一键插入题目"}</p></div>
         <button type="button" className="image-studio-close" aria-label="关闭题目图片" onClick={onClose}><X size={18} /></button>
       </header>
       <nav className="image-studio-tabs" aria-label="题目图片功能">
-        {TABS.map((item) => <button key={item.id} type="button" className={tab === item.id ? "active" : ""} onClick={() => void changeTab(item.id)}>{item.title}{item.id === "gallery" && <small>{question.assets.length}</small>}</button>)}
+        {TABS.filter((item) => hasPages || item.id !== "reference").map((item) => <button key={item.id} type="button" className={tab === item.id ? "active" : ""} onClick={() => void changeTab(item.id)}>{!hasPages && item.id === "ai" ? "AI 描述生成插图" : item.title}{item.id === "gallery" && <small>{question.assets.length}</small>}</button>)}
       </nav>
       <div className="image-studio-body">
         {tab === "reference" && <div className="image-studio-reference">
@@ -431,26 +434,39 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
 
         {tab === "ai" && <div className="image-studio-ai">
           <div className="image-studio-reference-preview">
-            <span>参考图</span>
-            {referenceUrl ? <img src={referenceUrl} alt="参考图" /> : <div className="figure-preview-empty">还没有参考图</div>}
-            <small>{referenceLabel || "建议先回上一步裁图"}</small>
+            <span>参考图（选填）</span>
+            {referenceUrl ? <img src={referenceUrl} alt="参考图" /> : <div className="figure-preview-empty">无参考图（可直接按题干/描述生成）</div>}
+            <small>{referenceLabel || (hasPages ? "也可回上一步裁原卷图作参考" : "不传图也能直接按描述画")}</small>
+            <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+              <label className="btn btn-small image-upload"><ImagePlus size={12} /> {referenceUrl ? "换参考图" : "上传参考图"}<input type="file" accept="image/*" onChange={(event) => void upload(event.target.files?.[0])} /></label>
+              {referenceUrl && <button type="button" className="btn btn-small" onClick={() => { setReferenceUrl(""); setReferenceLabel(""); }}>清除</button>}
+            </div>
           </div>
           <div className="image-studio-ai-main">
+            <label className="figure-description-field">
+              <span>补充描述你想要的图（选填 · 无原图也能直接生成）</span>
+              <textarea
+                rows={2}
+                value={description}
+                disabled={busy}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="例如：画一个焦点在 y 轴的椭圆，标出焦点 F₁、F₂ 和第一象限点 P，连虚线 PF₁、PF₂；留空则由 AI 直接读题干画图"
+              />
+            </label>
             <div className="figure-toolbar">
-              <button type="button" className="btn btn-primary btn-small" disabled={busy} onClick={() => void generate()}>{status === "generating" ? <LoaderCircle size={13} className="spin" /> : <Sparkles size={13} />}{status === "generating" ? "AI 读图中…" : "AI 读题生成图形"}</button>
+              <button type="button" className="btn btn-primary btn-small" disabled={busy} onClick={() => void generate()}>{status === "generating" ? <LoaderCircle size={13} className="spin" /> : <Sparkles size={13} />}{status === "generating" ? "AI 生成中…" : (referenceUrl ? "AI 读图生成图形" : "AI 按题干/描述画图")}</button>
               {spec && <button type="button" className="btn btn-small" disabled={busy} onClick={() => void save("question")}><Check size={13} />插入题目图</button>}
               {spec && <button type="button" className="btn btn-small" disabled={busy} onClick={() => void save("answer")}>插入答案图</button>}
             </div>
-            <p className="figure-hint">AI 会同时读题干和左边这张参考图；字母、P/Q/F、辅助线以题干和原图为准。生成后先核对再插入。</p>
+            <p className="figure-hint">AI 会结合题干、你的补充描述{referenceUrl ? "与左侧参考图" : ""}自动选择平面/立体工具绘制；生成后可核对微调再插入。</p>
             {model && <p className="figure-meta">模型：{model}</p>}
             {spec && <p className="figure-meta">AI 判断：{["triangle", "axes", "conic"].includes(spec.template) ? "平面几何（平面标注图）" : "立体几何（3D 标注图）"} · 已自动选择对应工具</p>}
-            {!referenceUrl && !spec && <p className="figure-notice">还没有参考图。请先去「1. 裁参考图」框住题目和它的配图，AI 才能看清原图。<button type="button" className="btn btn-small" onClick={() => setTab("reference")}>去裁参考图</button></p>}
             {error && <p className="form-error" role="alert">{error}</p>}
             {notice && <p className="figure-notice" role="status">{notice}</p>}
             <div className="image-studio-ai-preview">
               {spec && isPlanar
-                ? <div className="figure-jsxgraph-preview"><FigureBoard ref={boardRef} spec={spec} onChange={() => undefined} height={320} showHint={false} /></div>
-                : preview ? <img src={preview} alt="AI 生成图形" /> : <div className="figure-preview-empty"><ImagePlus size={24} /><small>还没有生成图形</small></div>}
+                ? <div className="figure-jsxgraph-preview"><FigureBoard ref={boardRef} spec={spec} onChange={() => undefined} height={320} interactive showHint={false} /></div>
+                : preview ? <img src={preview} alt="AI 生成图形" /> : <div className="figure-preview-empty"><ImagePlus size={24} /><small>输入描述或直接点「AI 按题干/描述画图」</small></div>}
             </div>
             {spec && is3dEditable && <section className="figure-3d-controls" aria-label="立体视角与棱线微调">
               <div className="figure-3d-head">
@@ -546,7 +562,7 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
         </div>}
       </div>
       <footer className="image-studio-foot">
-        <button type="button" className="btn btn-small" onClick={onAdvancedCrop}>高级框选（原卷页面）</button>
+        {onAdvancedCrop ? <button type="button" className="btn btn-small" onClick={onAdvancedCrop}>高级框选（原卷页面）</button> : <span />}
         {tab === "reference" && <div className="image-studio-foot-actions">
           <button type="button" className="btn" disabled={cropBox.width < 2 || cropBox.height < 2} onClick={() => void useCrop()}><Crop size={13} /> 用这块作参考图</button>
           <button type="button" className="btn" disabled={busy || (cropBox.width < 2 && !referenceUrl)} onClick={() => void saveReference("question")}>{status === "saving" ? <LoaderCircle size={13} className="spin" /> : <Check size={13} />} 直接插入原图</button>

@@ -47,7 +47,7 @@ function loadQuestion(ownerId: string, questionId: string): QuestionRow | undefi
     `SELECT q.id, q.number, q.type, q.stem, q.options_json AS optionsJson, q.answer, q.analysis,
             q.document_id AS documentId, d.subject, d.grade
        FROM questions q JOIN documents d ON d.id = q.document_id
-      WHERE q.id = ? AND d.owner_id = ? AND d.source_removed_at IS NULL`,
+      WHERE q.id = ? AND d.owner_id = ?`,
   ).get(questionId, ownerId) as QuestionRow | undefined;
 }
 
@@ -352,6 +352,14 @@ export async function saveReferenceImage(ownerId: string, questionId: string, in
     id, kind: "figure", role, page: page?.page ?? 1, bbox, label,
     sourceKey: key, cropKey: key, url: fileUrl(key), generatedKind,
   };
+}
+
+export async function deleteLabeledFigureAsset(ownerId: string, questionId: string, assetId: string): Promise<boolean> {
+  await ensureDatabase();
+  const question = loadQuestion(ownerId, questionId);
+  if (!question) throw new FigureAiError("题目不存在");
+  const result = getSqlite().prepare("DELETE FROM question_assets WHERE id = ? AND question_id = ?").run(assetId, questionId);
+  return result.changes > 0;
 }
 
 export async function saveLabeledFigure(ownerId: string, questionId: string, input: {

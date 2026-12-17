@@ -23,6 +23,7 @@ import {
   History,
   House,
   ImageIcon,
+  ImagePlus,
   ListChecks,
   LoaderCircle,
   Plus,
@@ -58,6 +59,7 @@ import { MathText } from "./MathText";
 import { QuestionQuickEditDialog, type PatchedQuestionFields } from "./QuestionQuickEditDialog";
 import { QuickAddQuestionDialog } from "./QuickAddQuestionDialog";
 import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
+import { QuestionImageStudio } from "./QuestionImageStudio";
 import { useEducationScope } from "./AppShell";
 
 type BankStats = { total: number; approved: number; withAssets: number; papers: number };
@@ -211,6 +213,7 @@ export function QuestionBank({
   const [variationDiscarding, setVariationDiscarding] = useState(false);
   const [variationError, setVariationError] = useState("");
   const [editingQuestion, setEditingQuestion] = useState<QuestionWithSource | null>(null);
+  const [illustratingQuestion, setIllustratingQuestion] = useState<QuestionWithSource | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [presenterState, setPresenterState] = useState<{ title: string; questions: PresenterQuestion[]; initialIndex?: number } | null>(null);
   const [wrongBusyId, setWrongBusyId] = useState("");
@@ -990,6 +993,13 @@ export function QuestionBank({
                         aria-label="投屏讲这道题"
                         onClick={() => openPresenter([question], `第 ${question.number} 题 · 课堂讲评`)}
                       ><Presentation size={14} /></button>
+                      <button
+                        type="button"
+                        className="row-action"
+                        title="AI 描述生成插图 / 管理题图"
+                        aria-label="插图"
+                        onClick={() => setIllustratingQuestion(question)}
+                      ><ImagePlus size={14} /><span>插图</span></button>
                       {!isVariationQuestion(question) && !question.needsHumanReview
                         ? <button type="button" className="row-action" title="生成变式" aria-label="生成变式" onClick={() => openVariation(question)}><WandSparkles size={14} /><span>变式</span></button>
                         : question.needsHumanReview && <span className="source-removed">待复核</span>}
@@ -1141,6 +1151,35 @@ export function QuestionBank({
           questions={presenterState.questions}
           initialIndex={presenterState.initialIndex}
           onClose={() => setPresenterState(null)}
+        />
+      )}
+      {illustratingQuestion && (
+        <QuestionImageStudio
+          open={Boolean(illustratingQuestion)}
+          onClose={() => setIllustratingQuestion(null)}
+          question={illustratingQuestion}
+          pages={[]}
+          initialTab="ai"
+          onInsert={(asset) => {
+            const targetId = illustratingQuestion.id;
+            setQuestions((current) => current.map((item) => item.id === targetId ? { ...item, assets: [...item.assets, asset] } : item));
+            setIllustratingQuestion((current) => current ? { ...current, assets: [...current.assets, asset] } : current);
+            setExpandedIds((current) => (targetId in current ? current : { ...current, [targetId]: true }));
+            setNotice(`已为第 ${illustratingQuestion.number} 题插入${asset.role === "answer" ? "答案图" : "题目插图"}`);
+          }}
+          onDelete={async (assetId) => {
+            const targetId = illustratingQuestion.id;
+            const res = await fetch(`/api/questions/${targetId}/labeled-figure`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ action: "deleteAsset", assetId }),
+            });
+            if (res.ok) {
+              setQuestions((current) => current.map((item) => item.id === targetId ? { ...item, assets: item.assets.filter((a) => a.id !== assetId) } : item));
+              setIllustratingQuestion((current) => current ? { ...current, assets: current.assets.filter((a) => a.id !== assetId) } : current);
+              setNotice("已删除该配图");
+            }
+          }}
         />
       )}
     </div>

@@ -1321,6 +1321,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .image-studio-foot-actions .btn:disabled { opacity: .45; cursor: not-allowed; }
 .image-studio-notice { margin: 7px 0 0; }
 .figure-3d-controls { margin-top: 9px; padding: 10px 11px; border: 1px solid #dbe4ea; border-radius: 8px; background: #f8fafc; display: grid; gap: 8px; }
+.figure-description-field { display: grid; gap: 5px; margin-bottom: 10px; }
+.figure-description-field span { font-size: 11px; font-weight: 600; color: #365266; }
+.figure-description-field textarea { width: 100%; resize: vertical; min-height: 48px; padding: 7px 10px; border: 1px solid #cddae3; border-radius: 8px; font: inherit; font-size: 12px; line-height: 1.45; color: #17232c; background: #fbfdff; }
+.figure-description-field textarea:focus { outline: none; border-color: #4b9be0; box-shadow: 0 0 0 3px rgba(75, 155, 224, 0.14); background: #fff; }
 .figure-3d-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .figure-3d-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #243b4a; font-size: 11px; }
 .figure-3d-actions { display: flex; align-items: center; gap: 6px; }

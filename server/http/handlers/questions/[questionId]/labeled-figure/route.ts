@@ -1,9 +1,10 @@
 import { readJsonPayload } from "../../../../../../lib/request-payload";
 import { requestOwner } from "../../../../../../lib/server";
-import { FigureAiError, generateLabeledFigure, saveLabeledFigure, saveReferenceImage } from "../../../../../../lib/figure-ai";
+import { deleteLabeledFigureAsset, FigureAiError, generateLabeledFigure, saveLabeledFigure, saveReferenceImage } from "../../../../../../lib/figure-ai";
 
 type Payload = {
-  action?: "generate" | "save" | "saveReference";
+  action?: "generate" | "save" | "saveReference" | "deleteAsset";
+  assetId?: string;
   description?: string;
   spec?: unknown;
   role?: "question" | "answer";
@@ -44,6 +45,11 @@ export async function POST(request: Request, context: { params: Promise<{ questi
         caption: payload.value.caption,
       });
       return Response.json({ asset });
+    }
+    if (action === "deleteAsset") {
+      if (!payload.value.assetId) return Response.json({ error: "缺少图片 ID" }, { status: 400 });
+      const deleted = await deleteLabeledFigureAsset(ownerId, questionId, payload.value.assetId);
+      return Response.json({ ok: deleted });
     }
     return Response.json({ error: "不支持的图形操作" }, { status: 400 });
   } catch (error) {

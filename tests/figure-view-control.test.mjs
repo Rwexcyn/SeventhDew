@@ -162,3 +162,46 @@ test('axes 平面坐标系支持函数表达式（含未知参数兜底）、圆
   assert.match(svg, />B<\/text>/);
   assert.match(svg, />C<\/text>/);
 });
+
+test('conic 圆锥曲线支持竖轴焦点（vertical:1）与抛物线四方向开口（opening:0/1/2/3）', () => {
+  const ellipseY = normalizeFigureSpec({
+    template: 'conic',
+    variant: 'ellipse_y',
+    labels: ['F₁', 'F₂'],
+    params: { a: 4, b: 2 },
+  });
+  assert.equal(ellipseY.variant, 'ellipse');
+  assert.equal(ellipseY.params.vertical, 1);
+  const ellipseX = normalizeFigureSpec({
+    template: 'conic',
+    variant: 'ellipse',
+    labels: ['F₁', 'F₂'],
+    params: { a: 4, b: 2 },
+  });
+  assert.notEqual(renderFigureSvg(ellipseY).svg, renderFigureSvg(ellipseX).svg);
+
+  const hyperbolaY = normalizeFigureSpec({
+    template: 'conic',
+    variant: 'hyperbola',
+    labels: ['F₁', 'F₂'],
+    params: { a: 2, b: 1.5, vertical: 1, showAsymptotes: 1 },
+  });
+  assert.match(renderFigureSvg(hyperbolaY).svg, /stroke-dasharray/);
+
+  const paraUp = normalizeFigureSpec({
+    template: 'conic',
+    variant: 'parabola_up',
+    labels: ['F'],
+    params: { p: 2, showDirectrix: 1 },
+  });
+  const paraRight = normalizeFigureSpec({
+    template: 'conic',
+    variant: 'parabola',
+    labels: ['F'],
+    params: { p: 2, showDirectrix: 1 },
+  });
+  assert.equal(paraUp.variant, 'parabola');
+  assert.equal(paraUp.params.opening, 2);
+  assert.notEqual(renderFigureSvg(paraUp).svg, renderFigureSvg(paraRight).svg);
+  assert.match(renderFigureSvg(paraUp).svg, />准线<\/text>/);
+});

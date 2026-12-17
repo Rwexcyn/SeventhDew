@@ -742,6 +742,11 @@ export type FigureSegment = { from: string; to: string; dashed?: boolean };
  */
 function renderConic(spec: FigureSpec, width: number, height: number): string {
   const variant = spec.variant === "hyperbola" || spec.variant === "parabola" ? spec.variant : "ellipse";
+  const vertical = spec.params.vertical === 1;
+  // opening: 0=右(y²=2px), 1=左(y²=-2px), 2=上(x²=2py), 3=下(x²=-2py)
+  const opening = variant === "parabola"
+    ? (([0, 1, 2, 3].includes(Math.round(spec.params.opening ?? -1)) ? Math.round(spec.params.opening) : (vertical ? 2 : 0)) as 0 | 1 | 2 | 3)
+    : 0;
   const padding = 40;
   const parts: string[] = [];
 
@@ -752,52 +757,97 @@ function renderConic(spec: FigureSpec, width: number, height: number): string {
   let xLimit = 3;
   let yLimit = 3;
   let focusPoints: Sample[] = [];
+  let directrixLabelPos: Sample | null = null;
 
   if (variant === "ellipse") {
     const a = Math.max(0.5, Math.abs(spec.params.a ?? 3));
     const b = Math.max(0.5, Math.abs(spec.params.b ?? 2));
-    xLimit = a * 1.25;
-    yLimit = b * 1.35;
+    const rx = vertical ? b : a;
+    const ry = vertical ? a : b;
+    xLimit = rx * 1.25;
+    yLimit = ry * 1.35;
     const ring: Sample[] = [];
     for (let step = 0; step <= 240; step += 1) {
       const t = (step / 240) * Math.PI * 2;
-      ring.push({ x: a * Math.cos(t), y: b * Math.sin(t) });
+      ring.push({ x: rx * Math.cos(t), y: ry * Math.sin(t) });
     }
     curves.push(ring);
     const c = Math.sqrt(Math.max(0, a * a - b * b));
-    focusPoints = [{ x: -c, y: 0 }, { x: c, y: 0 }];
+    focusPoints = vertical ? [{ x: 0, y: -c }, { x: 0, y: c }] : [{ x: -c, y: 0 }, { x: c, y: 0 }];
   } else if (variant === "hyperbola") {
     const a = Math.max(0.3, Math.abs(spec.params.a ?? 2));
     const b = Math.max(0.3, Math.abs(spec.params.b ?? 1.5));
-    yLimit = Math.max(2.2, b * 2.2);
-    xLimit = a * Math.sqrt(1 + (yLimit * yLimit) / (b * b)) * 1.12;
-    for (const sign of [1, -1]) {
-      const branch: Sample[] = [];
-      for (let step = 0; step <= 160; step += 1) {
-        const y = -yLimit + (step / 160) * yLimit * 2;
-        branch.push({ x: sign * a * Math.sqrt(1 + (y * y) / (b * b)), y });
-      }
-      curves.push(branch);
-    }
-    if (spec.params.showAsymptotes === 1) {
-      const slope = b / a;
-      guides.push([{ x: -xLimit, y: -slope * xLimit }, { x: xLimit, y: slope * xLimit }]);
-      guides.push([{ x: -xLimit, y: slope * xLimit }, { x: xLimit, y: -slope * xLimit }]);
-    }
     const c = Math.sqrt(a * a + b * b);
-    focusPoints = [{ x: -c, y: 0 }, { x: c, y: 0 }];
+    if (vertical) {
+      xLimit = Math.max(2.2, b * 2.2);
+      yLimit = a * Math.sqrt(1 + (xLimit * xLimit) / (b * b)) * 1.12;
+      for (const sign of [1, -1]) {
+        const branch: Sample[] = [];
+        for (let step = 0; step <= 160; step += 1) {
+          const x = -xLimit + (step / 160) * xLimit * 2;
+          branch.push({ x, y: sign * a * Math.sqrt(1 + (x * x) / (b * b)) });
+        }
+        curves.push(branch);
+      }
+      if (spec.params.showAsymptotes === 1) {
+        const slope = a / b;
+        guides.push([{ x: -xLimit, y: -slope * xLimit }, { x: xLimit, y: slope * xLimit }]);
+        guides.push([{ x: -xLimit, y: slope * xLimit }, { x: xLimit, y: -slope * xLimit }]);
+      }
+      focusPoints = [{ x: 0, y: -c }, { x: 0, y: c }];
+    } else {
+      yLimit = Math.max(2.2, b * 2.2);
+      xLimit = a * Math.sqrt(1 + (yLimit * yLimit) / (b * b)) * 1.12;
+      for (const sign of [1, -1]) {
+        const branch: Sample[] = [];
+        for (let step = 0; step <= 160; step += 1) {
+          const y = -yLimit + (step / 160) * yLimit * 2;
+          branch.push({ x: sign * a * Math.sqrt(1 + (y * y) / (b * b)), y });
+        }
+        curves.push(branch);
+      }
+      if (spec.params.showAsymptotes === 1) {
+        const slope = b / a;
+        guides.push([{ x: -xLimit, y: -slope * xLimit }, { x: xLimit, y: slope * xLimit }]);
+        guides.push([{ x: -xLimit, y: slope * xLimit }, { x: xLimit, y: -slope * xLimit }]);
+      }
+      focusPoints = [{ x: -c, y: 0 }, { x: c, y: 0 }];
+    }
   } else {
     const pm = Math.max(0.3, Math.abs(spec.params.p ?? 2));
-    xLimit = Math.max(2.2, pm * 2.2);
-    yLimit = Math.sqrt(2 * pm * xLimit) * 1.15;
-    const arc: Sample[] = [];
-    for (let step = 0; step <= 160; step += 1) {
-      const y = -yLimit + (step / 160) * yLimit * 2;
-      arc.push({ x: (y * y) / (2 * pm), y });
+    if (opening === 2 || opening === 3) {
+      const sign = opening === 2 ? 1 : -1;
+      yLimit = Math.max(2.2, pm * 2.2);
+      xLimit = Math.sqrt(2 * pm * yLimit) * 1.15;
+      const arc: Sample[] = [];
+      for (let step = 0; step <= 160; step += 1) {
+        const x = -xLimit + (step / 160) * xLimit * 2;
+        arc.push({ x, y: (sign * x * x) / (2 * pm) });
+      }
+      curves.push(arc);
+      focusPoints = [{ x: 0, y: (sign * pm) / 2 }];
+      if (spec.params.showDirectrix === 1) {
+        const dy = (-sign * pm) / 2;
+        guides.push([{ x: -xLimit, y: dy }, { x: xLimit, y: dy }]);
+        directrixLabelPos = { x: xLimit * 0.78, y: dy };
+      }
+    } else {
+      const sign = opening === 1 ? -1 : 1;
+      xLimit = Math.max(2.2, pm * 2.2);
+      yLimit = Math.sqrt(2 * pm * xLimit) * 1.15;
+      const arc: Sample[] = [];
+      for (let step = 0; step <= 160; step += 1) {
+        const y = -yLimit + (step / 160) * yLimit * 2;
+        arc.push({ x: (sign * y * y) / (2 * pm), y });
+      }
+      curves.push(arc);
+      focusPoints = [{ x: (sign * pm) / 2, y: 0 }];
+      if (spec.params.showDirectrix === 1) {
+        const dx = (-sign * pm) / 2;
+        guides.push([{ x: dx, y: -yLimit }, { x: dx, y: yLimit }]);
+        directrixLabelPos = { x: dx, y: yLimit * 0.85 };
+      }
     }
-    curves.push(arc);
-    focusPoints = [{ x: pm / 2, y: 0 }];
-    if (spec.params.showDirectrix === 1) guides.push([{ x: -pm / 2, y: -yLimit }, { x: -pm / 2, y: yLimit }]);
   }
 
   // 题目里的点可能超出曲线范围，把它们一并纳入视野，避免画到框外
@@ -832,9 +882,10 @@ function renderConic(spec: FigureSpec, width: number, height: number): string {
     const path = run.map((sample, step) => `${step === 0 ? "M" : "L"}${toX(sample.x).toFixed(1)} ${toY(sample.y).toFixed(1)}`).join(" ");
     parts.push(`<path d="${path}" fill="none" stroke="${HIDDEN}" stroke-width="1.3" stroke-dasharray="6 5" stroke-linecap="round" />`);
   }
-  if (variant === "parabola" && spec.params.showDirectrix === 1) {
-    const x = toX(-Math.abs(spec.params.p ?? 2) / 2);
-    parts.push(`<text x="${(x + 6).toFixed(1)}" y="${(padding + 4).toFixed(1)}" font-family="${FONT}" font-size="12" fill="${HIDDEN}">准线</text>`);
+  if (variant === "parabola" && spec.params.showDirectrix === 1 && directrixLabelPos) {
+    const lx = toX(directrixLabelPos.x) + (opening === 2 || opening === 3 ? 0 : 6);
+    const ly = toY(directrixLabelPos.y) + (opening === 2 || opening === 3 ? -6 : 0);
+    parts.push(`<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-family="${FONT}" font-size="12" fill="${HIDDEN}">准线</text>`);
   }
 
   // 点的解析表：焦点用 F1/F2，原点用 O，其余是题目给的点
@@ -1771,11 +1822,19 @@ export function normalizeFigureSpec(raw: unknown): FigureSpec | null {
       };
     }).filter((item): item is FigureCurve => item !== null)
     : undefined;
+  let normalizedVariant = typeof value.variant === "string" ? value.variant.slice(0, 20) : undefined;
+  if (template === "conic" && normalizedVariant) {
+    if (normalizedVariant === "ellipse_y") { normalizedVariant = "ellipse"; params.vertical = 1; }
+    else if (normalizedVariant === "hyperbola_y") { normalizedVariant = "hyperbola"; params.vertical = 1; }
+    else if (normalizedVariant === "parabola_left") { normalizedVariant = "parabola"; params.opening = 1; }
+    else if (normalizedVariant === "parabola_up") { normalizedVariant = "parabola"; params.opening = 2; }
+    else if (normalizedVariant === "parabola_down") { normalizedVariant = "parabola"; params.opening = 3; }
+  }
   return {
     template,
     labels,
     params,
-    variant: typeof value.variant === "string" ? value.variant.slice(0, 20) : undefined,
+    variant: normalizedVariant,
     points: Array.isArray(value.points)
       ? value.points.slice(0, 12).map((point, index) => {
         const entry = point as unknown as FigurePoint;
@@ -1830,6 +1889,6 @@ export function figureTemplateCatalog() {
     "axes 平面直角坐标系与函数图象/圆/直线：params{xMin,xMax,yMin,yMax}，labels 留空；curves 放函数曲线或圆，函数写 {kind:'function', expr:'sin(1.5*x + 0.5)', xMin:-2.5, xMax:2.5}（支持 sin/cos/tan/exp/ln/log/sqrt/abs/pi/e/^，含未知参数 ω/φ/a/k 时必须结合原图代具体数值，切勿留空或写裸字母），圆写 {kind:'circle', cx:0, cy:0, r:2}；points 放图上标注的点 [{id:'A',x:-0.8,y:0},{id:'B',x:0.4,y:0.9},{id:'C',x:1.6,y:0.5}]；segments 放点间连线或虚线 [{from:'A',to:'C',dashed:false}]",
     "solid 旋转体/台体：variant 取 cylinder(圆柱)/cone(圆锥)/frustum(圆台)/sphere(球)/prismfrustum(棱台)；params{r:下底半径, r2:上底半径(仅圆台/棱台), h:高, showInsphere:1 画内接球}",
     "polyhedron 任意多面体/楔形/非标准棱柱（底面平行四边形 + 顶边 PQ、ABCDPQ 等多顶点立体，或任何套不进长方体/棱锥/旋转体的立体；不要硬套 pyramid/cuboid/solid）：spacePoints 列出全部顶点 [{id:'A',x:数值,y:数值,z:数值,label:'A'},...]（标签取 label，缺省用 id）；spaceSegments 列出全部棱 [{from:[x,y,z],to:[x,y,z],hidden:true/false,auxiliary:true/false}]；坐标约定 x 向右、y 向纸面后方、z 向上、底面 z=0。被遮挡的棱 hidden:true（深色虚线；showHidden:false 时不画）；题目给出的辅助线（如 MD、高、垂线）hidden:true 且 auxiliary:true（略浅虚线，始终保留）；可见棱不写 hidden。from/to 也可直接写顶点 id（如 from:'A',to:'B'）。labels/params 对 polyhedron 不需要，图注用 caption",
-    "conic 圆锥曲线：variant 取 ellipse/hyperbola/parabola；椭圆与双曲线用 params{a,b}（a 半长轴、b 半短轴），抛物线用 params{p}；可选 params{showFoci:1/0, showAsymptotes:1/0, showDirectrix:1/0}；labels 前两个是焦点（如 F₁,F₂）。图上有额外点（P、Q）时用 points:[{id:P,x:数值,y:数值}]，坐标取图中坐标系里的真实值；点之间的连线用 segments:[{from:P,to:F1}]。注意：segments 里焦点一律写 F1（左）、F2（右），不要写 F 或 F′——F 只是图上显示的名字，由 labels 决定；虚线加 dashed:true",
+    "conic 圆锥曲线：variant 取 ellipse/hyperbola/parabola；椭圆与双曲线用 params{a,b}（a 半长轴/实半轴、b 半短轴/虚半轴，焦点在 y 轴时加 vertical:1），抛物线用 params{p}（默认开口向右 y²=2px；opening:1 开口向左 y²=-2px，opening:2 开口向上 x²=2py，opening:3 开口向下 x²=-2py）；可选 params{showFoci:1/0, showAsymptotes:1/0, showDirectrix:1/0}；labels 前两个是焦点（如 F₁,F₂）。图上有额外点（P、Q）时用 points:[{id:P,x:数值,y:数值}]，坐标取图中坐标系里的真实值；点之间的连线用 segments:[{from:P,to:F1}]。注意：segments 里焦点一律写 F1、F2，虚线加 dashed:true",
   ].join("\n");
 }

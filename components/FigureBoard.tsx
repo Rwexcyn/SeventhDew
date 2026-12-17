@@ -87,31 +87,47 @@ export const FigureBoard = forwardRef<FigureBoardHandle, Props>(function FigureB
 
         // 曲线本体（只作参照，不参与拖动）
         let curveObj: any = null;
+        const conicVertical = spec.params.vertical === 1;
+        const conicOpening = variant === "parabola"
+          ? ([0, 1, 2, 3].includes(Math.round(spec.params.opening ?? -1)) ? Math.round(spec.params.opening) : (conicVertical ? 2 : 0))
+          : 0;
         if (spec.template === "conic") {
           const conicBound = Math.max(Math.abs(boundingbox[0]), Math.abs(boundingbox[2]));
           if (variant === "ellipse") {
+            const rx = conicVertical ? b : a;
+            const ry = conicVertical ? a : b;
             curveObj = board.create("curve", [
-              (t: number) => a * Math.cos(t),
-              (t: number) => b * Math.sin(t),
+              (t: number) => rx * Math.cos(t),
+              (t: number) => ry * Math.sin(t),
               0,
               Math.PI * 2,
             ], { strokeColor: "#154d6d", strokeWidth: 2, fixed: true, highlight: false });
           } else if (variant === "hyperbola") {
             for (const sign of [1, -1]) {
-              board.create("curve", [
-                (t: number) => sign * a * Math.cosh(t),
-                (t: number) => b * Math.sinh(t),
-                -2.2,
-                2.2,
-              ], { strokeColor: "#154d6d", strokeWidth: 2, fixed: true, highlight: false });
+              const obj = board.create("curve", conicVertical
+                ? [(t: number) => b * Math.sinh(t), (t: number) => sign * a * Math.cosh(t), -2.2, 2.2]
+                : [(t: number) => sign * a * Math.cosh(t), (t: number) => b * Math.sinh(t), -2.2, 2.2],
+              { strokeColor: "#154d6d", strokeWidth: 2, fixed: true, highlight: false });
+              if (!curveObj) curveObj = obj;
+            }
+            if (spec.params.showAsymptotes === 1) {
+              const slope = conicVertical ? a / b : b / a;
+              board.create("line", [[0, 0], [1, slope]], { strokeColor: "#8b96a0", strokeWidth: 1.3, dash: 2, fixed: true, highlight: false });
+              board.create("line", [[0, 0], [1, -slope]], { strokeColor: "#8b96a0", strokeWidth: 1.3, dash: 2, fixed: true, highlight: false });
             }
           } else {
-            curveObj = board.create("curve", [
-              (t: number) => (t * t) / (2 * pm),
-              (t: number) => t,
-              -conicBound,
-              conicBound,
-            ], { strokeColor: "#154d6d", strokeWidth: 2, fixed: true, highlight: false });
+            const sign = conicOpening === 1 || conicOpening === 3 ? -1 : 1;
+            const verticalPara = conicOpening === 2 || conicOpening === 3;
+            curveObj = board.create("curve", verticalPara
+              ? [(t: number) => t, (t: number) => (sign * t * t) / (2 * pm), -conicBound, conicBound]
+              : [(t: number) => (sign * t * t) / (2 * pm), (t: number) => t, -conicBound, conicBound],
+            { strokeColor: "#154d6d", strokeWidth: 2, fixed: true, highlight: false });
+            if (spec.params.showDirectrix === 1) {
+              const d = (-sign * pm) / 2;
+              board.create("line", verticalPara ? [[-conicBound, d], [conicBound, d]] : [[d, -conicBound], [d, conicBound]], {
+                strokeColor: "#8b96a0", strokeWidth: 1.3, dash: 2, fixed: true, highlight: false,
+              });
+            }
           }
         } else if (spec.template === "axes") {
           const xMin = spec.params.xMin ?? -3;
@@ -145,13 +161,19 @@ export const FigureBoard = forwardRef<FigureBoardHandle, Props>(function FigureB
         // 焦点
         const focusMap = new Map<string, any>();
         if (spec.template === "conic" && spec.params.showFoci !== 0) {
-          const foci = variant === "ellipse"
-            ? [Math.sqrt(Math.max(0, a * a - b * b)), -Math.sqrt(Math.max(0, a * a - b * b))]
-            : variant === "hyperbola"
-              ? [Math.sqrt(a * a + b * b), -Math.sqrt(a * a + b * b)]
-              : [pm / 2];
-          foci.forEach((x, index) => {
-            const point = board.create("point", [x, 0], {
+          let fociCoords: Array<[number, number]> = [];
+          if (variant === "ellipse") {
+            const c = Math.sqrt(Math.max(0, a * a - b * b));
+            fociCoords = conicVertical ? [[0, -c], [0, c]] : [[-c, 0], [c, 0]];
+          } else if (variant === "hyperbola") {
+            const c = Math.sqrt(a * a + b * b);
+            fociCoords = conicVertical ? [[0, -c], [0, c]] : [[-c, 0], [c, 0]];
+          } else {
+            const sign = conicOpening === 1 || conicOpening === 3 ? -1 : 1;
+            fociCoords = conicOpening === 2 || conicOpening === 3 ? [[0, (sign * pm) / 2]] : [[(sign * pm) / 2, 0]];
+          }
+          fociCoords.forEach(([fx, fy], index) => {
+            const point = board.create("point", [fx, fy], {
               fixed: true, size: 3, name: spec.labels[index] ?? (index === 0 ? "F₁" : "F₂"),
               label: { offset: [-12, 12], fontSize: 13 },
             });
@@ -182,7 +204,7 @@ export const FigureBoard = forwardRef<FigureBoardHandle, Props>(function FigureB
 
         for (const entry of spec.points ?? []) {
           const options = { size: 4, name: entry.label || entry.id, color: "#154d6d", label: { offset: [10, 12], fontSize: 14 } };
-          const onCurve = spec.template === "conic" && curveObj && isOnCurve(variant, a, b, pm, entry.x, entry.y);
+          const onCurve = spec.template === "conic" && curveObj && isOnCurve(variant, a, b, pm, entry.x, entry.y, conicVertical, conicOpening);
           // glider 是 JSXGraph 的"曲线上的点"：拖它只会沿曲线滑动，不会被拖离
           const element = onCurve
             ? board.create("glider", [entry.x, entry.y, curveObj], options)
@@ -277,10 +299,21 @@ function resolve(name: string, points: Map<string, any>, foci: Map<string, any>,
   return null;
 }
 
-function isOnCurve(variant: string, a: number, b: number, pm: number, x: number, y: number) {
-  if (variant === "ellipse") return Math.abs((x * x) / (a * a) + (y * y) / (b * b) - 1) < 0.08;
-  if (variant === "hyperbola") return Math.abs((x * x) / (a * a) - (y * y) / (b * b) - 1) < 0.12;
-  return Math.abs(y * y - 2 * pm * x) < 0.4;
+function isOnCurve(variant: string, a: number, b: number, pm: number, x: number, y: number, vertical = false, opening = 0) {
+  if (variant === "ellipse") {
+    const rx = vertical ? b : a;
+    const ry = vertical ? a : b;
+    return Math.abs((x * x) / (rx * rx) + (y * y) / (ry * ry) - 1) < 0.08;
+  }
+  if (variant === "hyperbola") {
+    return vertical
+      ? Math.abs((y * y) / (a * a) - (x * x) / (b * b) - 1) < 0.12
+      : Math.abs((x * x) / (a * a) - (y * y) / (b * b) - 1) < 0.12;
+  }
+  const sign = opening === 1 || opening === 3 ? -1 : 1;
+  return opening === 2 || opening === 3
+    ? Math.abs(x * x - sign * 2 * pm * y) < 0.4
+    : Math.abs(y * y - sign * 2 * pm * x) < 0.4;
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
