@@ -6,6 +6,7 @@
 
 **把散落在 PDF、Word 试卷和照片里的题目，变成可检索、可复用、可导出原生公式 Word 试卷的个人题库。**
 
+[![Live Demo](https://img.shields.io/badge/%E2%9C%A8_%E5%9C%A8%E7%BA%BF%E4%BA%A4%E4%BA%92%E4%BD%93%E9%AA%8C-rwexcyn.github.io%2FTeacherDB-4b9be0?style=flat-square)](https://rwexcyn.github.io/TeacherDB/)
 [![Release](https://img.shields.io/badge/version-v0.2--sky--blue-4b9be0?style=flat-square)](docs/features.md)
 [![Node](https://img.shields.io/badge/Node.js-22%2B-3b82c4?style=flat-square&logo=node.js&logoColor=white)](#环境要求)
 [![Local-First](https://img.shields.io/badge/Local--First-SQLite-2c6ba3?style=flat-square)](#数据与安全)
@@ -14,12 +15,14 @@
 
 [![拣题 · 晴空蓝增强版](docs/images/fork-cover.png)](docs/images/fork-cover.png)
 
-[快速开始](#快速开始) · [v0.2 重磅更新](#v02-重磅更新) · [实卷演示](#真实使用场景) · [在线体验 teacherdb.cn](#在线体验最新功能与交流群) · [完整功能清单](docs/features.md)
+[✨ 在线交互体验](https://rwexcyn.github.io/TeacherDB/) · [快速开始](#快速开始) · [v0.2 重磅更新](#v02-重磅更新) · [实卷演示](#真实使用场景) · [原版在线体验 teacherdb.cn](#在线体验最新功能与交流群) · [完整功能清单](docs/features.md)
 
 </div>
 
 > **关于本仓库（Fork 增强版说明）**
 > 本仓库基于原作者项目 **[robbinpanda/TeacherDB](https://github.com/robbinpanda/TeacherDB)** 进行 Fork 与个人二次增强，完整保留上游提交历史与原作者署名。版权与授权遵循上游原仓库规定。
+>
+> 👉 **免安装在线逛界面**：直接打开 **[晴空蓝在线交互体验站（GitHub Pages）](https://rwexcyn.github.io/TeacherDB/)**，内置精选高中数学样题，可实时切换「清透 / 护眼 / 夜间」主题、体验按套工作台模拟无损对齐、轻量编辑、AI 变式采用、课堂投屏讲题与 A4 组卷预览（纯前端演示，零 API 消耗）。
 >
 > **本 Fork 主要新增与优化内容：**
 > - **晴空淡蓝视觉与护眼主题**：全新清透淡蓝界面层（`app/ui-refresh.css`、`app/theme-blue.css`）与 macOS 桌面应用图标，兼容护眼与深色模式，优化工作台 KPI 卡片、试卷库状态胶囊、错题本空状态与个人/学校模式切换提示。

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>拣题 · 晴空蓝增强版 | 在线交互体验站</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="demo-banner">
+    <div class="demo-banner-left">
+      <span class="demo-pill-badge">LIVE DEMO</span>
+      <span>拣题 · 晴空蓝增强版在线交互体验（纯前端演示，内置原创高中数学样题，不消耗 API 额度）</span>
+    </div>
+    <div class="demo-banner-links">
+      <a href="https://github.com/Rwexcyn/TeacherDB" target="_blank" rel="noopener">GitHub 源码</a>
+      <a href="https://github.com/robbinpanda/TeacherDB" target="_blank" rel="noopener">上游原作</a>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="./favicon.svg" alt="拣题图标" />
+        <div>
+          <div class="brand-name">拣题</div>
+          <div class="brand-sub">晴空蓝增强版 · 演示</div>
+        </div>
+      </div>
+
+      <div class="scope-box">
+        <div>
+          <div class="scope-label">教学范围</div>
+          <div class="scope-value">高中 · 数学</div>
+        </div>
+        <span class="scope-tag">演示库</span>
+      </div>
+
+      <div>
+        <div class="nav-section-title">教学工作</div>
+        <nav class="nav-list">
+          <button class="nav-item" data-view="workbench">
+            <span class="nav-left"><span>🏠</span><span>工作台</span></span>
+            <span class="nav-count" id="nav-count-workbench">5</span>
+          </button>
+          <button class="nav-item active" data-view="bank">
+            <span class="nav-left"><span>📚</span><span>我的题库</span></span>
+            <span class="nav-count" id="nav-count-bank">10</span>
+          </button>
+          <button class="nav-item" data-view="papers">
+            <span class="nav-left"><span>🗂</span><span>试卷库</span></span>
+            <span class="nav-count" id="nav-count-papers">7</span>
+          </button>
+          <button class="nav-item" data-view="builder">
+            <span class="nav-left"><span>📝</span><span>智能组卷</span></span>
+            <span class="nav-count" id="nav-count-builder">4</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-spacer"></div>
+
+      <div>
+        <div class="nav-section-title">界面外观（实时切换）</div>
+        <div class="theme-switcher">
+          <button class="theme-btn active" data-theme="light">☀ 清透</button>
+          <button class="theme-btn" data-theme="eyecare">📖 护眼</button>
+          <button class="theme-btn" data-theme="dark">🌙 夜间</button>
+        </div>
+      </div>
+
+      <div class="sidebar-foot">
+        <span>Sky Blue Edition</span>
+        <span>v0.2 Fork</span>
+      </div>
+    </aside>
+
+    <main class="main" id="main-view"></main>
+  </div>
+
+  <!-- 轻量编辑弹窗 -->
+  <div class="modal-backdrop" id="edit-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">✎ 题库内直接轻量编辑</div>
+        <button class="btn btn-sm" data-close-modal>关闭</button>
+      </div>
+      <div class="modal-field">
+        <label>题干（支持 LaTeX 行内公式 <code>$...$</code>）</label>
+        <textarea id="edit-stem" rows="4"></textarea>
+      </div>
+      <div class="modal-field">
+        <label>参考答案</label>
+        <input id="edit-answer" />
+      </div>
+      <div class="modal-field">
+        <label>难度分层</label>
+        <select id="edit-diff">
+          <option value="基础">基础</option>
+          <option value="中档">中档</option>
+          <option value="拔高">拔高</option>
+          <option value="压轴">压轴</option>
+        </select>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-close-modal>取消</button>
+        <button class="btn btn-primary" id="btn-save-edit">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI 变式演示弹窗 -->
+  <div class="modal-backdrop" id="var-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">✨ 可控变式生成（演示）</div>
+        <button class="btn btn-sm" data-close-modal>关闭</button>
+      </div>
+      <div id="var-preview-box"></div>
+      <div class="modal-foot">
+        <button class="btn" data-close-modal>放弃</button>
+        <button class="btn btn-primary" id="btn-adopt-var">✓ 采用并加入题库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 随手录单题弹窗 -->
+  <div class="modal-backdrop" id="add-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">＋ 随手录单题</div>
+        <button class="btn btn-sm" data-close-modal>关闭</button>
+      </div>
+      <div class="modal-field">
+        <label>题干内容（支持输入 LaTeX，例如 <code>$\int_0^1 x^2\,dx$</code>）</label>
+        <textarea id="add-stem" rows="3" placeholder="例如：已知函数 $f(x)=\ln x - x$，求 $f(x)$ 的最大值。"></textarea>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+        <div class="modal-field">
+          <label>题型</label>
+          <select id="add-type">
+            <option>单选题</option>
+            <option>多选题</option>
+            <option>填空题</option>
+            <option selected>解答题</option>
+          </select>
+        </div>
+        <div class="modal-field">
+          <label>难度</label>
+          <select id="add-diff">
+            <option>基础</option>
+            <option selected>中档</option>
+            <option>拔高</option>
+            <option>压轴</option>
+          </select>
+        </div>
+        <div class="modal-field">
+          <label>知识点</label>
+          <select id="add-kp">
+            <option>函数与导数</option>
+            <option>三角函数</option>
+            <option>立体几何</option>
+            <option>数列</option>
+            <option>圆锥曲线</option>
+            <option>平面向量</option>
+            <option>概率与统计</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-field">
+        <label>参考答案</label>
+        <input id="add-answer" placeholder="例如：$-1$" />
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-close-modal>取消</button>
+        <button class="btn btn-primary" id="btn-save-add">加入演示题库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 课堂投屏讲题全屏模式 -->
+  <div class="present-overlay" id="present-overlay">
+    <div class="present-top">
+      <div style="font-weight:700;" id="present-progress">课堂投屏讲题</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm" id="btn-present-smaller">A-</button>
+        <button class="btn btn-sm" id="btn-present-larger">A+</button>
+        <button class="btn btn-sm" id="btn-present-theme">🌙 黑板护眼模式</button>
+        <button class="btn btn-sm btn-primary" id="btn-present-sol">显示答案解析</button>
+        <button class="btn btn-sm" id="btn-present-prev">← 上一题</button>
+        <button class="btn btn-sm" id="btn-present-next">下一题 →</button>
+        <button class="btn btn-sm" id="btn-present-close">退出投屏</button>
+      </div>
+    </div>
+    <div class="present-body" id="present-body"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" onload="window.__katexReady=true;document.dispatchEvent(new Event('katex-ready'));"></script>
+  <script defer src="./data.js"></script>
+  <script defer src="./app.js"></script>
+  <script>
+    document.addEventListener("katex-ready", () => {
+      if (typeof window.renderMathInElement === "function") {
+        window.renderMathInElement(document.getElementById("main-view"), {
+          delimiters: [
+            { left: "$$", right: "$$", display: true },
+            { left: "$", right: "$", display: false },
+          ],
+          throwOnError: false,
+        });
+      }
+    });
+  </script>
+</body>
+</html>
