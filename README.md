@@ -6,14 +6,13 @@
 
 **把散落在 PDF、Word 试卷和照片里的题目，变成可检索、可复用、可导出原生公式 Word 试卷的个人题库。**
 
-[![Release](https://img.shields.io/badge/version-v0.2-2d6a4f?style=flat-square)](docs/features.md)
-[![Node](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)](#环境要求)
-[![Local-First](https://img.shields.io/badge/Local--First-SQLite-1d4e3b?style=flat-square)](#数据与安全)
-[![Online](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-teacherdb.cn-0f766e?style=flat-square)](https://teacherdb.cn)
+[![Release](https://img.shields.io/badge/version-v0.2--sky--blue-4b9be0?style=flat-square)](docs/features.md)
+[![Node](https://img.shields.io/badge/Node.js-22%2B-3b82c4?style=flat-square&logo=node.js&logoColor=white)](#环境要求)
+[![Local-First](https://img.shields.io/badge/Local--First-SQLite-2c6ba3?style=flat-square)](#数据与安全)
+[![Upstream](https://img.shields.io/badge/Forked_from-robbinpanda%2FTeacherDB-5b9bd5?style=flat-square&logo=github)](https://github.com/robbinpanda/TeacherDB)
+[![Online](https://img.shields.io/badge/%E5%8E%9F%E7%89%88%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-teacherdb.cn-0f766e?style=flat-square)](https://teacherdb.cn)
 
-<!-- Pin public image URLs to a commit. GitHub renders these through Camo, avoiding direct raw.githubusercontent.com requests. Keep the repository links for the originals. -->
-
-[![拣题：教师题库助手](https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@3ab7a8f59b875744959f69fca3068dd9e17daf12/public/og-cover.png)](public/og-cover.png)
+[![拣题 · 晴空蓝增强版](docs/images/fork-cover.png)](docs/images/fork-cover.png)
 
 [快速开始](#快速开始) · [v0.2 重磅更新](#v02-重磅更新) · [实卷演示](#真实使用场景) · [在线体验 teacherdb.cn](#在线体验最新功能与交流群) · [完整功能清单](docs/features.md)
 
@@ -87,22 +86,27 @@
 
 以下截图均来自实测运行：选取上海高三数学 5 套区级模考 + 5 套校级练习（[试卷来源](https://github.com/robbinpanda/Math-Papers-For-GaoKao)），通过 OpenCode Go 的 `deepseek-v4.1-flash` 一次性识别 **99 页、210 道题**。
 
-### 1. 批量导入试卷，统一掌控识别与审核进度
-选择学段、学科与模型后批量拖入 PDF / Word / 照片，实时查看处理进度、审核进度与一键出周测入口。
+### 1. 按套工作台：统一掌控识别与审核进度
+选择学段、学科与模型后批量拖入 PDF / Word / 照片，按「套」一目了然查看识别进度、审核进度、差 ≤3 题快速收尾与一键出周测入口。
 
-[![工作台：批量导入试卷并查看识别与审核进度](https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@6ec7e22512a540336b9bbe77fc3a5cfa063dcc54/docs/images/workspace.png)](docs/images/workspace.png)
+[![工作台：晴空淡蓝按套工作台，实时查看识别与审核进度](docs/images/fork-workspace.png)](docs/images/fork-workspace.png)
 
-### 2. 紧凑题库列表，高效筛题、辨重与选题
-每行集中展示题型、来源、原题号、知识点、用题记录与题干，右侧一键变式、展开解析、编辑或加入选题篮。
+### 2. 我的题库：清爽筛题、难度分层、随手录题与一键投屏
+左侧知识点树搭配顶部题型/难度/年级筛选，题卡展示原生 LaTeX 公式、知识点与来源标签，支持随手录单题、轻量直接编辑、生成变式与课堂投屏讲题。
 
-[![我的题库：紧凑列表展示实卷题干、来源及右侧选题操作](https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@6ec7e22512a540336b9bbe77fc3a5cfa063dcc54/docs/images/question-bank.png)](docs/images/question-bank.png)
+[![我的题库：晴空淡蓝题库列表，支持难度筛选、变式与直接编辑](docs/images/fork-bank.png)](docs/images/fork-bank.png)
 
-### 3. 实时预览 A4 成卷，一键导出可编辑 Word / PDF
+### 3. 试卷库：彩色状态胶囊与按套归档管理
+集中管理上传原卷套与个人组卷作品，直观呈现已入库/待审核状态胶囊、原卷套文件数与快速重建原卷入口。
+
+[![试卷库：彩色状态胶囊与原卷套管理](docs/images/fork-papers.png)](docs/images/fork-papers.png)
+
+### 4. 实时预览 A4 成卷，一键导出可编辑 Word / PDF
 左侧调整模板、题序与分值并查看题型/知识点分布，右侧所见即所得预览，顶部切换 `Word` / `PDF` 分别下载学生卷与解析答案。
 
 [![组卷：调整模板、题目顺序并实时预览 A4 试卷](https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@6ec7e22512a540336b9bbe77fc3a5cfa063dcc54/docs/images/paper-builder.png)](docs/images/paper-builder.png)
 
-### 4. 模型 Token 与成本一目了然
+### 5. 模型 Token 与成本一目了然
 按月追踪各模型输入、缓存命中、输出 Token 与处理页次，配置单价后自动估算每页成本。
 
 [![模型用量：按月份和模型统计 Token 与估算费用](https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@6ec7e22512a540336b9bbe77fc3a5cfa063dcc54/docs/images/model-usage.png)](docs/images/model-usage.png)
