@@ -15,6 +15,7 @@ export async function GET(request: Request) {
   const year = Number(url.searchParams.get("year")) || undefined;
   const result = await searchApprovedQuestions(requestOwner(request), {
     excludeRecentDays: Number(url.searchParams.get("excludeRecentDays")) || undefined,
+    hasNote: url.searchParams.get("hasNote") === "1",
     sourceKind: url.searchParams.get("sourceKind") ?? undefined,
     query: url.searchParams.get("q") ?? undefined,
     type: url.searchParams.get("type") ?? undefined,

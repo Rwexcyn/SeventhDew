@@ -19,6 +19,7 @@ export type PatchedQuestionFields = {
   answer: string;
   analysis: string;
   difficulty: QuestionDifficulty | null;
+  teacherNote?: string;
   tags: string[];
 };
 
@@ -60,6 +61,7 @@ export function QuestionQuickEditDialog({
   );
   const [answer, setAnswer] = useState(question.answer);
   const [analysis, setAnalysis] = useState(question.analysis);
+  const [teacherNote, setTeacherNote] = useState(question.teacherNote ?? "");
   const [tags, setTags] = useState<string[]>(question.tags);
   const [catalogTags, setCatalogTags] = useState<string[]>(() =>
     Array.from(new Set([...question.tags, ...availableTags])),
@@ -175,6 +177,7 @@ export function QuestionQuickEditDialog({
           options: normalizedOptions,
           answer,
           analysis,
+          teacherNote,
           tags,
         }),
       });
@@ -350,6 +353,17 @@ export function QuestionQuickEditDialog({
               <div><MathText text={analysis} /></div>
             </div>
           )}
+
+          <label className="bank-edit-field bank-edit-teacher-note">
+            <span>教学私房批注（仅老师可见：易错点、秒杀口诀、预计讲解时长等）</span>
+            <textarea
+              rows={2}
+              value={teacherNote}
+              maxLength={4000}
+              onChange={(event) => setTeacherNote(event.target.value)}
+              placeholder="例：学生易漏讨论 a=0；第(2)问可用特殊值验证；课堂讲透约 8 分钟"
+            />
+          </label>
 
           <div className="bank-edit-tags-block">
             <div className="bank-edit-block-head">

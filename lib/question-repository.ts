@@ -8,7 +8,7 @@ function parseFigureVector(value?: string | null) {
 
 import { isWordDocument } from "./word-mime";
 import { loadWordSummary } from "./word-report";
-import { questionUsage, recentUseClause } from "./question-usage";
+import { questionUsageDetails, recentUseClause } from "./question-usage";
 import { searchGroups, type SearchVocabularyEntry } from "./search-terms";
 import { documentScopeSql, documentStageSql, type EducationScope } from "./education-scope";
 import "server-only";
@@ -48,6 +48,8 @@ type QuestionRow = {
   aiReviewJson: string | null;
   confidence: number;
   difficulty: string | null;
+  teacherNote: string | null;
+  wrongGroup: string | null;
   markedWrong: number | null;
   folderId: string | null;
   parentQuestionId: string | null;
@@ -109,7 +111,7 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
   if (!rows.length) return [];
   const sqlite = getSqlite();
   const ids = rows.map((row) => row.id);
-  const usage = ownerId ? questionUsage(sqlite, ownerId, ids) : undefined;
+  const usage = ownerId ? questionUsageDetails(sqlite, ownerId, ids) : undefined;
   const assets = sqlite.prepare(
     `SELECT a.id, a.question_id AS questionId, a.kind, a.role, a.label, a.source_key AS sourceKey,
             a.crop_key AS cropKey, a.bbox_json AS bboxJson, a.vector_json AS vectorJson, a.generated_kind AS generatedKind, p.page_number AS pageNumber,
@@ -168,9 +170,13 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
       bbox: legacyBox,
       regions: questionRegions,
       assets: questionAssets,
-      lastUsed: usage?.get(row.id) ?? null,
+      lastUsed: usage?.get(row.id)?.lastUsed ?? null,
+      usageCount: usage?.get(row.id)?.count ?? 0,
+      usageHistory: usage?.get(row.id)?.history ?? [],
       tags: tagRows.filter((tag) => tag.questionId === row.id).map((tag) => tag.name),
       difficulty: (row.difficulty === "easy" || row.difficulty === "medium" || row.difficulty === "hard" || row.difficulty === "challenge" ? row.difficulty : null) as QuestionDifficulty | null,
+      teacherNote: row.teacherNote ?? "",
+      wrongGroup: row.wrongGroup ?? "",
       markedWrong: Boolean(row.markedWrong),
       folderId: row.folderId,
       parentQuestionId: row.parentQuestionId,
@@ -214,7 +220,7 @@ const questionSelect = `
   SELECT q.id, q.document_id AS documentId, q.number, q.type, q.stem,
          q.options_json AS optionsJson, q.answer, q.analysis, q.page_number AS pageNumber,
          q.bbox_json AS bboxJson, q.status, q.needs_human_review AS needsHumanReview, q.confidence,
-         q.difficulty, q.marked_wrong AS markedWrong,
+         q.difficulty, COALESCE(q.teacher_note, '') AS teacherNote, COALESCE(q.wrong_group, '') AS wrongGroup, q.marked_wrong AS markedWrong,
          q.missing_images_json AS missingImagesJson,
          q.extraction_issues_json AS extractionIssuesJson,
          q.ai_review_json AS aiReviewJson,
@@ -353,7 +359,7 @@ export async function getApprovedQuestions(ownerId: string, ids?: string[], scop
     `${questionSelect} WHERE d.owner_id = ? AND q.status = 'approved'${filter.sql}${idClause}
       ORDER BY d.created_at DESC, q.page_number, CAST(q.number AS INTEGER), q.number LIMIT 2000`,
   ).all(...params) as QuestionRow[];
-  const hydrated = await hydrateQuestions(rows);
+  const hydrated = await hydrateQuestions(rows, ownerId);
   if (!ids?.length) return hydrated;
   const order = new Map(ids.map((id, index) => [id, index]));
   return hydrated.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
@@ -361,6 +367,7 @@ export async function getApprovedQuestions(ownerId: string, ids?: string[], scop
 
 export type QuestionSearchOptions = {
   excludeRecentDays?: number;
+  hasNote?: boolean;
   sourceKind?: string;
   query?: string;
   type?: string;
@@ -417,7 +424,10 @@ export async function searchApprovedQuestions(ownerId: string, options: Question
     clauses.push("EXISTS (SELECT 1 FROM question_tags sqt JOIN tags st ON st.id = sqt.tag_id WHERE sqt.question_id = q.id AND st.name = ?)");
     params.push(options.tag);
   }
-  const recent = recentUseClause(options.excludeRecentDays, ownerId);
+  if (options.hasNote) {
+    clauses.push("TRIM(COALESCE(q.teacher_note, '')) <> ''");
+  }
+  const recent = recentUseClause(options.excludeRecentDays, ownerId, Date.now(), sqlite);
   if (recent.sql) { clauses.push(recent.sql); params.push(...recent.params); }
   const query = options.query?.trim();
   if (query) {
@@ -427,7 +437,7 @@ export async function searchApprovedQuestions(ownerId: string, options: Question
     const pattern = "spelling.value ->> 'pattern'";
     const matches = (fields: string[]) => fields.map(field => `${field} LIKE ${pattern} ESCAPE '\\'`).join(" OR ");
     const documentFields = matches(["d.name", "d.source_school", "d.source_exam_type"]);
-    const questionFields = matches(["q.stem", "q.answer", "q.analysis", "d.subject", "d.grade", "d.source_region", "d.source_textbook", "CAST(d.source_year AS TEXT)"]);
+    const questionFields = matches(["q.stem", "q.answer", "q.analysis", "COALESCE(q.teacher_note, '')", "d.subject", "d.grade", "d.source_region", "d.source_textbook", "CAST(d.source_year AS TEXT)"]);
     const tagMatches = matches(["t.name"]);
     // The whole input is one alternative search. Each group in the split search
     // must match, but any spelling in that group is enough. Binding one JSON
@@ -620,7 +630,7 @@ export async function getPaperData(paperId: string, ownerId: string): Promise<Sa
     `${questionSelect} JOIN paper_items pi ON pi.question_id = q.id
       WHERE pi.paper_id = ? AND d.owner_id = ? ORDER BY pi.position`,
   ).all(paperId, ownerId) as QuestionRow[];
-  const questions = await hydrateQuestions(rows);
+  const questions = await hydrateQuestions(rows, ownerId);
   return {
     id: paper.id,
     title: paper.title,

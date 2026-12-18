@@ -912,6 +912,49 @@ function initialize() {
         sqlite.prepare("DELETE FROM tag_catalog WHERE name = '概率统计'").run();
       },
     },
+    {
+      version: 27,
+      name: "teacher-workbench-extensions",
+      checksum: "teacher-workbench-extensions-v1",
+      // 1) 老师专属私房教学批注（teacher_note）与错题本分层/学生分组（wrong_group）；
+      // 2) 课堂投屏讲评使用履历（question_presentations），并入防撞题查询；
+      // 3) 试卷考后高频错题登记（paper_wrong_marks），同时支持组卷作品与已上传试卷。
+      up: sqlite => {
+        const qCols = sqlite.prepare("PRAGMA table_info(questions)").all() as Array<{ name: string }>;
+        if (!qCols.some((column) => column.name === "teacher_note")) {
+          sqlite.exec("ALTER TABLE questions ADD COLUMN teacher_note TEXT NOT NULL DEFAULT '';");
+        }
+        if (!qCols.some((column) => column.name === "wrong_group")) {
+          sqlite.exec("ALTER TABLE questions ADD COLUMN wrong_group TEXT NOT NULL DEFAULT '';");
+        }
+        sqlite.exec(`
+          CREATE TABLE IF NOT EXISTS question_presentations (
+            id TEXT PRIMARY KEY NOT NULL,
+            owner_id TEXT NOT NULL DEFAULT 'local-demo',
+            question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+            title TEXT NOT NULL DEFAULT '',
+            class_name TEXT,
+            presented_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS question_presentations_owner_q_idx
+            ON question_presentations(owner_id, question_id, presented_at);
+
+          CREATE TABLE IF NOT EXISTS paper_wrong_marks (
+            owner_id TEXT NOT NULL DEFAULT 'local-demo',
+            source_id TEXT NOT NULL,
+            source_kind TEXT NOT NULL DEFAULT 'assembled',
+            question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+            wrong_count INTEGER NOT NULL DEFAULT 1,
+            total_count INTEGER NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (owner_id, source_id, question_id)
+          );
+          CREATE INDEX IF NOT EXISTS paper_wrong_marks_source_idx
+            ON paper_wrong_marks(owner_id, source_id, wrong_count DESC);
+        `);
+      },
+    },
   ]);
   initialized = true;
 }

@@ -4,7 +4,7 @@ import { useUndoDelete } from "./UndoDelete";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { CalendarPlus, ChevronRight, FilePlus2, FileText, Files, Folder, FolderPlus, Inbox, MoreHorizontal, Pencil, Plus, Search, Sparkles, Trash2, TriangleAlert } from "lucide-react";
+import { CalendarPlus, ChevronRight, ClipboardList, FilePlus2, FileText, Files, Folder, FolderPlus, Inbox, MoreHorizontal, Pencil, Plus, Search, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { isEducationStage, stageLabel } from "../lib/education-taxonomy";
 import { gradeMismatch } from "../lib/grade-from-filename";
 import { paperDisplayFileName, paperDisplaySubtitle, paperDisplayTitle, paperSearchText } from "../lib/paper-display";
@@ -12,6 +12,7 @@ import type { PaperFolderRecord, PaperLibraryFile, PaperLibraryRecord } from "..
 import { SelectionCheckbox } from "./SelectionCheckbox";
 import { useTeacherMode } from "./AppShell";
 import { GenerateAnalysisButton, RecognizeSetButton } from "./paper-library/SetAiActions";
+import { PostExamReviewDialog } from "./PostExamReviewDialog";
 
 type RenameTarget = { kind: "folder" | "paper" | "uploaded"; id: string; name: string } | null;
 type SortMode = "updated" | "name" | "questions";
@@ -78,6 +79,7 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
   const [yearFilter, setYearFilter] = useState("");
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reviewPaperTarget, setReviewPaperTarget] = useState<{ sourceId: string; sourceKind: "assembled" | "uploaded"; title: string } | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   // 展开显示套内「原卷 / 解析」文件；refresh 或切页返回后仍按 id 保持展开
@@ -651,6 +653,18 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
                 <td><span className={`asset-status asset-pill ${/已入库|已完成/.test(status) ? "good" : /删除|异常|失败|缺少/.test(status) ? "bad" : /待审核|识别中/.test(status) ? "warn" : /空白/.test(status) ? "muted" : "info"}`}><i aria-hidden="true" />{status}</span></td>
                 <td><time dateTime={paper.updatedAt}>{formatTime(paper.updatedAt)}</time></td>
                 <td><div className="asset-row-actions">{previewUrl ? <Link href={uploaded ? previewUrl : editUrl!}>{uploaded ? "查看重建原卷" : "继续编辑"}</Link> : <span>缺少原卷</span>}
+                  {paper.questionCount > 0 && (!uploaded || Boolean(paper.primaryDocumentId)) && (
+                    <button
+                      type="button"
+                      className="paper-post-exam-trigger"
+                      title="考后高频错题登记、投屏讲评与一键生成二次过关卷"
+                      onClick={() => setReviewPaperTarget({
+                        sourceId: uploaded ? paper.primaryDocumentId! : paper.id,
+                        sourceKind: uploaded ? "uploaded" : "assembled",
+                        title: displayTitle,
+                      })}
+                    ><ClipboardList size={13} /> 考后讲评</button>
+                  )}
                   <details className="asset-menu" open={openMenu === menuKey} onToggle={event => menuToggle(menuKey, event.currentTarget)}><summary aria-label={`${displayTitle} 操作`}><MoreHorizontal size={18} /></summary><div>
                     {uploaded
                       ? <>{paper.originalUrl && <a href={paper.originalUrl} download>导出原卷文件</a>}{paper.sourceRemoved
@@ -692,6 +706,14 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
           })}
         </tbody></table></div>
         {!visiblePapers.length && <div className="paper-library-empty"><FileText size={28} /><h2>{normalizedSearch ? "没有匹配的试卷" : !allPapersView ? "当前文件夹没有此类试卷" : kind === "uploaded" ? "还没有上传原卷" : kind === "assembled" ? "还没有组卷作品" : "还没有试卷资产"}</h2><p>{normalizedSearch ? "试试其他名称，或清空搜索条件。" : "上传原卷后可识别入库；从题库选题组卷并保存后，可在这里继续编辑。"}</p>{normalizedSearch ? <button className="btn" onClick={() => setSearch("")}>清空搜索</button> : <Link href={kind === "uploaded" ? "/?import=1" : "/papers/new"} className="btn">{kind === "uploaded" ? "上传原卷" : "新建组卷"}</Link>}</div>}
+        {reviewPaperTarget && (
+          <PostExamReviewDialog
+            sourceId={reviewPaperTarget.sourceId}
+            sourceKind={reviewPaperTarget.sourceKind}
+            paperTitle={reviewPaperTarget.title}
+            onClose={() => setReviewPaperTarget(null)}
+          />
+        )}
 
       </main>
     </div>

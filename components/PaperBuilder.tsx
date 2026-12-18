@@ -1,14 +1,14 @@
 "use client";
 
 import { TeachingDraft } from "./TeachingDraft";
-import { teachingDistribution } from "../lib/teaching-draft";
+import { analyzePaperBlueprint } from "../lib/paper-blueprint";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Download, Eye, GripVertical, ImageIcon, LayoutTemplate, ListPlus, LoaderCircle, Plus, Presentation, Save, Settings2, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Clock, Code2, Download, Eye, GripVertical, History, ImageIcon, LayoutTemplate, ListPlus, LoaderCircle, Plus, Presentation, Save, Settings2, StickyNote, Table2, Trash2, X } from "lucide-react";
 import type { QuestionWithSource } from "../lib/types";
 import { stageFromGrade, stageLabel } from "../lib/education-taxonomy";
-import { defaultAssetLayout, paperStyleFromTemplate, paperStyleToLatex, sectionsFromTemplate, type PaperAssetLayout, type PaperSection, type PaperSettings, type PaperStyleConfig, type PaperTemplate } from "../lib/paper-templates";
+import { defaultAssetLayout, defaultHandoutConfig, paperStyleFromTemplate, paperStyleToLatex, sectionsFromTemplate, type PaperAssetLayout, type PaperHandoutConfig, type PaperSection, type PaperSettings, type PaperStyleConfig, type PaperTemplate } from "../lib/paper-templates";
 import { typeLabels } from "../lib/question-labels";
 import { resolveInitialPaperQuestions } from "../lib/paper-draft";
 import { validatePaperSubtitle } from "../lib/paper-display";
@@ -58,6 +58,8 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const [title, setTitle] = useState(initialPaper?.title ?? `${stageLabel(paperStage)}${paperSubject}练习卷`);
   const [subtitle, setSubtitle] = useState(initialPaper?.subtitle ?? "建议用时 90 分钟");
   const [showAnswers, setShowAnswers] = useState(initialPaper?.settings.showAnswers ?? false);
+  const [layoutMode, setLayoutMode] = useState<"exam" | "handout">(initialPaper?.settings.layoutMode ?? (templateId === "preset-handout" ? "handout" : "exam"));
+  const [handout, setHandout] = useState<PaperHandoutConfig>(() => ({ ...defaultHandoutConfig, ...(initialPaper?.settings.handout ?? {}) }));
   const [notice, setNotice] = useState(initialPaper?.settings.notice ?? initialTemplate.config.notice);
   const [infoFields, setInfoFields] = useState(initialPaper?.settings.infoFields ?? initialTemplate.config.infoFields);
   const [compact, setCompact] = useState(initialPaper?.settings.compact ?? initialTemplate.config.compact);
@@ -68,7 +70,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const [assetLayouts, setAssetLayouts] = useState<Record<string, PaperAssetLayout>>(initialPaper?.settings.assetLayouts ?? {});
   const [paperId] = useState(() => initialPaper?.id ?? crypto.randomUUID());
   const [saveState, setSaveState] = useState<"idle" | "dirty" | "saving" | "saved" | "error">(initialPaper ? "saved" : initialQuestions.length ? "dirty" : "idle");
-  const [downloading, setDownloading] = useState<"paper" | "answers" | null>(null);
+  const [downloading, setDownloading] = useState<"paper" | "answers" | "pptx-sky" | "pptx-chalkboard" | null>(null);
   const [pdfError, setPdfError] = useState("");
   // Teachers who work in Word keep getting Word; the server render always starts from PDF.
   const downloadFormat = useSyncExternalStore(subscribeDownloadFormat, storedDownloadFormat, () => "pdf" as const);
@@ -77,13 +79,14 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const [templateMessage, setTemplateMessage] = useState("");
   const ids = useMemo(() => orderedIds(sections), [sections]);
   const selected = useMemo(() => ids.map((id) => questions.find((question) => question.id === id)).filter(Boolean) as QuestionWithSource[], [ids, questions]);
-  const settings: PaperSettings = useMemo(() => ({ templateId, subject: paperSubject, stage: paperStage, showAnswers, answerSpaces, assetLayouts, sections, notice, infoFields, compact, style: paperStyle }), [answerSpaces, assetLayouts, compact, infoFields, notice, paperStage, paperStyle, paperSubject, sections, showAnswers, templateId]);
+  const settings: PaperSettings = useMemo(() => ({ templateId, subject: paperSubject, stage: paperStage, showAnswers, layoutMode, handout, answerSpaces, assetLayouts, sections, notice, infoFields, compact, style: paperStyle }), [answerSpaces, assetLayouts, compact, handout, infoFields, layoutMode, notice, paperStage, paperStyle, paperSubject, sections, showAnswers, templateId]);
   const draftFingerprint = useMemo(() => JSON.stringify({ title, subtitle, ids, settings }), [ids, settings, subtitle, title]);
   const savedFingerprint = useRef<string | null>(initialPaper ? draftFingerprint : null);
   const currentFingerprint = useRef(draftFingerprint);
   const saveInFlight = useRef(false);
-  const distribution = teachingDistribution(selected);
-  const typeCount = new Set(selected.map((question) => question.type)).size;
+  const blueprint = useMemo(() => analyzePaperBlueprint(selected, sections, { currentPaperId: paperId }), [paperId, sections, selected]);
+  const [blueprintTableOpen, setBlueprintTableOpen] = useState(false);
+  const typeCount = blueprint.types.length;
   const subtitleError = validatePaperSubtitle(subtitle);
 
   useEffect(() => {
@@ -145,6 +148,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
     const template = templates.find((item) => item.id === id);
     if (!template) return;
     setTemplateId(id); setNotice(template.config.notice); setInfoFields(template.config.infoFields); setCompact(template.config.compact); setPaperStyle(paperStyleFromTemplate(template));
+    setLayoutMode(id === "preset-handout" ? "handout" : "exam");
     setSections(sectionsFromTemplate(template, selected));
   }
 
@@ -262,6 +266,34 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
     await downloadPaper(true);
   }
 
+  async function downloadPptx(theme: "sky" | "chalkboard") {
+    if (saveState !== "saved") {
+      setPdfError("请先保存试卷，再导出 PPT 讲题课件");
+      return;
+    }
+    setDownloading(theme === "chalkboard" ? "pptx-chalkboard" : "pptx-sky");
+    setPdfError("");
+    setDownloadNote("");
+    try {
+      const response = await fetch(`/api/papers/${encodeURIComponent(paperId)}/pptx?theme=${theme}&answers=1`);
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(result.error ?? "PPT 课件生成失败");
+      }
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = `${title.replace(/[\\/:*?"<>|]/g, "_") || "讲题课件"}-${theme === "chalkboard" ? "黑板课件" : "晴空课件"}.pptx`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setDownloadNote("PPT 讲题课件已导出（含演讲者备注与高清公式图）");
+    } catch (error) {
+      setPdfError(error instanceof Error ? error.message : "PPT 课件生成失败");
+    } finally {
+      setDownloading(null);
+    }
+  }
+
   const [presenterOpen, setPresenterOpen] = useState(false);
 
   function chooseDownloadFormat(format: "pdf" | "docx") {
@@ -280,12 +312,33 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
               <input type="checkbox" checked={showAnswers} onChange={(event) => setShowAnswers(event.target.checked)} />
               <span>{showAnswers ? "已配上解析" : "配上解析"}</span>
             </label>
-            <button type="button" className="btn btn-small" disabled={!selected.length} onClick={() => setPresenterOpen(true)} title="课堂全屏投屏讲评本卷"><Presentation size={14} /> 投屏讲评</button><button type="button" className="btn btn-small" onClick={() => setShowAnswers(!showAnswers)}><Eye size={14} /> {showAnswers ? "隐藏解析" : "解析预览"}</button><select className="paper-download-format" aria-label="下载格式" value={downloadFormat} disabled={Boolean(downloading)} onChange={(event) => chooseDownloadFormat(event.target.value === "docx" ? "docx" : "pdf")}><option value="pdf">PDF</option><option value="docx">Word</option></select><button type="button" className="btn btn-dark btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(false)}>{downloading === "paper" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "paper" ? "生成中…" : "学生卷"}</button><button type="button" className="btn btn-small answer-download" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(true)} title="下载带答案与解析的教师版">{downloading === "answers" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "answers" ? "生成中…" : "教师解析版"}</button><button type="button" className="btn btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadBothVersions()} title="连续下载学生卷与教师解析版">双版连下</button></div>
+            <button type="button" className="btn btn-small" disabled={!selected.length} onClick={() => setPresenterOpen(true)} title="课堂全屏投屏讲评本卷"><Presentation size={14} /> 投屏讲评</button><details className="paper-pptx-menu"><summary className="btn btn-small" aria-disabled={Boolean(downloading) || saveState !== "saved"}>{downloading === "pptx-sky" || downloading === "pptx-chalkboard" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} 导出 PPT</summary><div><button type="button" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPptx("sky")}>晴空蓝白板课件 (.pptx)</button><button type="button" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPptx("chalkboard")}>护眼黑板课件 (.pptx)</button><small>一页一题 + 独立解析页，私房批注写入演讲者备注</small></div></details><button type="button" className="btn btn-small" onClick={() => setShowAnswers(!showAnswers)}><Eye size={14} /> {showAnswers ? "隐藏解析" : "解析预览"}</button><select className="paper-download-format" aria-label="下载格式" value={downloadFormat} disabled={Boolean(downloading)} onChange={(event) => chooseDownloadFormat(event.target.value === "docx" ? "docx" : "pdf")}><option value="pdf">PDF</option><option value="docx">Word</option></select><button type="button" className="btn btn-dark btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(false)}>{downloading === "paper" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "paper" ? "生成中…" : "学生卷"}</button><button type="button" className="btn btn-small answer-download" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadPaper(true)} title="下载带答案与解析的教师版">{downloading === "answers" ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} {downloading === "answers" ? "生成中…" : "教师解析版"}</button><button type="button" className="btn btn-small" disabled={Boolean(downloading) || saveState !== "saved"} onClick={() => void downloadBothVersions()} title="连续下载学生卷与教师解析版">双版连下</button></div>
       </header>
       <div className="paper-workspace">
         <aside className="paper-settings no-print">
           <div className="section-title"><div><h2>试卷模板与版式</h2><p>板块、分值、题图均可调整</p></div><Settings2 size={17} /></div>
           <label className="edit-field"><span>套用模板</span><select value={templateId} onChange={(event) => applyTemplate(event.target.value)}>{availableTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}{template.isPreset ? " · 预制" : " · 我的"}</option>)}</select></label>
+          <div className="paper-layout-mode-switch" role="group" aria-label="文档模式">
+            <button type="button" className={layoutMode === "exam" ? "active" : ""} onClick={() => setLayoutMode("exam")}>标准试卷</button>
+            <button type="button" className={layoutMode === "handout" ? "active" : ""} onClick={() => setLayoutMode("handout")}>专题学案 / 讲义</button>
+          </div>
+          {layoutMode === "handout" && (
+            <section className="paper-handout-box" aria-label="专题学案设置">
+              <label className="edit-field">
+                <span>卷首核心知识与二级结论（选填，导出 Word 自动成框）</span>
+                <textarea
+                  rows={3}
+                  maxLength={4000}
+                  value={handout.knowledgeSummary}
+                  onChange={(event) => setHandout((cur) => ({ ...cur, knowledgeSummary: event.target.value }))}
+                  placeholder="例：1. 椭圆焦点弦长公式；2. 定点定值问题“先猜后证”三步法"
+                />
+              </label>
+              <label className="handout-check"><input type="checkbox" checked={handout.groupVariations} onChange={(event) => setHandout((cur) => ({ ...cur, groupVariations: event.target.checked }))} /> <span>母题与 AI 变式自动捆绑成【例题 + 变式】</span></label>
+              <label className="handout-check"><input type="checkbox" checked={handout.includeTeacherNotes} onChange={(event) => setHandout((cur) => ({ ...cur, includeTeacherNotes: event.target.checked }))} /> <span>教师解析版附带「教学私房批注」框</span></label>
+              <label className="handout-check"><input type="checkbox" checked={handout.includeBlueprint} onChange={(event) => setHandout((cur) => ({ ...cur, includeBlueprint: event.target.checked }))} /> <span>教师解析版末尾附「试卷双向细目表」</span></label>
+            </section>
+          )}
           <label className="edit-field"><span>试卷标题</span><input value={title} onChange={(event) => setTitle(event.target.value)} /></label>
           <label className="edit-field"><span>副标题</span><input value={subtitle} aria-invalid={Boolean(subtitleError)} aria-describedby={subtitleError ? "paper-subtitle-error" : undefined} onChange={(event) => { const next = event.target.value; setSubtitle(next); setPdfError(""); }} /></label>
           {subtitleError && <p id="paper-subtitle-error" role="alert" className="form-error">{subtitleError}</p>}
@@ -398,7 +451,67 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
             setTitle(draftTitle); setSubtitle("建议用时 40 分钟");
           }} />}
           {draftNotice && <p role="status" className="draft-notice">{draftNotice}</p>}
-          {selected.length > 0 && <section className="paper-distribution" aria-label="试卷分布"><h3>试卷分布</h3>{Object.entries(distribution).map(([kind, values]) => <div key={kind}><strong>{{ types: "题型", knowledge: "知识点" }[kind]}</strong>{Object.keys(values).length ? Object.entries(values).filter(([, n]) => n > 0).map(([label, n]) => <div className="distribution-row" key={label}><span>{label}</span><meter min={0} max={selected.length} value={n} /><small>{n} 题</small></div>) : <p>尚未标注</p>}</div>)}</section>}
+          {selected.length > 0 && (
+            <section className="paper-distribution paper-blueprint-card" aria-label="试卷体检与双向细目表">
+              <div className="blueprint-head">
+                <div>
+                  <h3>试卷体检 · 双向细目表</h3>
+                  <small>实时把关分值、难度梯度与防撞题</small>
+                </div>
+                <button type="button" className="text-button" onClick={() => setBlueprintTableOpen((v) => !v)}>
+                  <Table2 size={13} /> {blueprintTableOpen ? "收明细" : "细目表"}
+                </button>
+              </div>
+              <div className="blueprint-kpis">
+                <div><span>总分</span><strong>{blueprint.totalScore || "--"}</strong></div>
+                <div><span><Clock size={11} /> 预估</span><strong>{blueprint.estimatedMinutes} 分</strong></div>
+                <div><span>基础:中:拔高</span><strong>{blueprint.difficulty.tierPercents.basic}:{blueprint.difficulty.tierPercents.middle}:{blueprint.difficulty.tierPercents.advanced}</strong></div>
+              </div>
+              <div className="blueprint-diff-bar" title={`基础 ${blueprint.difficulty.easy} / 中档 ${blueprint.difficulty.medium} / 拔高 ${blueprint.difficulty.hard + blueprint.difficulty.challenge} / 未标 ${blueprint.difficulty.unmarked}`}>
+                {blueprint.difficulty.tierPercents.basic > 0 && <i className="diff-seg-basic" style={{ width: `${blueprint.difficulty.tierPercents.basic}%` }} />}
+                {blueprint.difficulty.tierPercents.middle > 0 && <i className="diff-seg-middle" style={{ width: `${blueprint.difficulty.tierPercents.middle}%` }} />}
+                {blueprint.difficulty.tierPercents.advanced > 0 && <i className="diff-seg-advanced" style={{ width: `${blueprint.difficulty.tierPercents.advanced}%` }} />}
+              </div>
+              <div className="blueprint-alerts">
+                {blueprint.alerts.map((alert, idx) => (
+                  <p key={idx} className={`blueprint-alert is-${alert.level}`}>
+                    {alert.level === "warn" ? <AlertTriangle size={12} /> : <Check size={12} />}
+                    <span>{alert.text}</span>
+                  </p>
+                ))}
+              </div>
+              {blueprint.knowledge.length > 0 && (
+                <div className="blueprint-knowledge">
+                  <strong>知识点分值占比</strong>
+                  {blueprint.knowledge.slice(0, 6).map((item) => (
+                    <div className="distribution-row" key={item.tag}>
+                      <span>{item.tag}</span>
+                      <meter min={0} max={100} value={item.percent} />
+                      <small>{item.count}题 · {item.percent}%</small>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {blueprintTableOpen && (
+                <div className="blueprint-table-wrap">
+                  <table className="blueprint-table">
+                    <thead><tr><th>题号</th><th>题型</th><th>知识点</th><th>难度</th><th>分值</th></tr></thead>
+                    <tbody>
+                      {blueprint.rows.map((row) => (
+                        <tr key={row.questionId} className={row.recentlyUsedLabel ? "is-recent" : ""}>
+                          <td>{row.number}</td>
+                          <td>{row.typeLabel}</td>
+                          <td title={row.tags.join("、")}>{row.tags[0] || "未标注"}</td>
+                          <td>{row.difficultyLabel}</td>
+                          <td>{row.score || "-"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
           <div className="paper-summary"><div><span>题目</span><strong>{selected.length}</strong></div><div><span>题型</span><strong>{typeCount}</strong></div><div><span>板块</span><strong>{sections.length}</strong></div></div>
           {selected.length > 0 && <div className="smart-fill"><ListPlus size={17} /><div><strong>按当前范围补齐</strong><p>只从 {stageLabel(paperStage)}{paperSubject}题库补题，默认补到 12 道。</p></div><button type="button" onClick={smartFill} disabled={ids.length >= 12 || ids.length >= inScope.length}>补齐</button></div>}
           {templateMessage && <p className="form-note">{templateMessage}</p>}{pdfError && pdfError !== subtitleError && <p className="form-error">{pdfError}</p>}{downloadNote && <p className="form-note">{downloadNote}</p>}
@@ -408,7 +521,8 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
               const question = questions.find((item) => item.id === id); if (!question) return null; const questionNumber = ++rowNumber;
               const adjustable = question.type === "answer" || question.assets.some(asset => asset.role === "question");
               const open = openRowId === question.id;
-              return <div className="paper-order-item" key={question.id}><div className="paper-order-main"><GripVertical size={14} /><span>{questionNumber}</span><p><strong>{typeLabels[question.type]}</strong><small>{question.tags[0] || "未标注知识点"}</small>{adjustable && <button type="button" className="paper-adjust-toggle" aria-expanded={open} onClick={() => setOpenRowId(open ? "" : question.id)}>{open ? "收起调整" : "调整留白与题图"}</button>}</p><select aria-label={`第 ${questionNumber} 题板块`} value={section.id} onChange={(event) => moveToSection(question.id, event.target.value)}>{sections.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select><button type="button" onClick={() => move(section.id, index, -1)}><ArrowUp size={12} /></button><button type="button" onClick={() => move(section.id, index, 1)}><ArrowDown size={12} /></button><button type="button" onClick={() => setSections((items) => items.map((item) => ({ ...item, questionIds: item.questionIds.filter((itemId) => itemId !== question.id) })))}><Trash2 size={12} /></button></div>
+              const blueprintRow = blueprint.rows.find((row) => row.questionId === question.id);
+              return <div className="paper-order-item" key={question.id}><div className="paper-order-main"><GripVertical size={14} /><span>{questionNumber}</span><p><strong>{typeLabels[question.type]}</strong><small>{question.tags[0] || "未标注知识点"}</small>{blueprintRow?.recentlyUsedLabel && <em className="paper-recent-warn" title={blueprintRow.recentlyUsedLabel}><History size={11} /> 近期用过</em>}{question.teacherNote?.trim() && <em className="paper-note-chip" title={question.teacherNote}><StickyNote size={11} /> 批注</em>}{adjustable && <button type="button" className="paper-adjust-toggle" aria-expanded={open} onClick={() => setOpenRowId(open ? "" : question.id)}>{open ? "收起调整" : "调整留白与题图"}</button>}</p><select aria-label={`第 ${questionNumber} 题板块`} value={section.id} onChange={(event) => moveToSection(question.id, event.target.value)}>{sections.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select><button type="button" onClick={() => move(section.id, index, -1)}><ArrowUp size={12} /></button><button type="button" onClick={() => move(section.id, index, 1)}><ArrowDown size={12} /></button><button type="button" onClick={() => setSections((items) => items.map((item) => ({ ...item, questionIds: item.questionIds.filter((itemId) => itemId !== question.id) })))}><Trash2 size={12} /></button></div>
                 {open && question.type === "answer" && <label className="paper-space-control"><span>最少留白</span><input aria-label={`第 ${index + 1} 题最少留白`} type="range" min="0" max="600" step="10" value={answerSpaces[question.id] ?? 0} onChange={(event) => setAnswerSpaces((items) => ({ ...items, [question.id]: Number(event.target.value) }))} /><i>{answerSpaces[question.id] ? `${answerSpaces[question.id]}px` : "自动 · 至少半页作答"}</i></label>}
                 {open && question.assets.filter((asset) => asset.role === "question").map((asset) => { const layout = assetLayouts[asset.id] ?? defaultAssetLayout(questionNumber); return <div className="paper-image-controls" key={asset.id}><span><ImageIcon size={12} /> {layout.caption}</span><label>缩放 <input type="range" min="40" max="200" value={layout.scale} onChange={(event) => patchAsset(asset.id, { scale: Number(event.target.value) }, questionNumber)} /><i>{layout.scale}%</i></label><label>水平 <input type="range" min="-240" max="240" value={layout.x} onChange={(event) => patchAsset(asset.id, { x: Number(event.target.value) }, questionNumber)} /></label><label>垂直 <input type="range" min="-160" max="160" value={layout.y} onChange={(event) => patchAsset(asset.id, { y: Number(event.target.value) }, questionNumber)} /></label><input aria-label="题图说明" value={layout.caption} onChange={(event) => patchAsset(asset.id, { caption: event.target.value }, questionNumber)} /><select value={layout.placement} onChange={(event) => patchAsset(asset.id, { placement: event.target.value as PaperAssetLayout["placement"] }, questionNumber)}><option value="after-stem">题干后</option><option value="before-answer">选项后</option></select></div>; })}
               </div>;
@@ -429,6 +543,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
             options: q.options,
             answer: q.answer,
             analysis: q.analysis,
+            teacherNote: q.teacherNote,
             difficulty: q.difficulty,
             tags: q.tags,
             sourceLabel: q.source.documentName,

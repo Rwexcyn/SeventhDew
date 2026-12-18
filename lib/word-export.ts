@@ -10,11 +10,12 @@
  */
 import {
   AlignmentType, BorderStyle, Document, Footer, ImageRun, ImportedXmlComponent, Packer, PageNumber, PageOrientation,
-  Paragraph, SectionType, Tab, TabStopType, TextRun, type ISectionOptions, type ParagraphChild,
+  Paragraph, SectionType, ShadingType, Tab, Table, TableCell, TableRow, TabStopType, TextRun, WidthType, type ISectionOptions, type ParagraphChild,
 } from "docx";
 import { analysisImageParts } from "./analysis-images.ts";
 import { repairDisplayText, scanMathText, splitMathBlanks, splitOutsideBlanks, unescapeTextLiterals, wrapBareLatex } from "./math-format.ts";
-import { questionStemHasAnswerBlank, scoreForQuestion, type PaperSettings, type PaperStyleConfig } from "./paper-templates.ts";
+import { analyzePaperBlueprint } from "./paper-blueprint.ts";
+import { defaultHandoutConfig, questionStemHasAnswerBlank, scoreForQuestion, type PaperSettings, type PaperStyleConfig } from "./paper-templates.ts";
 import type { QuestionAsset, QuestionWithSource } from "./types.ts";
 import { latexToOmml, type XmlNode } from "./word-math.ts";
 
@@ -222,7 +223,29 @@ export async function buildPaperDocx(input: WordExportInput): Promise<WordExport
     })));
   }
 
-  const body: Paragraph[] = [];
+  const body: Array<Paragraph | Table> = [];
+  const isHandout = settings.layoutMode === "handout";
+  const handout = { ...defaultHandoutConfig, ...(settings.handout ?? {}) };
+
+  // 学案模式：卷首可选「核心知识与二级结论」知识框
+  if (isHandout && handout.knowledgeSummary.trim()) {
+    const edge = { style: BorderStyle.SINGLE, size: 6, color: "4B9BE0", space: 6 };
+    const lines = handout.knowledgeSummary.trim().split("\n").filter((line) => line.trim());
+    header.push(new Paragraph({
+      border: { top: edge, left: edge, right: edge },
+      shading: { type: ShadingType.CLEAR, fill: "EDF6FE" },
+      spacing: { before: mm(3), after: mm(1) },
+      children: [new TextRun({ text: "【核心知识与方法提炼】", bold: true, color: "1E5F9E" })],
+    }));
+    lines.forEach((line, idx) => {
+      header.push(new Paragraph({
+        border: { left: edge, right: edge, ...(idx === lines.length - 1 ? { bottom: edge } : {}) },
+        shading: { type: ShadingType.CLEAR, fill: "F7FBFF" },
+        spacing: { after: idx === lines.length - 1 ? mm(4) : 0 },
+        children: [new TextRun({ text: line })],
+      }));
+    });
+  }
   const figure = (asset: QuestionAsset, number: string, answer: boolean, layoutNumber: number) => {
     const image = input.images.get(asset.id);
     if (!image) { if (!missingImages.includes(number)) missingImages.push(number); return null; }
@@ -252,10 +275,38 @@ export async function buildPaperDocx(input: WordExportInput): Promise<WordExport
     }));
   };
 
+  // 学案模式下若开启「母题与变式捆绑」，把同一份卷里挂在某母题下的 AI 变式紧跟在母题后呈现
+  const variationsByParent = new Map<string, QuestionWithSource[]>();
+  const pairedVariationIds = new Set<string>();
+  if (isHandout && handout.groupVariations) {
+    const presentIds = new Set(input.questions.map((q) => q.id));
+    for (const q of input.questions) {
+      if (q.parentQuestionId && presentIds.has(q.parentQuestionId) && q.parentQuestionId !== q.id) {
+        const list = variationsByParent.get(q.parentQuestionId) ?? [];
+        list.push(q);
+        variationsByParent.set(q.parentQuestionId, list);
+        pairedVariationIds.add(q.id);
+      }
+    }
+  }
+
   let globalIndex = 0;
+  let exampleIndex = 0;
   for (const section of settings.sections) {
-    const sectionQuestions = section.questionIds.map(id => questionMap.get(id)).filter(Boolean) as QuestionWithSource[];
-    if (!sectionQuestions.length) continue;
+    const baseQuestions = section.questionIds
+      .map(id => questionMap.get(id))
+      .filter((q): q is QuestionWithSource => q != null && !pairedVariationIds.has(q.id));
+    const sectionEntries: Array<{ question: QuestionWithSource; sectionIndex: number; role: "normal" | "example" | "variation"; variationSubIndex?: number }> = [];
+    baseQuestions.forEach((question, sectionIndex) => {
+      sectionEntries.push({ question, sectionIndex, role: isHandout ? "example" : "normal" });
+      const children = variationsByParent.get(question.id);
+      if (children?.length) {
+        children.forEach((child, vIdx) => {
+          sectionEntries.push({ question: child, sectionIndex, role: "variation", variationSubIndex: vIdx + 1 });
+        });
+      }
+    });
+    if (!sectionEntries.length) continue;
     body.push(new Paragraph({
       keepNext: true,
       spacing: { before: body.length ? mm(style.sectionGap) : 0, after: mm(style.sectionHeadingGap) },
@@ -265,17 +316,23 @@ export async function buildPaperDocx(input: WordExportInput): Promise<WordExport
         ...(section.scoreDetail ? [new TextRun({ text: `\u2002${section.scoreDetail}`, size: halfPoints(style.bodySize) })] : []),
       ],
     }));
-    sectionQuestions.forEach((question, sectionIndex) => {
+    sectionEntries.forEach(({ question, sectionIndex, role, variationSubIndex }) => {
       const questionNumber = ++globalIndex;
+      if (role === "example") exampleIndex += 1;
       const number = String(questionNumber);
       const report: Report = { formulas: 0, unconverted: false, bodySize: style.bodySize };
-      const score = scoreForQuestion(section, sectionIndex);
+      const score = role === "variation" ? 0 : scoreForQuestion(section, sectionIndex);
       const start = body.length;
       const suffix: ParagraphChild[] = [];
       if (question.type === "fill" && !questionStemHasAnswerBlank(question.stem)) suffix.push(new TextRun({ text: BLANK_TEXT, underline: {} }));
       if (score > 0 && style.scoreStyle !== "hidden") suffix.push(new TextRun({ text: `（${score} 分）` }));
+      const prefixRun = role === "example"
+        ? new TextRun({ text: `【例 ${exampleIndex}】 `, bold: true, color: "1E5F9E", size: halfPoints(style.questionNumberSize) })
+        : role === "variation"
+          ? new TextRun({ text: `【变式 ${exampleIndex}-${variationSubIndex ?? 1}】 `, bold: true, color: "2E7D6F", size: halfPoints(style.questionNumberSize) })
+          : new TextRun({ text: questionLabel(questionNumber, style.questionNumberStyle), size: halfPoints(style.questionNumberSize) });
       body.push(...richParagraphs(question.stem, report, {
-        prefix: [new TextRun({ text: questionLabel(questionNumber, style.questionNumberStyle), size: halfPoints(style.questionNumberSize) })],
+        prefix: [prefixRun],
         suffix, keepNext: Boolean(question.options?.length) || question.assets.some(asset => asset.role === "question"),
       }));
 
@@ -325,6 +382,24 @@ export async function buildPaperDocx(input: WordExportInput): Promise<WordExport
           const paragraph = figure(answerImages[part.image], number, true, questionNumber);
           if (paragraph) body.push(paragraph);
         }
+        if (handout.includeTeacherNotes && question.teacherNote?.trim()) {
+          body.push(new Paragraph({
+            border: { left: { style: BorderStyle.SINGLE, size: 12, color: "4B9BE0", space: 6 } },
+            shading: { type: ShadingType.CLEAR, fill: "F2F8FE" },
+            spacing: { before: mm(1.5), after: mm(1.5) },
+            children: [
+              new TextRun({ text: "【教学批注 / 易错点】", bold: true, color: "1E5F9E" }),
+              new TextRun({ text: question.teacherNote.trim() }),
+            ],
+          }));
+        }
+      } else if (isHandout) {
+        body.push(new Paragraph({
+          spacing: { before: mm(1.5) },
+          children: [new TextRun({ text: role === "variation" ? "【自主演练】" : "【思路点拨 / 解答留白】", color: "5A728A", size: halfPoints(Math.max(9, style.bodySize - 1)) })],
+        }));
+        const extraLines = question.type === "answer" ? Math.max(handout.workingLines, 6) : Math.max(2, Math.round(handout.workingLines * 0.6));
+        for (let index = 0; index < extraLines; index++) body.push(new Paragraph({ children: [] }));
       } else if (question.type === "answer") {
         // Working space as plain empty lines: teachers add or delete lines rather than fight a fixed-height box.
         const configured = settings.answerSpaces[question.id];
@@ -340,6 +415,41 @@ export async function buildPaperDocx(input: WordExportInput): Promise<WordExport
     });
   }
   if (!input.questions.length) body.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "这份试卷还没有题目。" })] }));
+
+  // 教师版附带「双向细目表」教研汇总表
+  if (includeAnswers && input.questions.length > 0 && handout.includeBlueprint) {
+    const bp = analyzePaperBlueprint(input.questions, settings.sections);
+    body.push(new Paragraph({
+      spacing: { before: mm(8), after: mm(2) },
+      keepNext: true,
+      children: [new TextRun({ text: `附：试卷双向细目表（共 ${bp.questionCount} 题 · 总分 ${bp.totalScore} 分 · 预估 ${bp.estimatedMinutes} 分钟）`, bold: true, size: halfPoints(style.sectionTitleSize) })],
+    }));
+    const headerRow = new TableRow({
+      tableHeader: true,
+      children: ["题号", "题型", "核心知识点", "难度", "分值"].map((label) => new TableCell({
+        shading: { type: ShadingType.CLEAR, fill: "EDF6FE" },
+        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: label, bold: true, size: halfPoints(Math.max(9, style.bodySize - 1)) })] })],
+      })),
+    });
+    const dataRows = bp.rows.map((row) => new TableRow({
+      children: [
+        String(row.number),
+        row.typeLabel,
+        row.tags.slice(0, 2).join("、") || "未标注",
+        row.difficultyLabel,
+        row.score > 0 ? String(row.score) : "-",
+      ].map((cellText, colIdx) => new TableCell({
+        children: [new Paragraph({
+          alignment: colIdx === 2 ? AlignmentType.LEFT : AlignmentType.CENTER,
+          children: [new TextRun({ text: cellText, size: halfPoints(Math.max(8.5, style.bodySize - 1.5)) })],
+        })],
+      })),
+    }));
+    body.push(new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [headerRow, ...dataRows],
+    }));
+  }
 
   const page = {
     size: { width: mm(dimensions[0]), height: mm(dimensions[1]), orientation: landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },

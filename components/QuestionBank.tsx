@@ -35,6 +35,7 @@ import {
   Search,
   ShoppingBasket,
   Sparkles,
+  StickyNote,
   Trash2,
   Upload,
   WandSparkles,
@@ -150,6 +151,10 @@ export function QuestionBank({
   const [foldersOpen, setFoldersOpen] = useState(false);
   const requestDelete = useUndoDelete();
   const [excludeRecentDays, setExcludeRecentDays] = useState("");
+  const [hasNoteOnly, setHasNoteOnly] = useState(false);
+  const [noteEditorId, setNoteEditorId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteSaving, setNoteSaving] = useState(false);
   const [gradeFilter, setGradeFilter] = useState("");
   const [difficultyFilter, setDifficultyFilter] = useState<"" | QuestionDifficulty>("");
   const [showOptionsInline, setShowOptionsInline] = useState(true);
@@ -217,9 +222,10 @@ export function QuestionBank({
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [presenterState, setPresenterState] = useState<{ title: string; questions: PresenterQuestion[]; initialIndex?: number } | null>(null);
   const [wrongBusyId, setWrongBusyId] = useState("");
+  const [exportingPptx, setExportingPptx] = useState(false);
 
   // Clear immediately on scope changes, before stale results can be selected.
-  const selectionScope = JSON.stringify([query, type, difficultyFilter, activeTag, source, page, selection, stage, subject, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
+  const selectionScope = JSON.stringify([query, type, difficultyFilter, hasNoteOnly, excludeRecentDays, activeTag, source, page, selection, stage, subject, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
   const [previousScope, setPreviousScope] = useState(selectionScope);
   if (previousScope !== selectionScope) {
     setPreviousScope(selectionScope);
@@ -246,6 +252,7 @@ export function QuestionBank({
       try {
         const params = new URLSearchParams({ page: String(page), pageSize: "50" });
         if (excludeRecentDays) params.set("excludeRecentDays", excludeRecentDays);
+        if (hasNoteOnly) params.set("hasNote", "1");
         if (query.trim()) params.set("q", query.trim());
         if (type !== "all") params.set("type", type);
         if (difficultyFilter) params.set("difficulty", difficultyFilter);
@@ -277,7 +284,7 @@ export function QuestionBank({
       }
     }, 220);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [excludeRecentDays, activeTag, page, query, refreshKey, selection, source, stage, subject, type, difficultyFilter, requestedDocumentId, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
+  }, [excludeRecentDays, hasNoteOnly, activeTag, page, query, refreshKey, selection, source, stage, subject, type, difficultyFilter, requestedDocumentId, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
 
   useEffect(() => {
     if (!variationTarget) return;
@@ -314,6 +321,7 @@ export function QuestionBank({
       answer: question.answer,
       analysis: question.analysis,
       difficulty: question.difficulty,
+      teacherNote: question.teacherNote,
       tags: question.tags,
       sourceLabel,
       assets: question.assets,
@@ -323,6 +331,35 @@ export function QuestionBank({
   function openPresenter(items: QuestionWithSource[], title: string, initialIndex = 0) {
     if (!items.length) return;
     setPresenterState({ title, questions: items.map(toPresenterQuestion), initialIndex });
+  }
+
+  async function exportQuestionsPptx(items: QuestionWithSource[], deckTitle: string, theme: "sky" | "chalkboard" = "sky") {
+    if (!items.length || exportingPptx) return;
+    setExportingPptx(true);
+    setOperationError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/exports/pptx", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: items.map((q) => q.id), title: deckTitle, theme, includeAnalysisSlides: true }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(result.error ?? "PPT 课件导出失败");
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${deckTitle.replace(/[\\/:*?"<>|]/g, "_")}.pptx`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(`已导出 ${items.length} 道题的 PPT 讲题课件（含解析页与私房批注备注）`);
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : "PPT 课件导出失败");
+    } finally {
+      setExportingPptx(false);
+    }
   }
 
   function handleQuestionPatched(updated: PatchedQuestionFields) {
@@ -337,6 +374,7 @@ export function QuestionBank({
               answer: updated.answer,
               analysis: updated.analysis,
               difficulty: updated.difficulty,
+              teacherNote: updated.teacherNote ?? item.teacherNote,
               tags: updated.tags,
             }
           : item,
@@ -354,6 +392,7 @@ export function QuestionBank({
                 answer: updated.answer,
                 analysis: updated.analysis,
                 difficulty: updated.difficulty,
+                teacherNote: updated.teacherNote ?? item.teacherNote,
                 tags: updated.tags,
               }
             : item,
@@ -460,8 +499,35 @@ export function QuestionBank({
     };
   }, [basketOpen]);
 
+  async function saveInlineTeacherNote(questionId: string) {
+    if (noteSaving) return;
+    setNoteSaving(true);
+    setDeleteError("");
+    try {
+      const response = await fetch(`/api/questions/${encodeURIComponent(questionId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ teacherNote: noteDraft.trim() }),
+      });
+      const result = await response.json().catch(() => ({})) as { question?: { teacherNote?: string }; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "批注保存失败");
+      const savedNote = result.question?.teacherNote ?? noteDraft.trim();
+      setQuestions((items) => items.map((item) => item.id === questionId ? { ...item, teacherNote: savedNote } : item));
+      if (basketIds.has(questionId)) {
+        basket.replace(basket.items.map((item) => item.id === questionId ? { ...item, teacherNote: savedNote } : item));
+      }
+      setNoteEditorId(null);
+      setNotice(savedNote ? "教学私房批注已保存" : "已清空教学批注");
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "批注保存失败");
+    } finally {
+      setNoteSaving(false);
+    }
+  }
+
   function clearFilters() {
     setExcludeRecentDays("");
+    setHasNoteOnly(false);
     setGradeFilter(""); setDifficultyFilter(""); setRegionFilter(""); setTextbookFilter(""); setOriginFilter("");
     setYearFilter(""); setSchoolFilter(""); setExamFilter("");
     setQuery("");
@@ -798,7 +864,7 @@ export function QuestionBank({
   const basketExportIds = "?ids=" + encodeURIComponent(basket.items.map(question => question.id).join(",")) + "&";
   const exportIds = selected.length ? "?ids=" + encodeURIComponent(orderedSelectedIds.join(",")) + "&" : "?";
   const allPageSelected = questions.length > 0 && questions.every((question) => selectedIds.has(question.id));
-  const activeFilterCount = Number(Boolean(excludeRecentDays)) + Number(Boolean(query.trim())) + Number(type !== "all") + Number(Boolean(difficultyFilter)) + Number(activeTag !== "全部") + Number(source !== "全部") + Number(!!gradeFilter) + Number(!!regionFilter) + Number(!!textbookFilter) + Number(!!originFilter) + Number(!!yearFilter) + Number(!!schoolFilter) + Number(!!examFilter);
+  const activeFilterCount = Number(Boolean(excludeRecentDays)) + Number(hasNoteOnly) + Number(Boolean(query.trim())) + Number(type !== "all") + Number(Boolean(difficultyFilter)) + Number(activeTag !== "全部") + Number(source !== "全部") + Number(!!gradeFilter) + Number(!!regionFilter) + Number(!!textbookFilter) + Number(!!originFilter) + Number(!!yearFilter) + Number(!!schoolFilter) + Number(!!examFilter);
   const smartLabel = selection.kind === "grade" ? ["按年级", selection.value]
     : selection.kind === "region" ? ["按地区", selection.value]
       : selection.kind === "textbook" ? ["按教材", selection.value]
@@ -883,6 +949,12 @@ export function QuestionBank({
                 <button type="button" className={`bank-toggle-chip${expandAllAnswers ? " active" : ""}`} aria-pressed={expandAllAnswers} onClick={() => setExpandAllAnswers((value) => !value)}>
                   <Eye size={14} /> 展开解析
                 </button>
+                <button type="button" className={`bank-toggle-chip${hasNoteOnly ? " active" : ""}`} aria-pressed={hasNoteOnly} onClick={() => { setHasNoteOnly((value) => !value); setPage(1); }} title="只看写过教学私房批注的题">
+                  <StickyNote size={14} /> 有批注
+                </button>
+                <button type="button" className={`bank-toggle-chip${excludeRecentDays === "180" ? " active" : ""}`} aria-pressed={excludeRecentDays === "180"} onClick={() => { setExcludeRecentDays((value) => (value === "180" ? "" : "180")); setPage(1); }} title="一键防撞题：排除近半年组卷、作业或投屏讲过的题">
+                  <History size={14} /> 半年新题
+                </button>
                 <button className="clear-filter" disabled={!activeFilterCount} type="button" onClick={clearFilters}>重置{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
               </div>
             </div>
@@ -903,7 +975,7 @@ export function QuestionBank({
               <div className="bank-filter-selects">
                 <label><span className="sr-only">年级</span><select aria-label="筛选年级" value={gradeFilter} onChange={event => { setGradeFilter(event.target.value); setPage(1); }}><option value="">全部年级</option>{bankFacets.grades.filter(f => f.value !== "未设置年级").map(f => <option key={f.value}>{f.value}</option>)}</select></label>
                 <details className="bank-more-filters"><summary><SlidersHorizontal size={14} />更多筛选{excludeRecentDays || source !== "全部" || originFilter || regionFilter || textbookFilter || yearFilter || schoolFilter || examFilter ? " · 已应用" : ""}</summary><div>
-                  <label>近期使用<select aria-label="排除近期用题" value={excludeRecentDays} onChange={event => { setExcludeRecentDays(event.target.value); setPage(1); }}><option value="">不限</option><option value="7">排除近 7 天</option><option value="30">排除近 30 天</option><option value="90">排除近 90 天</option></select></label>
+                  <label>近期使用（防撞题）<select aria-label="排除近期用题" value={excludeRecentDays} onChange={event => { setExcludeRecentDays(event.target.value); setPage(1); }}><option value="">不限</option><option value="7">排除近 7 天</option><option value="30">排除近 30 天</option><option value="90">排除近 90 天</option><option value="180">排除近半年（180 天）</option></select></label>
                   <label>来源试卷<select aria-label="来源试卷" value={source} onChange={event => { setSource(event.target.value); setPage(1); }}><option value="全部">全部来源试卷</option>{bankSources.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
                   <label>题目来源<select aria-label="题目来源类型" value={originFilter} onChange={event => { setOriginFilter(event.target.value); setPage(1); }}><option value="">全部个人资源</option><option value="uploaded">上传原卷识别</option><option value="manual">随手录单题</option><option value="imported">共享包导入副本</option><option value="generated">AI 变式</option></select></label>
                   {bankFacets.regions.some(f => f.value !== "未设置地区") && <label>地区<select aria-label="筛选地区" value={regionFilter} onChange={event => { setRegionFilter(event.target.value); setPage(1); }}><option value="">全部地区</option>{bankFacets.regions.filter(f => f.value !== "未设置地区").map(f => <option key={f.value}>{f.value}</option>)}</select></label>}
@@ -916,6 +988,7 @@ export function QuestionBank({
             </div>
             {activeFilterCount > 0 && <div className="bank-applied-filters" aria-label="已应用筛选"><span>当前条件</span>{[
               { label: excludeRecentDays && `排除近 ${excludeRecentDays} 天用题`, clear: () => setExcludeRecentDays("") },
+              { label: hasNoteOnly ? "仅看有私房批注" : "", clear: () => setHasNoteOnly(false) },
               { label: query.trim(), clear: () => setQuery("") }, { label: type !== "all" ? typeLabels[type] : "", clear: () => setType("all") },
               { label: difficultyFilter ? `难度：${difficultyLabels[difficultyFilter]}` : "", clear: () => setDifficultyFilter("") },
               { label: activeTag !== "全部" ? activeTag : "", clear: () => setActiveTag("全部") }, { label: source !== "全部" ? bankSources.find(s => s.id === source)?.name ?? "指定来源试卷" : "", clear: () => setSource("全部") },
@@ -929,6 +1002,7 @@ export function QuestionBank({
             {selected.length > 0 && <div className="resource-bulkbar" role="region" aria-label="题目批量操作" aria-busy={deleting || moving}>
               <strong>已选 {selected.length} 道题</strong>
               <button className="btn btn-primary" disabled={selectionBusy || !basket.ready} onClick={() => { if (basket.add(selected)) { setNotice(`已将 ${selected.length} 道题加入选题篮`); setSelectedQuestions([]); } }}><ShoppingBasket size={15} />批量加入选题篮</button>
+              <button type="button" className="btn" disabled={selectionBusy || exportingPptx} onClick={() => void exportQuestionsPptx(selected, `${stageLabel(stage)}${subject}精选讲题课件`)}>{exportingPptx ? <LoaderCircle size={14} className="spin" /> : <Presentation size={14} />} 导出 PPT 课件</button>
               <a className="btn" href={`/api/exports/questions${exportIds}format=package`}><Download size={14} />导出所选</a>
               <label>移动到<select aria-label="批量移动题目" disabled={selectionBusy} value="" onChange={event => { if (event.target.value) void moveQuestions(event.target.value === "unfiled" ? null : event.target.value); }}><option value="" disabled>选择文件夹</option><option value="unfiled">未分文件夹</option>{bankFolders.map(folder => <option key={folder.id} value={folder.id}>{folderTrail(folder.id).map(item => item.name).join(" / ")}</option>)}</select></label>
               <button className="btn" disabled={selectionBusy} onClick={() => void markSelectedAsWrong()}><BookMarked size={14} />标记为错题</button>
@@ -946,7 +1020,17 @@ export function QuestionBank({
                 const expanded = expandAllAnswers || (question.id in expandedIds);
                 const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || friendlyDocName(question.source.documentName);
                 const used = question.lastUsed;
+                const usageCount = question.usageCount ?? (used ? 1 : 0);
+                const usageKindLabel = used?.kind === "presentation" ? "已讲" : used?.kind === "assignment" ? "已布置" : "已用";
                 const usageLabel = used ? [used.paperTitle, used.className, new Date(used.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })].filter(Boolean).join(" · ") : undefined;
+                const usageTooltip = question.usageHistory?.length
+                  ? question.usageHistory.map((item) => {
+                      const prefix = item.kind === "presentation" ? "投屏讲评" : item.kind === "assignment" ? "作业" : "组卷";
+                      const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+                      return `${prefix}：${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
+                    }).join("\n")
+                  : usageLabel;
+                const editingNote = noteEditorId === question.id;
                 return <article key={question.id} className={`question-card ${checked ? "selected " : ""}${expanded ? "expanded" : ""}`}>
                   <SelectionCheckbox label={`选择第 ${question.number} 题 · ${question.source.documentName}`} checked={checked} disabled={selectionBusy} onChange={() => toggle(question)} />
                   <div className="question-card-main">
@@ -964,7 +1048,26 @@ export function QuestionBank({
                       {question.assets.length > 0 && <span className="has-image"><ImageIcon size={12} /> 含图</span>}
                       {question.tags.slice(0, 3).map(tag => <button type="button" className="question-tag" key={tag} onClick={() => { setActiveTag(tag); setPage(1); }}>{tag}</button>)}
                       {question.tags.length > 3 && <span className="question-tag" title={question.tags.slice(3).join("、")}>+{question.tags.length - 3}</span>}
-                      {used && <Link className="question-usage" href={"/papers/" + encodeURIComponent(used.paperId)} title={usageLabel} aria-label={"上次用于 " + usageLabel}><History size={12} />已用</Link>}
+                      {Boolean(question.teacherNote?.trim()) && (
+                        <button
+                          type="button"
+                          className="teacher-note-pill"
+                          title={question.teacherNote}
+                          onClick={() => {
+                            setNoteEditorId(editingNote ? null : question.id);
+                            setNoteDraft(question.teacherNote ?? "");
+                          }}
+                        ><StickyNote size={11} /> 批注</button>
+                      )}
+                      {used && (used.paperId ? (
+                        <Link className="question-usage" href={"/papers/" + encodeURIComponent(used.paperId)} title={usageTooltip} aria-label={"上次用于 " + usageLabel}>
+                          <History size={12} />{usageKindLabel}{usageCount > 1 ? ` ${usageCount}次` : ""}
+                        </Link>
+                      ) : (
+                        <span className="question-usage is-presented" title={usageTooltip} aria-label={"上次讲评 " + usageLabel}>
+                          <History size={12} />{usageKindLabel}{usageCount > 1 ? ` ${usageCount}次` : ""}
+                        </span>
+                      ))}
                     </div>
                     <button type="button" className="question-stem" onClick={() => toggleExpanded(question.id)} aria-expanded={expanded}>
                       <span className="question-stem-text"><MathText text={stripLeadingQuestionNumber(question.stem, question.number)} /></span>
@@ -986,6 +1089,20 @@ export function QuestionBank({
                         aria-pressed={Boolean(question.markedWrong)}
                         onClick={() => void toggleSingleWrong(question)}
                       ><BookMarked size={14} /></button>
+                      <button
+                        type="button"
+                        className={`row-action row-action-icon${question.teacherNote?.trim() ? " has-note" : ""}`}
+                        title={question.teacherNote?.trim() ? "查看 / 编辑教学私房批注" : "写一句教学私房批注（仅自己可见）"}
+                        aria-label="教学私房批注"
+                        onClick={() => {
+                          if (editingNote) {
+                            setNoteEditorId(null);
+                          } else {
+                            setNoteEditorId(question.id);
+                            setNoteDraft(question.teacherNote ?? "");
+                          }
+                        }}
+                      ><StickyNote size={14} /></button>
                       <button
                         type="button"
                         className="row-action row-action-icon"
@@ -1032,8 +1149,50 @@ export function QuestionBank({
                       {question.variationReview.reviewer && <span>审校：{question.variationReview.reviewer}</span>}
                       {question.variationReview.issues.length > 0 && <span>修订记录：{question.variationReview.issues.join("；")}</span>}
                     </div>}
-                    {expanded && used && <p className="expanded-usage">上次用于 <Link href={"/papers/" + encodeURIComponent(used.paperId)}>{usageLabel}</Link></p>}
+                    {expanded && question.teacherNote?.trim() && !editingNote && (
+                      <div className="teacher-note-callout">
+                        <div className="teacher-note-callout-head">
+                          <span><StickyNote size={13} /> 教学私房批注（仅老师可见）</span>
+                          <button type="button" className="text-button" onClick={() => { setNoteEditorId(question.id); setNoteDraft(question.teacherNote ?? ""); }}>修改</button>
+                        </div>
+                        <p>{question.teacherNote}</p>
+                      </div>
+                    )}
+                    {expanded && used && (
+                      <div className="expanded-usage-list">
+                        <span><History size={12} /> 使用履历（共 {usageCount} 次）：</span>
+                        {(question.usageHistory?.length ? question.usageHistory : [used]).map((item, idx) => {
+                          const tag = item.kind === "presentation" ? "课堂讲评" : item.kind === "assignment" ? "作业" : "组卷";
+                          const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+                          const text = `${tag} · ${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
+                          return item.paperId
+                            ? <Link key={idx} href={"/papers/" + encodeURIComponent(item.paperId)}>{text}</Link>
+                            : <em key={idx}>{text}</em>;
+                        })}
+                      </div>
+                    )}
                   </div>}
+                  {editingNote && (
+                    <div className="teacher-note-inline-editor">
+                      <label>
+                        <span><StickyNote size={13} /> 教学私房批注（仅自己可见，支持记录易错点、秒杀思路、授课时长）</span>
+                        <textarea
+                          rows={2}
+                          maxLength={4000}
+                          value={noteDraft}
+                          onChange={(event) => setNoteDraft(event.target.value)}
+                          placeholder="例：学生易漏讨论 a=0；第(2)问可用数形结合秒杀；讲透约 8 分钟"
+                          autoFocus
+                        />
+                      </label>
+                      <div className="teacher-note-inline-actions">
+                        <button type="button" className="btn btn-small" disabled={noteSaving} onClick={() => setNoteEditorId(null)}>取消</button>
+                        <button type="button" className="btn btn-primary btn-small" disabled={noteSaving} onClick={() => void saveInlineTeacherNote(question.id)}>
+                          {noteSaving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} 保存批注
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </article>;
               })}
             </div>

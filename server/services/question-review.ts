@@ -9,7 +9,7 @@ import { getTagCatalog } from "../../lib/tag-catalog";
 import type { BoundingBox, Question } from "../../lib/types";
 import { getDocumentIntegrity, integrityError, missingPositiveNumbers } from "../../lib/document-integrity";
 import { isValidQuestionNumber } from "../../lib/question-number-source";
-import { asManualQuestionPayload, asQuestionPatchPayload, asQuestionPayload, normalizeDifficulty, validateManualQuestionPayload, validateQuestionPatchPayload, validateQuestionPayload } from "../../lib/question-payload";
+import { asManualQuestionPayload, asQuestionPatchPayload, asQuestionPayload, isTeacherNoteOnlyPatch, normalizeDifficulty, validateManualQuestionPayload, validateQuestionPatchPayload, validateQuestionPayload } from "../../lib/question-payload";
 import { getApprovedQuestions } from "../../lib/question-repository";
 import { extractionConfidence } from "../../lib/extraction-confidence";
 import { questionReviewContentKey } from "../../lib/question-ai-review";
@@ -321,14 +321,25 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
   await ensureDatabase();
   const validationError = validateQuestionPatchPayload(value);
   if (validationError) return result({ error: validationError }, { status: 400 });
-  const payload = asQuestionPatchPayload(value);
   const sqlite = getSqlite();
+
+  if (isTeacherNoteOnlyPatch(value)) {
+    const owned = sqlite.prepare(
+      `SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id WHERE q.id = ? AND d.owner_id = ?`,
+    ).get(questionId, ownerId) as { id: string } | undefined;
+    if (!owned) return result({ error: "题目不存在" }, { status: 404 });
+    const teacherNote = typeof value.teacherNote === "string" ? value.teacherNote.trim() : "";
+    sqlite.prepare("UPDATE questions SET teacher_note = ?, updated_at = ? WHERE id = ?").run(teacherNote, now(), questionId);
+    return result({ question: { id: questionId, teacherNote }, saved: true });
+  }
+
+  const payload = asQuestionPatchPayload(value);
   const ownedQuestion = sqlite.prepare(
-    `SELECT q.id, q.document_id AS documentId, q.options_json AS optionsJson, q.difficulty, d.subject, d.grade
+    `SELECT q.id, q.document_id AS documentId, q.options_json AS optionsJson, q.difficulty, COALESCE(q.teacher_note, '') AS teacherNote, d.subject, d.grade
        FROM questions q
        JOIN documents d ON d.id = q.document_id
       WHERE q.id = ? AND d.owner_id = ?`,
-  ).get(questionId, ownerId) as { id: string; documentId: string; optionsJson: string; difficulty: string | null; subject: string | null; grade: string | null } | undefined;
+  ).get(questionId, ownerId) as { id: string; documentId: string; optionsJson: string; difficulty: string | null; teacherNote: string; subject: string | null; grade: string | null } | undefined;
   if (!ownedQuestion) return result({ error: "题目不存在" }, { status: 404 });
 
   let nextTags: string[] | null = null;
@@ -357,6 +368,7 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
   }
 
   const nextDifficulty = payload.hasDifficulty ? (payload.difficulty ?? null) : normalizeDifficulty(ownedQuestion.difficulty);
+  const nextTeacherNote = payload.hasTeacherNote ? (payload.teacherNote ?? "") : ownedQuestion.teacherNote;
 
   const timestamp = now();
   try {
@@ -367,9 +379,9 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
       if (!stillExists) throw new QuestionIntegrityError("题目已不存在");
       transaction.prepare(
         `UPDATE questions
-            SET type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?, difficulty = ?, content_hash = NULL, updated_at = ?
+            SET type = ?, stem = ?, options_json = ?, answer = ?, analysis = ?, difficulty = ?, teacher_note = ?, content_hash = NULL, updated_at = ?
           WHERE id = ?`,
-      ).run(payload.type, payload.stem, JSON.stringify(nextOptions), payload.answer, payload.analysis, nextDifficulty, timestamp, questionId);
+      ).run(payload.type, payload.stem, JSON.stringify(nextOptions), payload.answer, payload.analysis, nextDifficulty, nextTeacherNote, timestamp, questionId);
 
       if (nextTags !== null) {
         transaction.prepare("DELETE FROM question_tags WHERE question_id = ?").run(questionId);
@@ -399,6 +411,7 @@ export async function patchQuestion(ownerId: string, questionId: string, value: 
       answer: payload.answer,
       analysis: payload.analysis,
       difficulty: nextDifficulty,
+      teacherNote: nextTeacherNote,
       tags: savedTags,
     },
     saved: true,
@@ -475,12 +488,12 @@ export async function createManualQuestion(ownerId: string, value: Record<string
 
       transaction.prepare(
         `INSERT INTO questions
-           (id, document_id, number, type, stem, options_json, answer, analysis, difficulty, page_number, bbox_json,
+           (id, document_id, number, type, stem, options_json, answer, analysis, difficulty, teacher_note, page_number, bbox_json,
             status, needs_human_review, confidence, score, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '{"x":0,"y":0,"width":100,"height":100}', 'approved', 0, 1, 0, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '{"x":0,"y":0,"width":100,"height":100}', 'approved', 0, 1, 0, ?, ?)`,
       ).run(
         questionId, targetDocId, nextNumber, payload.type, payload.stem,
-        JSON.stringify(payload.options), payload.answer, payload.analysis, payload.difficulty,
+        JSON.stringify(payload.options), payload.answer, payload.analysis, payload.difficulty, payload.teacherNote,
         timestamp, timestamp,
       );
 

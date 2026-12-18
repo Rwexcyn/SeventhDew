@@ -2,12 +2,15 @@ import "server-only";
 import { getSqlite } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 import { documentScopeSql, type EducationScope } from "./education-scope";
+import { getApprovedQuestions } from "./question-repository";
+import type { QuestionDifficulty, QuestionWithSource } from "./types";
+
+export const PRESET_WRONG_GROUPS = ["培优拔高", "临界生提分", "基础过关"] as const;
 
 /**
  * 错题本两个来源：
- * 1) 自己标记（questions.marked_wrong）——无学生体系时的轻量用法；
- * 2) 学生错题（submission_scores.score < assignment_items.max_score）——批改数据的聚合视图，
- *    不新建表，直接复用已有作业批改链路。
+ * 1) 自己标记（questions.marked_wrong）——支持按「培优拔高 / 临界生提分 / 基础过关 / 自定义学生」分组管理；
+ * 2) 学生错题（submission_scores.score < assignment_items.max_score）——批改数据的聚合视图。
  */
 
 export type WrongQuestion = {
@@ -15,8 +18,13 @@ export type WrongQuestion = {
   number: string;
   type: string;
   stem: string;
+  options?: Array<{ key: string; content: string }>;
   answer: string;
   analysis: string;
+  teacherNote?: string;
+  difficulty?: QuestionDifficulty | null;
+  tags?: string[];
+  wrongGroup: string;
   documentId: string;
   documentName: string;
   pageNumber: number;
@@ -25,25 +33,74 @@ export type WrongQuestion = {
   attemptCount?: number;
 };
 
+type RawWrongRow = Omit<WrongQuestion, "options" | "tags"> & {
+  optionsJson?: string | null;
+};
+
 const plainSelect = `q.id AS id, q.number AS number, q.type AS type, q.stem AS stem,
-  q.answer AS answer, q.analysis AS analysis, q.document_id AS documentId,
+  q.options_json AS optionsJson, q.answer AS answer, q.analysis AS analysis,
+  COALESCE(q.teacher_note, '') AS teacherNote, q.difficulty AS difficulty,
+  COALESCE(q.wrong_group, '') AS wrongGroup, q.document_id AS documentId,
   q.page_number AS pageNumber, COALESCE(q.marked_wrong, 0) AS markedWrong, d.name AS documentName`;
+
+function hydrateWrongRows(rows: RawWrongRow[]): WrongQuestion[] {
+  if (!rows.length) return [];
+  const sqlite = getSqlite();
+  const ids = rows.map((row) => row.id);
+  const slots = ids.map(() => "?").join(",");
+  const tagRows = sqlite.prepare(
+    `SELECT qt.question_id AS questionId, t.name
+       FROM question_tags qt JOIN tags t ON t.id = qt.tag_id
+      WHERE qt.question_id IN (${slots}) ORDER BY t.name`,
+  ).all(...ids) as Array<{ questionId: string; name: string }>;
+  const tagsById = new Map<string, string[]>();
+  for (const t of tagRows) {
+    const list = tagsById.get(t.questionId) ?? [];
+    list.push(t.name);
+    tagsById.set(t.questionId, list);
+  }
+  return rows.map((row) => {
+    let options: Array<{ key: string; content: string }> = [];
+    if (row.optionsJson) {
+      try {
+        const parsed = JSON.parse(row.optionsJson);
+        if (Array.isArray(parsed)) options = parsed;
+      } catch {}
+    }
+    const { optionsJson: _omit, ...rest } = row;
+    return {
+      ...rest,
+      options,
+      tags: tagsById.get(row.id) ?? [],
+    };
+  });
+}
 
 export async function getSelfMarkedQuestions(
   ownerId: string,
-  options: { scope?: EducationScope; limit?: number } = {},
+  options: { scope?: EducationScope; group?: string; limit?: number } = {},
 ): Promise<WrongQuestion[]> {
   await ensureDatabase();
   const sqlite = getSqlite();
   const filter = documentScopeSql(options.scope);
   const limit = Math.max(1, Math.min(500, Math.floor(options.limit ?? 200)));
-  return sqlite.prepare(
+  const group = options.group?.trim();
+  const groupSql = group === "__ungrouped__"
+    ? " AND TRIM(COALESCE(q.wrong_group, '')) = ''"
+    : group
+      ? " AND COALESCE(q.wrong_group, '') = ?"
+      : "";
+  const params = group && group !== "__ungrouped__"
+    ? [ownerId, ...filter.params, group, limit]
+    : [ownerId, ...filter.params, limit];
+  const rows = sqlite.prepare(
     `SELECT ${plainSelect}
        FROM questions q JOIN documents d ON d.id = q.document_id
-      WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}
+      WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}${groupSql}
       ORDER BY NULLIF(q.updated_at, '') DESC, d.created_at DESC, q.page_number
       LIMIT ?`,
-  ).all(ownerId, ...filter.params, limit) as WrongQuestion[];
+  ).all(...params) as RawWrongRow[];
+  return hydrateWrongRows(rows);
 }
 
 export async function getStudentWrongQuestions(
@@ -54,7 +111,7 @@ export async function getStudentWrongQuestions(
   const sqlite = getSqlite();
   const filter = documentScopeSql(options.scope);
   const limit = Math.max(1, Math.min(500, Math.floor(options.limit ?? 200)));
-  return sqlite.prepare(
+  const rows = sqlite.prepare(
     `SELECT ${plainSelect},
        SUM(CASE WHEN ss.score < ai.max_score THEN 1 ELSE 0 END) AS wrongCount,
        COUNT(ss.submission_id) AS attemptCount
@@ -69,7 +126,24 @@ export async function getStudentWrongQuestions(
       HAVING SUM(CASE WHEN ss.score < ai.max_score THEN 1 ELSE 0 END) > 0
       ORDER BY wrongCount DESC, attemptCount DESC
       LIMIT ?`,
-  ).all(ownerId, ...filter.params, limit) as WrongQuestion[];
+  ).all(ownerId, ...filter.params, limit) as RawWrongRow[];
+  return hydrateWrongRows(rows);
+}
+
+export type WrongBookGroupStat = { name: string; count: number };
+
+export async function getWrongBookGroups(ownerId: string, scope?: EducationScope): Promise<WrongBookGroupStat[]> {
+  await ensureDatabase();
+  const sqlite = getSqlite();
+  const filter = documentScopeSql(scope);
+  const rows = sqlite.prepare(
+    `SELECT COALESCE(NULLIF(TRIM(q.wrong_group), ''), '') AS name, COUNT(*) AS count
+       FROM questions q JOIN documents d ON d.id = q.document_id
+      WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}
+      GROUP BY name
+      ORDER BY count DESC, name`,
+  ).all(ownerId, ...filter.params) as WrongBookGroupStat[];
+  return rows.filter((r) => r.name.length > 0);
 }
 
 export type WrongBookStats = {
@@ -116,15 +190,94 @@ export async function getWrongBookStats(ownerId: string, scope?: EducationScope)
   };
 }
 
-/** 标记 / 取消标记错题。只动本人、已入库的题。 */
-export function markQuestions(ownerId: string, questionIds: string[], marked: boolean) {
+/** 标记 / 取消标记错题，并可选设置分层或学生个人分组。只动本人题目。 */
+export function markQuestions(ownerId: string, questionIds: string[], marked: boolean, group?: string) {
   const sqlite = getSqlite();
   if (!questionIds.length) return 0;
   const placeholders = questionIds.map(() => "?").join(",");
+  if (typeof group === "string") {
+    const cleanGroup = group.trim().slice(0, 40);
+    const result = sqlite.prepare(
+      `UPDATE questions SET marked_wrong = ?, wrong_group = ?
+        WHERE id IN (${placeholders})
+          AND document_id IN (SELECT id FROM documents WHERE owner_id = ?)`,
+    ).run(marked ? 1 : 0, marked ? cleanGroup : "", ...questionIds, ownerId);
+    return result.changes;
+  }
   const result = sqlite.prepare(
     `UPDATE questions SET marked_wrong = ?
       WHERE id IN (${placeholders})
         AND document_id IN (SELECT id FROM documents WHERE owner_id = ?)`,
   ).run(marked ? 1 : 0, ...questionIds, ownerId);
   return result.changes;
+}
+
+export type RemedialMatch = {
+  sourceQuestionId: string;
+  sourceNumber: string;
+  tags: string[];
+  similarQuestions: QuestionWithSource[];
+};
+
+/**
+ * 为一组高频错题智能匹配「二次过关卷」巩固题：
+ * 1) 优先选用题库中已生成的该错题 AI 变式（parent_question_id 命中）；
+ * 2) 其次按「同知识点重叠数 + 同题型 + 相近难度 + 未在近期用过」打分匹配题库相似题；
+ * 3) 自动去重，并支持是否保留原错题一起拼卷。
+ */
+export async function buildRemedialPlan(
+  ownerId: string,
+  sourceIds: string[],
+  options: { perQuestion?: number; includeOriginals?: boolean } = {},
+): Promise<{ pairs: RemedialMatch[]; recommendedIds: string[] }> {
+  await ensureDatabase();
+  const uniqueSources = Array.from(new Set(sourceIds.filter(Boolean))).slice(0, 30);
+  if (!uniqueSources.length) return { pairs: [], recommendedIds: [] };
+
+  const sources = await getApprovedQuestions(ownerId, uniqueSources);
+  const pool = await getApprovedQuestions(ownerId);
+  const sourceIdSet = new Set(uniqueSources);
+  const usedIds = new Set<string>(uniqueSources);
+  const perQuestion = Math.max(1, Math.min(3, Math.floor(options.perQuestion ?? 1)));
+  const diffOrder = ["easy", "medium", "hard", "challenge"];
+
+  const pairs: RemedialMatch[] = [];
+  const recommendedIds: string[] = [];
+
+  for (const src of sources) {
+    const srcTags = new Set(src.tags);
+    const srcDiffIdx = src.difficulty ? diffOrder.indexOf(src.difficulty) : 1;
+
+    const scored = pool
+      .filter((cand) => !usedIds.has(cand.id) && !sourceIdSet.has(cand.id))
+      .map((cand) => {
+        let score = 0;
+        if (cand.parentQuestionId === src.id) score += 100;
+        const overlap = cand.tags.filter((t) => srcTags.has(t)).length;
+        score += overlap * 18;
+        if (cand.type === src.type) score += 12;
+        if (cand.source.subject === src.source.subject) score += 6;
+        const candDiffIdx = cand.difficulty ? diffOrder.indexOf(cand.difficulty) : 1;
+        score += Math.max(0, 6 - Math.abs(candDiffIdx - srcDiffIdx) * 3);
+        if (!cand.lastUsed) score += 4;
+        return { cand, score, overlap };
+      })
+      .filter((item) => item.score >= 22 || item.overlap > 0)
+      .sort((a, b) => b.score - a.score);
+
+    const picked = scored.slice(0, perQuestion).map((item) => item.cand);
+    for (const p of picked) usedIds.add(p.id);
+
+    if (options.includeOriginals) recommendedIds.push(src.id);
+    for (const p of picked) recommendedIds.push(p.id);
+
+    pairs.push({
+      sourceQuestionId: src.id,
+      sourceNumber: src.number,
+      tags: src.tags,
+      similarQuestions: picked,
+    });
+  }
+
+  return { pairs, recommendedIds };
 }

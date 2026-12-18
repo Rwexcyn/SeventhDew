@@ -93,6 +93,22 @@ export type PaperAssetLayout = {
   caption: string;
 };
 
+export type PaperHandoutConfig = {
+  knowledgeSummary: string;
+  groupVariations: boolean;
+  includeTeacherNotes: boolean;
+  includeBlueprint: boolean;
+  workingLines: number;
+};
+
+export const defaultHandoutConfig: PaperHandoutConfig = {
+  knowledgeSummary: "",
+  groupVariations: true,
+  includeTeacherNotes: true,
+  includeBlueprint: true,
+  workingLines: 5,
+};
+
 export type PaperSettings = {
   templateId: string;
   subject: string;
@@ -100,6 +116,8 @@ export type PaperSettings = {
   /** 具体年级（高一/高二/九年级…）。空串表示未指定，不参与年级筛选。 */
   grade?: string;
   showAnswers: boolean;
+  layoutMode?: "exam" | "handout";
+  handout?: PaperHandoutConfig;
   answerSpaces: Record<string, number>;
   assetLayouts: Record<string, PaperAssetLayout>;
   sections: PaperSection[];
@@ -263,6 +281,25 @@ export const presetPaperTemplates: PaperTemplate[] = [
       ],
     },
   },
+  {
+    id: "preset-handout",
+    name: "专题讲义 / 学案",
+    subject: "*",
+    stage: "high",
+    kind: "homework",
+    description: "按「母题例题 + 变式巩固 + 思路留白」编排，适合一轮/二轮专题复习与课堂学案。",
+    isPreset: true,
+    config: {
+      style: { ...defaultPaperStyle, headerStyle: "minimal", headerDivider: "single", noticeStyle: "plain", questionGap: 6, sectionGap: 8, scoreStyle: "hidden" },
+      notice: "课前预习核心知识，课堂紧跟例题整理通法与易错点，课后完成变式巩固。",
+      infoFields: ["班级", "姓名", "日期"],
+      compact: false,
+      sections: [
+        { id: "examples", title: "一、典例精讲（母题与变式）", scoreDetail: "重点掌握解题通法", acceptedTypes: ["single", "multiple", "fill"], defaultScore: 0 },
+        { id: "deep", title: "二、综合突破与解答", scoreDetail: "规范书写关键步骤", acceptedTypes: ["answer"], defaultScore: 0 },
+      ],
+    },
+  },
 ];
 
 /** 题型在试卷里的标准先后：单选 → 多选 → 填空 → 解答 */
@@ -405,12 +442,22 @@ export function normalizePaperSettings(value: Record<string, unknown>, questions
   const placed = new Set(sections.flatMap((section) => section.questionIds));
   const remaining = questions.filter((question) => !placed.has(question.id)).map((question) => question.id);
   if (remaining.length) sections.at(-1)?.questionIds.push(...remaining);
+  const rawHandout = value.handout && typeof value.handout === "object" ? value.handout as Partial<PaperHandoutConfig> : {};
+  const layoutMode = value.layoutMode === "handout" || value.templateId === "preset-handout" ? "handout" : "exam";
   return {
     templateId: typeof value.templateId === "string" ? value.templateId : fallbackTemplate.id,
     subject: typeof value.subject === "string" ? value.subject : questions[0]?.source.subject ?? "数学",
     stage: isEducationStage(value.stage) ? value.stage : "middle",
     grade: typeof value.grade === "string" ? value.grade : "",
     showAnswers: Boolean(value.showAnswers),
+    layoutMode,
+    handout: {
+      knowledgeSummary: typeof rawHandout.knowledgeSummary === "string" ? rawHandout.knowledgeSummary.slice(0, 4000) : defaultHandoutConfig.knowledgeSummary,
+      groupVariations: rawHandout.groupVariations !== false,
+      includeTeacherNotes: rawHandout.includeTeacherNotes !== false,
+      includeBlueprint: rawHandout.includeBlueprint !== false,
+      workingLines: numeric(rawHandout.workingLines, defaultHandoutConfig.workingLines, 2, 16),
+    },
     answerSpaces: value.answerSpaces && typeof value.answerSpaces === "object" ? value.answerSpaces as Record<string, number> : {},
     assetLayouts: value.assetLayouts && typeof value.assetLayouts === "object" ? value.assetLayouts as Record<string, PaperAssetLayout> : {},
     sections,

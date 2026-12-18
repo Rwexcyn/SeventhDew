@@ -83,13 +83,25 @@ export type QuestionPatchPayload = {
   tags?: string[];
   difficulty?: QuestionDifficulty | null;
   hasDifficulty?: boolean;
+  teacherNote?: string;
+  hasTeacherNote?: boolean;
 };
 
+export function isTeacherNoteOnlyPatch(value: Record<string, unknown>) {
+  const keys = Object.keys(value).filter((key) => value[key] !== undefined);
+  return keys.length === 1 && keys[0] === "teacherNote";
+}
+
 export function validateQuestionPatchPayload(value: Record<string, unknown>): string | null {
+  if (isTeacherNoteOnlyPatch(value)) {
+    if (!isBoundedString(value.teacherNote, 4_000, true)) return "教学批注过长（最多 4000 字）";
+    return null;
+  }
   if (typeof value.type !== "string" || !questionTypes.has(value.type)) return "题型无效";
   if (!isValidOptionalDifficulty(value.difficulty)) return "难度值无效";
   if (!isBoundedString(value.stem, 50_000, false)) return "题干为空或过长";
   if (!isBoundedString(value.answer, 50_000) || !isBoundedString(value.analysis, 100_000)) return "答案或解析格式无效";
+  if (value.teacherNote !== undefined && !isBoundedString(value.teacherNote, 4_000, true)) return "教学批注过长（最多 4000 字）";
   if (value.options !== undefined && (!Array.isArray(value.options) || value.options.length > 20
     || value.options.some((option) => !option || typeof option !== "object" || Array.isArray(option)
       || !isBoundedString((option as Record<string, unknown>).key, 20, false)
@@ -106,18 +118,20 @@ export function validateQuestionPatchPayload(value: Record<string, unknown>): st
 export function asQuestionPatchPayload(value: Record<string, unknown>): QuestionPatchPayload {
   return {
     type: value.type as Question["type"],
-    stem: String(value.stem),
+    stem: String(value.stem ?? ""),
     options: Array.isArray(value.options)
       ? value.options.map((option) => ({
           key: String((option as Record<string, unknown>).key).trim(),
           content: String((option as Record<string, unknown>).content),
         }))
       : undefined,
-    answer: String(value.answer),
-    analysis: String(value.analysis),
+    answer: String(value.answer ?? ""),
+    analysis: String(value.analysis ?? ""),
     tags: Array.isArray(value.tags) ? value.tags.map((tag) => String(tag).trim()).filter(Boolean) : undefined,
     difficulty: normalizeDifficulty(value.difficulty),
     hasDifficulty: Object.prototype.hasOwnProperty.call(value, "difficulty"),
+    teacherNote: typeof value.teacherNote === "string" ? value.teacherNote.trim() : undefined,
+    hasTeacherNote: Object.prototype.hasOwnProperty.call(value, "teacherNote"),
   };
 }
 
@@ -128,6 +142,7 @@ export type ManualQuestionPayload = {
   answer: string;
   analysis: string;
   difficulty: QuestionDifficulty | null;
+  teacherNote: string;
   tags: string[];
   subject: string;
   grade: string;
@@ -168,6 +183,7 @@ export function asManualQuestionPayload(value: Record<string, unknown>): ManualQ
     answer: base.answer,
     analysis: base.analysis,
     difficulty: normalizeDifficulty(value.difficulty),
+    teacherNote: typeof value.teacherNote === "string" ? value.teacherNote.trim() : "",
     tags: base.tags ?? [],
     subject: typeof value.subject === "string" && value.subject.trim() ? value.subject.trim() : "数学",
     grade: typeof value.grade === "string" && value.grade.trim() ? value.grade.trim() : "高一",

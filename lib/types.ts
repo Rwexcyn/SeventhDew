@@ -72,6 +72,8 @@ export type Question = {
   assets: QuestionAsset[];
   tags: string[];
   difficulty?: QuestionDifficulty | null;
+  teacherNote?: string;
+  wrongGroup?: string;
   markedWrong?: boolean;
   folderId?: string | null;
   parentQuestionId?: string | null;
@@ -164,10 +166,18 @@ export type TeacherProfile = {
 
 export type BankFacet = { value: string; count: number };
 
-export type QuestionUsage = { paperId: string; paperTitle: string; usedAt: string; className: string | null };
+export type QuestionUsage = {
+  paperId: string;
+  paperTitle: string;
+  usedAt: string;
+  className: string | null;
+  kind?: "paper" | "assignment" | "presentation";
+};
 
 export type QuestionWithSource = Question & {
   lastUsed?: QuestionUsage | null;
+  usageCount?: number;
+  usageHistory?: QuestionUsage[];
   source: QuestionSource;
 };
 

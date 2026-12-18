@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  Crosshair,
   Eraser,
   Eye,
   EyeOff,
@@ -14,12 +15,15 @@ import {
   PenTool,
   Plus,
   Presentation,
+  StickyNote,
   Sun,
+  Undo2,
   X,
 } from "lucide-react";
 import type { QuestionDifficulty, QuestionType } from "../lib/types";
 import { difficultyLabels, typeLabels } from "../lib/question-labels";
 import { stripLeadingQuestionNumber } from "../lib/question-text.js";
+import { splitAnalysisSteps } from "../lib/presenter-steps";
 import { MathText } from "./MathText";
 
 export type PresenterQuestion = {
@@ -30,10 +34,17 @@ export type PresenterQuestion = {
   options?: Array<{ key: string; content: string }>;
   answer?: string;
   analysis?: string;
+  teacherNote?: string;
   difficulty?: QuestionDifficulty | null;
   tags?: string[];
   sourceLabel?: string;
   assets?: Array<{ id: string; role?: string; url?: string | null; label?: string }>;
+};
+
+type Stroke = {
+  color: string;
+  width: number;
+  points: Array<{ x: number; y: number }>;
 };
 
 const PEN_COLORS = [
@@ -54,37 +65,86 @@ export function ClassroomPresenter({
   onClose: () => void;
 }) {
   const [index, setIndex] = useState(() => Math.min(Math.max(0, initialIndex), Math.max(0, questions.length - 1)));
-  const [revealStep, setRevealStep] = useState<0 | 1 | 2>(0); // 0=仅题目, 1=显示答案, 2=显示答案与解析
+  // 0=仅题目, 1=显示答案, 2..maxRevealStep=逐步亮出解析步骤
+  const [revealStep, setRevealStep] = useState(0);
   const [fontSize, setFontSize] = useState(23);
   const [boardTheme, setBoardTheme] = useState<"light" | "dark">("light");
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [drawEnabled, setDrawEnabled] = useState(false);
+  const [toolMode, setToolMode] = useState<"none" | "draw" | "laser">("none");
   const [penIndex, setPenIndex] = useState(0);
+  const [strokeCount, setStrokeCount] = useState(0);
+  const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const drawingRef = useRef(false);
-  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
+  const strokesRef = useRef<Stroke[]>([]);
+  const activeStrokeRef = useRef<Stroke | null>(null);
+  const recordedRef = useRef(false);
 
   const current = questions[index];
+  const analysisSteps = useMemo(() => splitAnalysisSteps(current?.analysis), [current?.analysis]);
+  const maxRevealStep = 1 + Math.max(1, analysisSteps.length);
+  const drawEnabled = toolMode === "draw";
+  const laserEnabled = toolMode === "laser";
 
-  const clearCanvas = useCallback(() => {
+  // 打开课堂投屏时自动记录一次讲评履历（服务端 20 分钟内自动去重）
+  useEffect(() => {
+    if (recordedRef.current || !questions.length) return;
+    recordedRef.current = true;
+    void fetch("/api/questions/present", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids: questions.map((item) => item.id), title }),
+    }).catch(() => undefined);
+  }, [questions, title]);
+
+  const redrawStrokes = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
-    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const stroke of strokesRef.current) {
+      if (stroke.points.length < 2) continue;
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = stroke.width;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+      for (let i = 1; i < stroke.points.length; i += 1) {
+        ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+      }
+      ctx.stroke();
+    }
   }, []);
+
+  const clearCanvas = useCallback(() => {
+    strokesRef.current = [];
+    activeStrokeRef.current = null;
+    setStrokeCount(0);
+    redrawStrokes();
+  }, [redrawStrokes]);
+
+  const undoStroke = useCallback(() => {
+    if (!strokesRef.current.length) return;
+    strokesRef.current = strokesRef.current.slice(0, -1);
+    setStrokeCount(strokesRef.current.length);
+    redrawStrokes();
+  }, [redrawStrokes]);
 
   const goTo = useCallback((nextIdx: number) => {
     const bounded = Math.min(Math.max(0, nextIdx), Math.max(0, questions.length - 1));
     setIndex(bounded);
     setRevealStep(0);
+    setNoteOpen(false);
     clearCanvas();
   }, [clearCanvas, questions.length]);
 
   const stepReveal = useCallback(() => {
-    setRevealStep((step) => (step < 2 ? ((step + 1) as 0 | 1 | 2) : 0));
-  }, []);
+    setRevealStep((step) => (step < maxRevealStep ? step + 1 : 0));
+  }, [maxRevealStep]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -102,7 +162,7 @@ export function ClassroomPresenter({
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // 画布随窗口自适应
+  // 画布随窗口自适应并重绘已有笔迹
   useEffect(() => {
     const resize = () => {
       const canvas = canvasRef.current;
@@ -113,16 +173,18 @@ export function ClassroomPresenter({
       canvas.height = Math.max(1, Math.round(rect.height * dpr));
       const ctx = canvas.getContext("2d");
       if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      redrawStrokes();
     };
     resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
-  }, []);
+  }, [redrawStrokes]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (noteOpen) { setNoteOpen(false); return; }
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
         onClose();
       } else if (event.key === "ArrowRight" || event.key === "PageDown") {
@@ -142,10 +204,21 @@ export function ClassroomPresenter({
         setFontSize((sz) => Math.max(16, sz - 2));
       } else if (event.key.toLowerCase() === "d") {
         event.preventDefault();
-        setDrawEnabled((value) => !value);
+        setToolMode((mode) => (mode === "draw" ? "none" : "draw"));
+        setLaserPos(null);
+      } else if (event.key.toLowerCase() === "l") {
+        event.preventDefault();
+        setToolMode((mode) => (mode === "laser" ? "none" : "laser"));
+        setLaserPos(null);
+      } else if (event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        undoStroke();
       } else if (event.key.toLowerCase() === "c") {
         event.preventDefault();
         clearCanvas();
+      } else if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        setNoteOpen((value) => !value);
       } else if (event.key.toLowerCase() === "f") {
         event.preventDefault();
         void toggleFullscreen();
@@ -153,7 +226,7 @@ export function ClassroomPresenter({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearCanvas, goTo, index, onClose, stepReveal, toggleFullscreen]);
+  }, [clearCanvas, goTo, index, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
 
   function pointerPos(event: React.PointerEvent<HTMLCanvasElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -161,33 +234,45 @@ export function ClassroomPresenter({
   }
 
   function handlePointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
+    const pos = pointerPos(event);
+    if (laserEnabled) {
+      setLaserPos(pos);
+      return;
+    }
     if (!drawEnabled) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    drawingRef.current = true;
-    lastPointRef.current = pointerPos(event);
+    const pen = PEN_COLORS[penIndex] ?? PEN_COLORS[0];
+    const stroke: Stroke = { color: pen.color, width: pen.width, points: [pos] };
+    activeStrokeRef.current = stroke;
+    strokesRef.current = [...strokesRef.current, stroke];
+    setStrokeCount(strokesRef.current.length);
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
-    if (!drawEnabled || !drawingRef.current || !lastPointRef.current) return;
+    const pos = pointerPos(event);
+    if (laserEnabled) {
+      setLaserPos(pos);
+      return;
+    }
+    if (!drawEnabled || !activeStrokeRef.current) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!ctx) return;
-    const pen = PEN_COLORS[penIndex] ?? PEN_COLORS[0];
-    const next = pointerPos(event);
-    ctx.strokeStyle = pen.color;
-    ctx.lineWidth = pen.width;
+    const stroke = activeStrokeRef.current;
+    const prev = stroke.points[stroke.points.length - 1];
+    stroke.points.push(pos);
+    ctx.strokeStyle = stroke.color;
+    ctx.lineWidth = stroke.width;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.beginPath();
-    ctx.moveTo(lastPointRef.current.x, lastPointRef.current.y);
-    ctx.lineTo(next.x, next.y);
+    ctx.moveTo(prev.x, prev.y);
+    ctx.lineTo(pos.x, pos.y);
     ctx.stroke();
-    lastPointRef.current = next;
   }
 
   function handlePointerUp() {
-    drawingRef.current = false;
-    lastPointRef.current = null;
+    activeStrokeRef.current = null;
   }
 
   if (!current) return null;
@@ -196,6 +281,16 @@ export function ClassroomPresenter({
   const answerAssets = (current.assets ?? []).filter((asset) => asset.role === "answer" && asset.url);
   const displayStem = current.number ? stripLeadingQuestionNumber(current.stem, current.number) : current.stem;
   const typeLabel = typeLabels[current.type as QuestionType] ?? current.type;
+  const visibleAnalysisCount = Math.max(0, revealStep - 1);
+  const hasNote = Boolean(current.teacherNote?.trim());
+
+  const revealButtonLabel = revealStep === 0
+    ? "显示答案"
+    : revealStep < maxRevealStep
+      ? analysisSteps.length > 1
+        ? `亮出第 ${visibleAnalysisCount + 1}/${analysisSteps.length} 步解析`
+        : "显示解析"
+      : "隐藏答案解析";
 
   return (
     <div ref={rootRef} className={`presenter-overlay theme-${boardTheme}`} role="dialog" aria-modal="true" aria-label={title}>
@@ -212,9 +307,12 @@ export function ClassroomPresenter({
             <span>{fontSize}px</span>
             <button type="button" onClick={() => setFontSize((sz) => Math.min(34, sz + 2))} title="放大字号 (+)"><Plus size={14} /></button>
           </div>
-          <div className="presenter-group" aria-label="画笔批注">
-            <button type="button" className={drawEnabled ? "active" : ""} onClick={() => setDrawEnabled((v) => !v)} title="电子白板圈画 (D)">
+          <div className="presenter-group" aria-label="画笔与激光笔">
+            <button type="button" className={drawEnabled ? "active" : ""} onClick={() => { setToolMode((m) => (m === "draw" ? "none" : "draw")); setLaserPos(null); }} title="电子白板圈画 (D)">
               <PenTool size={14} /> <span>{drawEnabled ? "圈画中" : "圈画"}</span>
+            </button>
+            <button type="button" className={laserEnabled ? "active" : ""} onClick={() => { setToolMode((m) => (m === "laser" ? "none" : "laser")); setLaserPos(null); }} title="激光指示点 (L)">
+              <Crosshair size={14} /> <span>{laserEnabled ? "激光中" : "激光"}</span>
             </button>
             {drawEnabled && PEN_COLORS.map((pen, idx) => (
               <button
@@ -228,8 +326,19 @@ export function ClassroomPresenter({
                 <i style={{ background: pen.color }} />
               </button>
             ))}
-            <button type="button" onClick={clearCanvas} title="清空批注 (C)"><Eraser size={14} /></button>
+            <button type="button" disabled={strokeCount === 0} onClick={undoStroke} title="撤销上一笔 (Z)"><Undo2 size={14} /></button>
+            <button type="button" disabled={strokeCount === 0} onClick={clearCanvas} title="清空批注 (C)"><Eraser size={14} /></button>
           </div>
+          <button
+            type="button"
+            className={`presenter-btn presenter-note-btn${noteOpen ? " active" : ""}${hasNote ? " has-note" : ""}`}
+            onClick={() => setNoteOpen((v) => !v)}
+            title="查看老师私房批注（默认隐藏，按 N 切换）"
+          >
+            <StickyNote size={14} />
+            <span>批注</span>
+            {hasNote && <i className="presenter-note-dot" aria-hidden="true" />}
+          </button>
           <button type="button" className="presenter-btn" onClick={() => setBoardTheme((t) => (t === "light" ? "dark" : "light"))} title="切换白板 / 黑板">
             {boardTheme === "light" ? <Moon size={14} /> : <Sun size={14} />}
             <span>{boardTheme === "light" ? "黑板" : "白板"}</span>
@@ -246,12 +355,33 @@ export function ClassroomPresenter({
       <div className="presenter-stage">
         <canvas
           ref={canvasRef}
-          className={`presenter-canvas${drawEnabled ? " active" : ""}`}
+          className={`presenter-canvas${drawEnabled || laserEnabled ? " active" : ""}${laserEnabled ? " is-laser" : ""}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onPointerLeave={() => { if (laserEnabled) setLaserPos(null); }}
         />
+
+        {laserEnabled && laserPos && (
+          <div
+            className="presenter-laser-dot"
+            style={{ left: `${laserPos.x}px`, top: `${laserPos.y}px` }}
+            aria-hidden="true"
+          />
+        )}
+
+        {noteOpen && (
+          <aside className="presenter-note-drawer" aria-label="老师私房批注">
+            <header>
+              <span><StickyNote size={14} /> 老师私房批注</span>
+              <button type="button" onClick={() => setNoteOpen(false)} aria-label="收起批注"><X size={14} /></button>
+            </header>
+            <div>
+              {hasNote ? <p>{current.teacherNote}</p> : <em>本题暂未写教学私房批注，可在题库卡片点「批注」图标随时记录。</em>}
+            </div>
+          </aside>
+        )}
 
         <article className="presenter-card" style={{ fontSize: `${fontSize}px` }}>
           <div className="presenter-meta">
@@ -294,9 +424,25 @@ export function ClassroomPresenter({
 
           {revealStep >= 2 && (
             <section className="presenter-reveal presenter-analysis">
-              <header>详解与思路</header>
-              <div>{current.analysis?.trim() ? <MathText text={current.analysis} /> : <em>本题暂未录入解析</em>}</div>
-              {answerAssets.length > 0 && (
+              <header>
+                <span>详解与思路</span>
+                {analysisSteps.length > 1 && (
+                  <small className="presenter-step-badge">已亮出 {Math.min(visibleAnalysisCount, analysisSteps.length)} / {analysisSteps.length} 步</small>
+                )}
+              </header>
+              <div className="presenter-analysis-steps">
+                {analysisSteps.length > 0 ? (
+                  analysisSteps.slice(0, visibleAnalysisCount).map((step, stepIdx) => (
+                    <div key={stepIdx} className="presenter-analysis-step">
+                      {analysisSteps.length > 1 && <span className="presenter-step-num">步骤 {stepIdx + 1}</span>}
+                      <div><MathText text={step} /></div>
+                    </div>
+                  ))
+                ) : (
+                  <em>本题暂未录入解析</em>
+                )}
+              </div>
+              {revealStep >= maxRevealStep && answerAssets.length > 0 && (
                 <div className="presenter-assets">
                   {answerAssets.map((asset) => (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -332,9 +478,14 @@ export function ClassroomPresenter({
         </div>
 
         <div className="presenter-reveal-bar">
-          <span className="presenter-shortcut-hint">← / → 切题 · 空格分步显示答案解析 · D 圈画 · F 全屏</span>
+          <span className="presenter-shortcut-hint">←/→ 切题 · 空格分步解析 · D 圈画 · L 激光 · Z 撤销 · N 批注 · F 全屏</span>
+          {revealStep < maxRevealStep && analysisSteps.length > 1 && (
+            <button type="button" className="presenter-btn" onClick={() => setRevealStep(maxRevealStep)}>
+              全部展开
+            </button>
+          )}
           <button type="button" className="presenter-btn presenter-primary" onClick={stepReveal}>
-            {revealStep === 0 ? <><Eye size={15} /> 显示答案</> : revealStep === 1 ? <><Eye size={15} /> 显示解析</> : <><EyeOff size={15} /> 隐藏答案解析</>}
+            {revealStep < maxRevealStep ? <><Eye size={15} /> {revealButtonLabel}</> : <><EyeOff size={15} /> {revealButtonLabel}</>}
           </button>
         </div>
       </footer>
