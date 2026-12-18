@@ -449,7 +449,7 @@ select:not([multiple]):not([size]) option:hover:not(:disabled),
 
 .review-workspace .question-rail{padding: 16px 8px !important;background: #f8f9fa !important}
 .review-workspace .question-rail > button.active{background: #e7ecf0 !important;box-shadow: none !important}
-.review-workspace .source-toolbar{height: 44px !important;flex-basis: 44px !important;padding: 0 12px !important;background: #f8f9fa !important;gap: 8px !important}
+.review-workspace .source-toolbar{min-height: 44px !important;height: auto !important;flex-basis: auto !important;padding: 6px 12px !important;background: #f8f9fa !important;gap: 6px 8px !important}
 .review-workspace .page-switch{height: 40px !important;flex-basis: 40px !important;background: #f8f9fa !important}
 .review-workspace .review-extraction h3{display: flex !important;align-items: center !important;gap: 8px !important;margin: 0 0 4px !important;color: #334e5d !important;font-size: 13px !important;font-weight: 650 !important}
 .review-workspace .review-content-preview{position: relative !important;min-height: 32px !important;max-height: none !important;border-radius: 6px !important;background: #f8f9fa !important;overflow: visible !important;cursor: text !important}

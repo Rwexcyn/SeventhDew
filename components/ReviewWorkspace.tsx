@@ -121,8 +121,14 @@ export function ReviewWorkspace({
   function endWidthDrag() { widthDragRef.current = null; }
   // 以 560px 为基准，0.82~1.15 之间缩放面板字号。
   const editorScale = Math.min(1.15, Math.max(0.82, editorWidth / 560));
+  const ZOOM_MIN = 40;
+  const ZOOM_MAX = 220;
+  const ZOOM_DEFAULT = 82;
   const [currentPage, setCurrentPage] = useState(initialActive?.page ?? pages[0]?.pageNumber ?? 1);
-  const [zoom, setZoom] = useState(82);
+  const [zoom, setZoom] = useState(ZOOM_DEFAULT);
+  const zoomRef = useRef(ZOOM_DEFAULT);
+  zoomRef.current = zoom;
+  const pinchTimerRef = useRef<number | null>(null);
   const [saved, setSaved] = useState<false | "draft" | "approved">(false);
   const [saving, setSaving] = useState(false);
   const [editingContent, setEditingContent] = useState<"stem" | "options" | "answer" | "analysis" | null>(null);
@@ -169,6 +175,86 @@ export function ReviewWorkspace({
   const analysisInputRef = useRef<HTMLTextAreaElement>(null);
   const [dirtyQuestionIds, setDirtyQuestionIds] = useState<Set<string>>(() => new Set());
   const sourceStageRef = useRef<HTMLDivElement>(null);
+
+  // 触控板双指捏合缩放（macOS Chromium/Electron 发 ctrlKey+wheel；Safari 发 gesturechange）
+  // 锚定鼠标指针位置，只缩放原卷与解析页，不影响左右栏界面。
+  useEffect(() => {
+    const stages = [sourceStageRef.current, showAnswerPages ? answerStageRef.current : null].filter(
+      (el): el is HTMLDivElement => Boolean(el),
+    );
+    if (!stages.length) return;
+
+    const applyZoomAround = (stage: HTMLDivElement, nextRaw: number, clientX: number, clientY: number) => {
+      const prev = zoomRef.current;
+      const next = clamp(Math.round(nextRaw * 10) / 10, ZOOM_MIN, ZOOM_MAX);
+      if (Math.abs(next - prev) < 0.05) return;
+      const rect = stage.getBoundingClientRect();
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      const contentX = stage.scrollLeft + relX;
+      const contentY = stage.scrollTop + relY;
+      const ratio = next / prev;
+
+      stage.classList.add("is-pinching");
+      if (pinchTimerRef.current !== null) window.clearTimeout(pinchTimerRef.current);
+      pinchTimerRef.current = window.setTimeout(() => {
+        for (const el of stages) el.classList.remove("is-pinching");
+      }, 180);
+
+      zoomRef.current = next;
+      setZoom(next);
+      window.requestAnimationFrame(() => {
+        const prevBehavior = stage.style.scrollBehavior;
+        stage.style.scrollBehavior = "auto";
+        stage.scrollLeft = Math.max(0, contentX * ratio - relX);
+        stage.scrollTop = Math.max(0, contentY * ratio - relY);
+        stage.style.scrollBehavior = prevBehavior;
+      });
+    };
+
+    const cleanups: Array<() => void> = [];
+    for (const stage of stages) {
+      let gestureBaseZoom = zoomRef.current;
+      const onWheel = (event: WheelEvent) => {
+        if (!event.ctrlKey && !event.metaKey) return;
+        event.preventDefault();
+        const delta = clamp(event.deltaY, -24, 24);
+        const factor = Math.exp(-delta * 0.012);
+        applyZoomAround(stage, zoomRef.current * factor, event.clientX, event.clientY);
+      };
+      const onGestureStart = (event: Event) => {
+        event.preventDefault();
+        gestureBaseZoom = zoomRef.current;
+      };
+      const onGestureChange = (event: Event) => {
+        event.preventDefault();
+        const ge = event as Event & { scale?: number; clientX?: number; clientY?: number };
+        if (typeof ge.scale !== "number" || !Number.isFinite(ge.scale)) return;
+        const rect = stage.getBoundingClientRect();
+        applyZoomAround(
+          stage,
+          gestureBaseZoom * ge.scale,
+          ge.clientX ?? rect.left + rect.width / 2,
+          ge.clientY ?? rect.top + rect.height / 2,
+        );
+      };
+      stage.addEventListener("wheel", onWheel, { passive: false });
+      stage.addEventListener("gesturestart", onGestureStart, { passive: false });
+      stage.addEventListener("gesturechange", onGestureChange, { passive: false });
+      cleanups.push(() => {
+        stage.removeEventListener("wheel", onWheel);
+        stage.removeEventListener("gesturestart", onGestureStart);
+        stage.removeEventListener("gesturechange", onGestureChange);
+      });
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+      if (pinchTimerRef.current !== null) {
+        window.clearTimeout(pinchTimerRef.current);
+        pinchTimerRef.current = null;
+      }
+    };
+  }, [showAnswerPages]);
   const pageRefs = useRef(new Map<number, HTMLDivElement>());
   const scrollUnlockTimerRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
@@ -980,7 +1066,7 @@ export function ReviewWorkspace({
               </button>
               {(answerPages?.length ?? 0) > 0 && <button type="button" className={`source-locate${showAnswerPages ? " active" : ""}`} onClick={() => setShowAnswerPages((open) => !open)}>{showAnswerPages ? "隐藏解析页" : `查看解析页（${answerPages!.reduce((sum, doc) => sum + doc.pages.length, 0)}）`}</button>}
             </div>
-            <div className="source-actions"><div className="zoom-control" aria-label="原卷缩放"><button type="button" aria-label="缩小原卷" disabled={zoom <= 55} onClick={() => setZoom(clamp(zoom - 8, 55, 120))}><ZoomOut size={15} /></button><span aria-live="polite">{zoom}%</span><button type="button" aria-label="放大原卷" disabled={zoom >= 120} onClick={() => setZoom(clamp(zoom + 8, 55, 120))}><ZoomIn size={15} /></button></div></div>
+            <div className="source-actions"><div className="zoom-control" aria-label="原卷缩放（支持触控板双指捏合）"><button type="button" aria-label="缩小原卷" disabled={zoom <= ZOOM_MIN} onClick={() => setZoom(clamp(Math.round(zoom) - 10, ZOOM_MIN, ZOOM_MAX))}><ZoomOut size={15} /></button><button type="button" className="zoom-reset" aria-live="polite" title="点击重置为默认大小（支持触控板双指捏合缩放）" onClick={() => setZoom(ZOOM_DEFAULT)}>{Math.round(zoom)}%</button><button type="button" aria-label="放大原卷" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom(clamp(Math.round(zoom) + 10, ZOOM_MIN, ZOOM_MAX))}><ZoomIn size={15} /></button></div></div>
           </div>
           {drawMode && (
             <div className="draw-banner no-print" role="status">
@@ -1043,7 +1129,7 @@ export function ReviewWorkspace({
                         className={`answer-page-canvas${drawMode ? " drawing" : ""}`}
                         data-answer-page={page.pageNumber}
                         data-answer-doc={doc.documentId}
-                        style={{ maxWidth: zoom > 100 ? "none" : `${Math.min(100, zoom + 8)}%` }}
+                        style={{ width: zoom + "%", maxWidth: "none" }}
                         onPointerDown={(event) => beginDrawOnPage(event, page.pageNumber, doc.documentId)}
                         onPointerMove={moveDraw}
                         onPointerUp={endDraw}

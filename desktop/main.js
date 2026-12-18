@@ -322,6 +322,8 @@ function createMainWindow() {
     log("main window shown");
   });
   mainWindow.loadURL(APP_URL);
+  // 禁止 Chromium 整窗视觉捏合缩放，让审校原卷区的触控板双指缩放只缩放原卷本身
+  mainWindow.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
   // 站内链接留在窗口里，外链交给系统浏览器
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (!url.startsWith(APP_URL)) shell.openExternal(url);
