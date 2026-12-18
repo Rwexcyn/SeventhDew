@@ -8,7 +8,7 @@
  * 纯函数、无 DOM 依赖，前端预览与后端导出共用同一份渲染代码。
  */
 
-export type FigureTemplate = "cuboid" | "pyramid" | "triangle" | "axes" | "conic" | "solid" | "polyhedron";
+export type FigureTemplate = "cuboid" | "pyramid" | "triangle" | "axes" | "conic" | "solid" | "polyhedron" | "chart";
 
 export type FigureSpec = {
   template: FigureTemplate;
@@ -24,6 +24,8 @@ export type FigureSpec = {
   segments?: FigureSegment[];
   /** 平面坐标系内的函数曲线或圆（用于 axes 模板，如正弦函数、指对数函数、抛物线、圆） */
   curves?: FigureCurve[];
+  /** 概率与统计图参数（用于 chart 模板：频率分布直方图 / 正态分布 / 散点回归 / 条形图 / 折线图 / 韦恩图） */
+  chart?: FigureChartSpec;
   /** 是否画不可见棱（虚线）。默认 true */
   showHidden?: boolean;
   /** 图注，导出时显示在图下方 */
@@ -58,6 +60,46 @@ export type FigureCurve = {
   r?: number;
   label?: string;
   dashed?: boolean;
+};
+
+export type FigureChartSpec = {
+  /** 横轴标签，如 "红灯等待时间/秒"、"成绩/分" */
+  xLabel?: string;
+  /** 纵轴标签，如 "频率/组距"、"频数" */
+  yLabel?: string;
+  /** 频率分布直方图：组距边界（长度 = 柱数 + 1），如 [55, 65, 75, 85, 95, 105] */
+  bins?: number[];
+  /** 直方图每组柱高数值（用于精确按比例绘制）；纵轴若有字母如 a，数值填按面积和为 1 推算的高度 */
+  heights?: number[];
+  /** 直方图对应每组柱高在纵轴上显示的标签（可含字母如 "a"、"2a"，缺省则显示数值） */
+  yLabels?: string[];
+  /** 柱内或柱顶可选文字标注 */
+  barLabels?: string[];
+  /** 条形图 / 折线图分类名 */
+  categories?: string[];
+  /** 条形图 / 折线图数值 */
+  values?: number[];
+  /** 条形图 / 折线图数值显示文字（可含字母或百分号） */
+  valueLabels?: string[];
+  /** 正态分布：均值 μ 与标准差 σ */
+  mu?: number;
+  sigma?: number;
+  /** 正态分布阴影区间 [from, to]（可用 -999/999 表示一侧无限延伸） */
+  shadeFrom?: number;
+  shadeTo?: number;
+  /** 正态分布横轴标注刻度，如 [{ x: 70, label: "70" }, { x: 80, label: "μ" }] */
+  xTicks?: Array<{ x: number; label: string }>;
+  /** 散点图数据点 */
+  dataPoints?: Array<{ x: number; y: number; label?: string }>;
+  /** 散点图线性回归直线 y = slope * x + intercept（或 showRegression: true 自动最小二乘拟合） */
+  showRegression?: boolean;
+  regression?: { slope: number; intercept: number; label?: string };
+  /** 韦恩图：2 个或 3 个集合名称，如 ["A", "B"] */
+  sets?: string[];
+  /** 韦恩图样本空间名称，默认 "Ω" */
+  universe?: string;
+  /** 韦恩图区域文字（2 集合：[仅A, A∩B, 仅B, 外部]；3 集合：[仅A, 仅B, 仅C, AB, AC, BC, ABC, 外部]） */
+  regions?: string[];
 };
 
 export type SpacePoint = { id?: string; x: number; y: number; z: number; label?: string };
@@ -1699,6 +1741,356 @@ export function findBestPolyhedronView(spec: FigureSpec): {
   };
 }
 
+/* ---------------------------------------------------------- 概率与统计图 */
+
+function formatTickNum(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  const rounded = Math.round(value * 10000) / 10000;
+  return String(rounded);
+}
+
+function axisArrow(x: number, y: number, angle: number) {
+  const size = 8;
+  const left = angle + Math.PI * 0.82;
+  const right = angle - Math.PI * 0.82;
+  return `<path d="M${x.toFixed(1)} ${y.toFixed(1)} L${(x + size * Math.cos(left)).toFixed(1)} ${(y + size * Math.sin(left)).toFixed(1)} L${(x + size * Math.cos(right)).toFixed(1)} ${(y + size * Math.sin(right)).toFixed(1)} Z" fill="${INK}" />`;
+}
+
+function renderHistogram(chart: FigureChartSpec, width: number, height: number): string {
+  const heights = (chart.heights ?? []).filter((v) => Number.isFinite(v) && v >= 0);
+  const barCount = heights.length;
+  if (!barCount) return "";
+  const bins = Array.isArray(chart.bins) && chart.bins.length === barCount + 1
+    ? chart.bins
+    : Array.from({ length: barCount + 1 }, (_, i) => i * 10);
+  const yLabels = Array.isArray(chart.yLabels) ? chart.yLabels : [];
+  const barLabels = Array.isArray(chart.barLabels) ? chart.barLabels : [];
+  const xLabel = chart.xLabel ?? "";
+  const yLabel = chart.yLabel ?? "频率/组距";
+
+  const leftPad = 62;
+  const rightPad = xLabel ? Math.min(92, Math.max(46, xLabel.length * 9 + 18)) : 34;
+  const topPad = 32;
+  const bottomPad = 42;
+  const originX = leftPad;
+  const originY = height - bottomPad;
+  const axisTopY = topPad;
+  const axisRightX = width - 16;
+  const plotLeft = originX + 18;
+  const plotRight = Math.max(plotLeft + 80, width - rightPad);
+  const plotW = plotRight - plotLeft;
+  const plotH = Math.max(50, originY - axisTopY - 18);
+
+  const minBin = bins[0];
+  const maxBin = bins[bins.length - 1];
+  const binSpan = Math.max(1e-6, maxBin - minBin);
+  const maxH = Math.max(...heights, 1e-6);
+  const toX = (b: number) => plotLeft + ((b - minBin) / binSpan) * plotW;
+  const toY = (h: number) => originY - (h / maxH) * plotH;
+
+  const parts: string[] = [];
+  // 坐标轴（留出原点 O 左侧与下方一小段，符合人教版教材习惯）
+  parts.push(line({ x: originX - 16, y: originY }, { x: axisRightX, y: originY }, false));
+  parts.push(line({ x: originX, y: originY + 14 }, { x: originX, y: axisTopY }, false));
+  parts.push(axisArrow(axisRightX, originY, 0));
+  parts.push(axisArrow(originX, axisTopY, -Math.PI / 2));
+  parts.push(label({ x: originX, y: originY }, "O", { x: -10, y: 12 }, 13));
+  parts.push(`<text x="${(originX + 8).toFixed(1)}" y="${(axisTopY + 5).toFixed(1)}" font-family="${FONT}" font-size="12" fill="${INK}">${escapeXml(yLabel)}</text>`);
+  if (xLabel) {
+    parts.push(`<text x="${(axisRightX - 2).toFixed(1)}" y="${(originY + 28).toFixed(1)}" font-family="${FONT}" font-size="11.5" fill="${INK}" text-anchor="end">${escapeXml(xLabel)}</text>`);
+  }
+
+  // 先画横向虚线引线（从每根柱子顶部连到 y 轴），并按数值去重纵轴刻度
+  const yTickEntries: Array<{ h: number; y: number; text: string; maxBarX: number }> = [];
+  for (let i = 0; i < barCount; i += 1) {
+    const h = heights[i];
+    if (h <= 0) continue;
+    const text = (yLabels[i] ?? "").trim() || formatTickNum(h);
+    const barLeftX = toX(bins[i]);
+    const existing = yTickEntries.find((entry) => Math.abs(entry.h - h) / maxH < 0.015 && entry.text === text);
+    if (existing) {
+      existing.maxBarX = Math.max(existing.maxBarX, barLeftX);
+    } else {
+      yTickEntries.push({ h, y: toY(h), text, maxBarX: barLeftX });
+    }
+  }
+  for (const tick of yTickEntries) {
+    parts.push(`<line x1="${originX.toFixed(1)}" y1="${tick.y.toFixed(1)}" x2="${tick.maxBarX.toFixed(1)}" y2="${tick.y.toFixed(1)}" stroke="${HIDDEN}" stroke-width="1" stroke-dasharray="3 3" />`);
+  }
+
+  // 柱体
+  for (let i = 0; i < barCount; i += 1) {
+    const x1 = toX(bins[i]);
+    const x2 = toX(bins[i + 1]);
+    const yTop = toY(heights[i]);
+    const rectH = Math.max(0, originY - yTop);
+    parts.push(`<rect x="${x1.toFixed(1)}" y="${yTop.toFixed(1)}" width="${Math.max(1, x2 - x1).toFixed(1)}" height="${rectH.toFixed(1)}" fill="#eef5fc" fill-opacity="0.45" stroke="${INK}" stroke-width="1.35" />`);
+    const bLabel = (barLabels[i] ?? "").trim();
+    if (bLabel) {
+      parts.push(`<text x="${((x1 + x2) / 2).toFixed(1)}" y="${(yTop - 6).toFixed(1)}" font-family="${FONT}" font-size="11" fill="${INK}" text-anchor="middle">${escapeXml(bLabel)}</text>`);
+    }
+  }
+
+  // 纵轴刻度文字（按 y 排序，若相邻太近微调避让）
+  yTickEntries.sort((a, b) => a.y - b.y);
+  let lastLabelY = -Infinity;
+  for (const tick of yTickEntries) {
+    const drawY = tick.y - lastLabelY < 13 ? lastLabelY + 13 : tick.y;
+    lastLabelY = drawY;
+    const isSymbolic = /^[a-zA-Z]$/.test(tick.text) || /[a-zA-Z]/.test(tick.text);
+    parts.push(`<text x="${(originX - 6).toFixed(1)}" y="${(drawY + 4).toFixed(1)}" font-family="${FONT}" font-size="12"${isSymbolic ? ' font-style="italic"' : ""} fill="${INK}" text-anchor="end">${escapeXml(tick.text)}</text>`);
+  }
+
+  // 横轴组距刻度
+  for (let i = 0; i < bins.length; i += 1) {
+    const x = toX(bins[i]);
+    parts.push(`<line x1="${x.toFixed(1)}" y1="${originY.toFixed(1)}" x2="${x.toFixed(1)}" y2="${(originY + 4).toFixed(1)}" stroke="${INK}" stroke-width="1.1" />`);
+    parts.push(`<text x="${x.toFixed(1)}" y="${(originY + 16).toFixed(1)}" font-family="${FONT}" font-size="11.5" fill="${INK}" text-anchor="middle">${escapeXml(formatTickNum(bins[i]))}</text>`);
+  }
+
+  return parts.join("");
+}
+
+function renderNormalChart(chart: FigureChartSpec, width: number, height: number): string {
+  const mu = Number.isFinite(chart.mu) ? Number(chart.mu) : 0;
+  const sigma = Number.isFinite(chart.sigma) && Number(chart.sigma) > 0 ? Number(chart.sigma) : 1;
+  const xMin = mu - 3.6 * sigma;
+  const xMax = mu + 3.6 * sigma;
+  const padX = 34;
+  const topPad = 28;
+  const bottomPad = 42;
+  const plotW = Math.max(80, width - padX * 2);
+  const plotH = Math.max(60, height - topPad - bottomPad);
+  const baseY = height - bottomPad;
+  const toX = (x: number) => padX + ((x - xMin) / (xMax - xMin)) * plotW;
+  const pdf = (x: number) => Math.exp(-0.5 * ((x - mu) / sigma) ** 2);
+  const toY = (val: number) => baseY - val * plotH * 0.92;
+
+  const parts: string[] = [];
+  // 阴影区域
+  if (Number.isFinite(chart.shadeFrom) || Number.isFinite(chart.shadeTo)) {
+    const from = Math.max(xMin, Number.isFinite(chart.shadeFrom) ? Number(chart.shadeFrom) : xMin);
+    const to = Math.min(xMax, Number.isFinite(chart.shadeTo) ? Number(chart.shadeTo) : xMax);
+    if (to > from) {
+      const steps = 80;
+      const pts: string[] = [`M${toX(from).toFixed(1)} ${baseY.toFixed(1)}`];
+      for (let i = 0; i <= steps; i += 1) {
+        const x = from + ((to - from) * i) / steps;
+        pts.push(`L${toX(x).toFixed(1)} ${toY(pdf(x)).toFixed(1)}`);
+      }
+      pts.push(`L${toX(to).toFixed(1)} ${baseY.toFixed(1)} Z`);
+      parts.push(`<path d="${pts.join(" ")}" fill="${ACCENT}" fill-opacity="0.18" stroke="none" />`);
+      if (from > xMin + 0.05 * sigma) parts.push(line({ x: toX(from), y: baseY }, { x: toX(from), y: toY(pdf(from)) }, true));
+      if (to < xMax - 0.05 * sigma) parts.push(line({ x: toX(to), y: baseY }, { x: toX(to), y: toY(pdf(to)) }, true));
+    }
+  }
+
+  // x 轴与钟形曲线
+  parts.push(line({ x: padX - 8, y: baseY }, { x: width - padX + 12, y: baseY }, false));
+  parts.push(axisArrow(width - padX + 12, baseY, 0));
+  parts.push(`<text x="${(width - padX + 16).toFixed(1)}" y="${(baseY + 4).toFixed(1)}" font-family="${FONT}" font-size="13" font-style="italic" fill="${INK}">${escapeXml(chart.xLabel || "x")}</text>`);
+
+  const curvePts: string[] = [];
+  for (let i = 0; i <= 160; i += 1) {
+    const x = xMin + ((xMax - xMin) * i) / 160;
+    curvePts.push(`${i === 0 ? "M" : "L"}${toX(x).toFixed(1)} ${toY(pdf(x)).toFixed(1)}`);
+  }
+  parts.push(`<path d="${curvePts.join(" ")}" fill="none" stroke="${ACCENT}" stroke-width="1.8" stroke-linecap="round" />`);
+
+  // 对称轴 x = μ
+  parts.push(line({ x: toX(mu), y: baseY }, { x: toX(mu), y: toY(1) - 6 }, true));
+
+  const ticks = Array.isArray(chart.xTicks) && chart.xTicks.length
+    ? chart.xTicks
+    : [
+        { x: mu - sigma, label: mu === 0 && sigma === 1 ? "μ-σ" : formatTickNum(mu - sigma) },
+        { x: mu, label: mu === 0 && sigma === 1 ? "μ" : formatTickNum(mu) },
+        { x: mu + sigma, label: mu === 0 && sigma === 1 ? "μ+σ" : formatTickNum(mu + sigma) },
+      ];
+  for (const tick of ticks.slice(0, 8)) {
+    if (!Number.isFinite(tick.x) || tick.x < xMin || tick.x > xMax) continue;
+    const tx = toX(tick.x);
+    parts.push(`<line x1="${tx.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}" stroke="${INK}" stroke-width="1.1" />`);
+    parts.push(`<text x="${tx.toFixed(1)}" y="${(baseY + 18).toFixed(1)}" font-family="${FONT}" font-size="12" fill="${INK}" text-anchor="middle">${escapeXml(tick.label)}</text>`);
+  }
+  return parts.join("");
+}
+
+function renderScatterChart(chart: FigureChartSpec, width: number, height: number): string {
+  const pts = (chart.dataPoints ?? []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+  if (!pts.length) return "";
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const padValX = Math.max(0.5, (maxX - minX) * 0.18);
+  const padValY = Math.max(0.5, (maxY - minY) * 0.18);
+  const x0 = minX >= 0 && minX < (maxX - minX || 1) * 0.5 ? 0 : minX - padValX;
+  const y0 = minY >= 0 && minY < (maxY - minY || 1) * 0.5 ? 0 : minY - padValY;
+  const x1 = maxX + padValX;
+  const y1 = maxY + padValY;
+
+  const leftPad = 52, rightPad = 32, topPad = 28, bottomPad = 38;
+  const plotW = Math.max(80, width - leftPad - rightPad);
+  const plotH = Math.max(60, height - topPad - bottomPad);
+  const toX = (x: number) => leftPad + ((x - x0) / Math.max(1e-6, x1 - x0)) * plotW;
+  const toY = (y: number) => height - bottomPad - ((y - y0) / Math.max(1e-6, y1 - y0)) * plotH;
+
+  const parts: string[] = [];
+  const originY = height - bottomPad;
+  parts.push(line({ x: leftPad - 10, y: originY }, { x: width - rightPad + 12, y: originY }, false));
+  parts.push(line({ x: leftPad, y: originY + 10 }, { x: leftPad, y: topPad - 6 }, false));
+  parts.push(axisArrow(width - rightPad + 12, originY, 0));
+  parts.push(axisArrow(leftPad, topPad - 6, -Math.PI / 2));
+  parts.push(`<text x="${(width - rightPad + 14).toFixed(1)}" y="${(originY + 4).toFixed(1)}" font-family="${FONT}" font-size="12" font-style="italic" fill="${INK}">${escapeXml(chart.xLabel || "x")}</text>`);
+  parts.push(`<text x="${(leftPad + 8).toFixed(1)}" y="${(topPad - 2).toFixed(1)}" font-family="${FONT}" font-size="12" font-style="italic" fill="${INK}">${escapeXml(chart.yLabel || "y")}</text>`);
+
+  // 回归直线（可选手动或自动最小二乘）
+  let reg = chart.regression;
+  if (!reg && chart.showRegression && pts.length >= 2) {
+    const mx = xs.reduce((a, b) => a + b, 0) / pts.length;
+    const my = ys.reduce((a, b) => a + b, 0) / pts.length;
+    const num = pts.reduce((s, p) => s + (p.x - mx) * (p.y - my), 0);
+    const den = pts.reduce((s, p) => s + (p.x - mx) ** 2, 0);
+    if (den > 1e-9) {
+      const slope = num / den;
+      reg = { slope, intercept: my - slope * mx };
+    }
+  }
+  if (reg && Number.isFinite(reg.slope) && Number.isFinite(reg.intercept)) {
+    const rx1 = minX - padValX * 0.4;
+    const rx2 = maxX + padValX * 0.4;
+    const ry1 = reg.slope * rx1 + reg.intercept;
+    const ry2 = reg.slope * rx2 + reg.intercept;
+    parts.push(`<line x1="${toX(rx1).toFixed(1)}" y1="${clampValue(toY(ry1), topPad, originY).toFixed(1)}" x2="${toX(rx2).toFixed(1)}" y2="${clampValue(toY(ry2), topPad, originY).toFixed(1)}" stroke="${ACCENT}" stroke-width="1.5" stroke-dasharray="6 4" />`);
+  }
+
+  for (const p of pts.slice(0, 40)) {
+    const sx = toX(p.x), sy = toY(p.y);
+    parts.push(`<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="3.2" fill="${ACCENT}" />`);
+    if (p.label) parts.push(label({ x: sx, y: sy }, p.label, { x: 8, y: -8 }, 11));
+  }
+  return parts.join("");
+}
+
+function renderBarOrLineChart(chart: FigureChartSpec, isLine: boolean, width: number, height: number): string {
+  const values = (chart.values ?? []).filter((v) => Number.isFinite(v));
+  if (!values.length) return "";
+  const categories = Array.isArray(chart.categories) && chart.categories.length === values.length
+    ? chart.categories
+    : values.map((_, i) => String(i + 1));
+  const valueLabels = Array.isArray(chart.valueLabels) ? chart.valueLabels : [];
+  const leftPad = 52, rightPad = 28, topPad = 30, bottomPad = 40;
+  const originY = height - bottomPad;
+  const plotW = Math.max(80, width - leftPad - rightPad);
+  const plotH = Math.max(50, originY - topPad - 12);
+  const maxV = Math.max(...values.map(Math.abs), 1e-6);
+
+  const parts: string[] = [];
+  parts.push(line({ x: leftPad - 10, y: originY }, { x: width - rightPad + 10, y: originY }, false));
+  parts.push(line({ x: leftPad, y: originY + 10 }, { x: leftPad, y: topPad - 4 }, false));
+  parts.push(axisArrow(width - rightPad + 10, originY, 0));
+  parts.push(axisArrow(leftPad, topPad - 4, -Math.PI / 2));
+  if (chart.yLabel) parts.push(`<text x="${(leftPad + 8).toFixed(1)}" y="${(topPad + 2).toFixed(1)}" font-family="${FONT}" font-size="11.5" fill="${INK}">${escapeXml(chart.yLabel)}</text>`);
+  if (chart.xLabel) parts.push(`<text x="${(width - rightPad + 4).toFixed(1)}" y="${(originY + 28).toFixed(1)}" font-family="${FONT}" font-size="11.5" fill="${INK}" text-anchor="end">${escapeXml(chart.xLabel)}</text>`);
+
+  const stepW = plotW / values.length;
+  const linePts: Point[] = [];
+  for (let i = 0; i < values.length; i += 1) {
+    const cx = leftPad + stepW * (i + 0.5);
+    const y = originY - (Math.max(0, values[i]) / maxV) * plotH;
+    linePts.push({ x: cx, y });
+    const vText = (valueLabels[i] ?? "").trim() || formatTickNum(values[i]);
+    if (!isLine) {
+      const bw = Math.min(38, stepW * 0.56);
+      parts.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, originY - y).toFixed(1)}" fill="#e6f2fc" stroke="${INK}" stroke-width="1.3" />`);
+    }
+    parts.push(`<text x="${cx.toFixed(1)}" y="${(y - 6).toFixed(1)}" font-family="${FONT}" font-size="11" fill="${INK}" text-anchor="middle">${escapeXml(vText)}</text>`);
+    parts.push(`<text x="${cx.toFixed(1)}" y="${(originY + 16).toFixed(1)}" font-family="${FONT}" font-size="11.5" fill="${INK}" text-anchor="middle">${escapeXml(categories[i])}</text>`);
+  }
+  if (isLine && linePts.length) {
+    const d = linePts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+    parts.push(`<path d="${d}" fill="none" stroke="${ACCENT}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />`);
+    for (const p of linePts) parts.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="${ACCENT}" stroke="#ffffff" stroke-width="1" />`);
+  }
+  return parts.join("");
+}
+
+function renderVennChart(chart: FigureChartSpec, width: number, height: number): string {
+  const sets = Array.isArray(chart.sets) && chart.sets.length >= 2 ? chart.sets.slice(0, 3) : ["A", "B"];
+  const regions = Array.isArray(chart.regions) ? chart.regions : [];
+  const universe = (chart.universe ?? "Ω").trim() || "Ω";
+  const pad = 22;
+  const cx = width / 2;
+  const cy = height / 2 + 4;
+  const parts: string[] = [];
+
+  parts.push(`<rect x="${pad}" y="${pad - 4}" width="${width - pad * 2}" height="${height - pad * 2 + 4}" rx="6" fill="#fafcfe" stroke="${INK}" stroke-width="1.3" />`);
+  parts.push(`<text x="${width - pad - 12}" y="${pad + 14}" font-family="${FONT}" font-size="14" font-style="italic" fill="${INK}" text-anchor="end">${escapeXml(universe)}</text>`);
+
+  if (sets.length === 2) {
+    const r = Math.min(width, height) * 0.27;
+    const dx = r * 0.58;
+    parts.push(`<circle cx="${(cx - dx).toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${ACCENT}" fill-opacity="0.09" stroke="${INK}" stroke-width="1.4" />`);
+    parts.push(`<circle cx="${(cx + dx).toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${ACCENT}" fill-opacity="0.09" stroke="${INK}" stroke-width="1.4" />`);
+    parts.push(label({ x: cx - dx - r * 0.58, y: cy - r * 0.85 }, sets[0], { x: 0, y: 0 }, 15));
+    parts.push(label({ x: cx + dx + r * 0.58, y: cy - r * 0.85 }, sets[1], { x: 0, y: 0 }, 15));
+    const coords: Point[] = [
+      { x: cx - dx - r * 0.22, y: cy },
+      { x: cx, y: cy },
+      { x: cx + dx + r * 0.22, y: cy },
+      { x: pad + 26, y: height - pad - 14 },
+    ];
+    regions.slice(0, 4).forEach((text, i) => {
+      if (text) parts.push(`<text x="${coords[i].x.toFixed(1)}" y="${(coords[i].y + 4).toFixed(1)}" font-family="${FONT}" font-size="12.5" fill="${INK}" text-anchor="middle">${escapeXml(text)}</text>`);
+    });
+  } else {
+    const r = Math.min(width, height) * 0.24;
+    const d = r * 0.56;
+    const centers: Point[] = [
+      { x: cx - d, y: cy - d * 0.48 },
+      { x: cx + d, y: cy - d * 0.48 },
+      { x: cx, y: cy + d * 0.68 },
+    ];
+    const labelPos: Point[] = [
+      { x: centers[0].x - r * 0.88, y: centers[0].y - r * 0.65 },
+      { x: centers[1].x + r * 0.88, y: centers[1].y - r * 0.65 },
+      { x: centers[2].x + r * 0.92, y: centers[2].y + r * 0.72 },
+    ];
+    centers.forEach((c, i) => {
+      parts.push(`<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${ACCENT}" fill-opacity="0.08" stroke="${INK}" stroke-width="1.35" />`);
+      parts.push(label(labelPos[i], sets[i], { x: 0, y: 0 }, 14));
+    });
+    const rCoords: Point[] = [
+      { x: centers[0].x - d * 0.45, y: centers[0].y - d * 0.15 },
+      { x: centers[1].x + d * 0.45, y: centers[1].y - d * 0.15 },
+      { x: centers[2].x, y: centers[2].y + d * 0.5 },
+      { x: cx, y: centers[0].y - d * 0.22 },
+      { x: cx - d * 0.52, y: cy + d * 0.16 },
+      { x: cx + d * 0.52, y: cy + d * 0.16 },
+      { x: cx, y: cy },
+      { x: pad + 26, y: height - pad - 14 },
+    ];
+    regions.slice(0, 8).forEach((text, i) => {
+      if (text) parts.push(`<text x="${rCoords[i].x.toFixed(1)}" y="${(rCoords[i].y + 4).toFixed(1)}" font-family="${FONT}" font-size="11.5" fill="${INK}" text-anchor="middle">${escapeXml(text)}</text>`);
+    });
+  }
+  return parts.join("");
+}
+
+function renderChart(spec: FigureSpec, width: number, height: number): string {
+  const variant = ["histogram", "normal", "scatter", "bar", "line", "venn"].includes(spec.variant ?? "")
+    ? (spec.variant as string)
+    : "histogram";
+  const chart = spec.chart ?? {};
+  if (variant === "normal") return renderNormalChart(chart, width, height);
+  if (variant === "scatter") return renderScatterChart(chart, width, height);
+  if (variant === "bar") return renderBarOrLineChart(chart, false, width, height);
+  if (variant === "line") return renderBarOrLineChart(chart, true, width, height);
+  if (variant === "venn") return renderVennChart(chart, width, height);
+  return renderHistogram(chart, width, height);
+}
+
 /* ------------------------------------------------------------------ 入口 */
 
 const renderers: Record<FigureTemplate, (spec: FigureSpec, width: number, height: number) => string> = {
@@ -1709,14 +2101,16 @@ const renderers: Record<FigureTemplate, (spec: FigureSpec, width: number, height
   conic: renderConic,
   solid: renderSolid,
   polyhedron: renderPolyhedron,
+  chart: renderChart,
 };
 
-export const figureTemplateNames: FigureTemplate[] = ["cuboid", "pyramid", "triangle", "axes", "conic", "solid", "polyhedron"];
+export const figureTemplateNames: FigureTemplate[] = ["cuboid", "pyramid", "triangle", "axes", "conic", "solid", "polyhedron", "chart"];
 
 export function renderFigureSvg(spec: FigureSpec): RenderedFigure {
   const polyhedron = spec.template === "polyhedron";
-  const width = Math.round(spec.width && spec.width > 80 ? spec.width : polyhedron ? 420 : 360);
-  const height = Math.round(spec.height && spec.height > 60 ? spec.height : polyhedron ? 360 : 240);
+  const isChart = spec.template === "chart";
+  const width = Math.round(spec.width && spec.width > 80 ? spec.width : polyhedron ? 420 : isChart ? 420 : 360);
+  const height = Math.round(spec.height && spec.height > 60 ? spec.height : polyhedron ? 360 : isChart ? 270 : 240);
   const renderer = renderers[spec.template] ?? renderers.cuboid;
   const captionText = spec.caption && spec.caption.length > 30 ? `${spec.caption.slice(0, 29)}…` : spec.caption;
   // 图注单独占底部一条带，主体按去掉图注带后的高度排版，避免字母和图注叠在一起。
@@ -1830,6 +2224,56 @@ export function normalizeFigureSpec(raw: unknown): FigureSpec | null {
     else if (normalizedVariant === "parabola_up") { normalizedVariant = "parabola"; params.opening = 2; }
     else if (normalizedVariant === "parabola_down") { normalizedVariant = "parabola"; params.opening = 3; }
   }
+  let chartSpec: FigureChartSpec | undefined;
+  if (template === "chart" && value.chart && typeof value.chart === "object") {
+    const rawChart = value.chart as Record<string, unknown>;
+    const numArr = (arr: unknown, cap = 24) =>
+      Array.isArray(arr) ? arr.slice(0, cap).map(Number).filter(Number.isFinite) : undefined;
+    const strArr = (arr: unknown, cap = 24) =>
+      Array.isArray(arr) ? arr.slice(0, cap).map((item) => String(item ?? "").slice(0, 20)) : undefined;
+    const xTicks = Array.isArray(rawChart.xTicks)
+      ? rawChart.xTicks.slice(0, 10).map((t) => {
+        const entry = t as { x?: unknown; label?: unknown };
+        const x = Number(entry?.x);
+        return Number.isFinite(x) ? { x, label: String(entry?.label ?? formatTickNum(x)).slice(0, 16) } : null;
+      }).filter((item): item is { x: number; label: string } => item !== null)
+      : undefined;
+    const dataPoints = Array.isArray(rawChart.dataPoints)
+      ? rawChart.dataPoints.slice(0, 40).map((p) => {
+        const entry = p as { x?: unknown; y?: unknown; label?: unknown };
+        const x = Number(entry?.x), y = Number(entry?.y);
+        return Number.isFinite(x) && Number.isFinite(y)
+          ? { x, y, label: typeof entry?.label === "string" ? entry.label.slice(0, 12) : undefined }
+          : null;
+      }).filter((item): item is { x: number; y: number; label: string | undefined } => item !== null)
+      : undefined;
+    const rawReg = rawChart.regression && typeof rawChart.regression === "object" ? rawChart.regression as { slope?: unknown; intercept?: unknown; label?: unknown } : null;
+    const regression = rawReg && Number.isFinite(Number(rawReg.slope)) && Number.isFinite(Number(rawReg.intercept))
+      ? { slope: Number(rawReg.slope), intercept: Number(rawReg.intercept), label: typeof rawReg.label === "string" ? rawReg.label.slice(0, 24) : undefined }
+      : undefined;
+    chartSpec = {
+      xLabel: typeof rawChart.xLabel === "string" ? rawChart.xLabel.slice(0, 24) : undefined,
+      yLabel: typeof rawChart.yLabel === "string" ? rawChart.yLabel.slice(0, 24) : undefined,
+      bins: numArr(rawChart.bins, 20),
+      heights: numArr(rawChart.heights, 20),
+      yLabels: strArr(rawChart.yLabels, 20),
+      barLabels: strArr(rawChart.barLabels, 20),
+      categories: strArr(rawChart.categories, 16),
+      values: numArr(rawChart.values, 16),
+      valueLabels: strArr(rawChart.valueLabels, 16),
+      mu: rawChart.mu !== undefined && Number.isFinite(Number(rawChart.mu)) ? Number(rawChart.mu) : undefined,
+      sigma: rawChart.sigma !== undefined && Number.isFinite(Number(rawChart.sigma)) && Number(rawChart.sigma) > 0 ? Number(rawChart.sigma) : undefined,
+      shadeFrom: rawChart.shadeFrom !== undefined && Number.isFinite(Number(rawChart.shadeFrom)) ? Number(rawChart.shadeFrom) : undefined,
+      shadeTo: rawChart.shadeTo !== undefined && Number.isFinite(Number(rawChart.shadeTo)) ? Number(rawChart.shadeTo) : undefined,
+      xTicks: xTicks?.length ? xTicks : undefined,
+      dataPoints: dataPoints?.length ? dataPoints : undefined,
+      showRegression: rawChart.showRegression === true ? true : undefined,
+      regression,
+      sets: strArr(rawChart.sets, 3),
+      universe: typeof rawChart.universe === "string" ? rawChart.universe.slice(0, 8) : undefined,
+      regions: strArr(rawChart.regions, 8),
+    };
+  }
   return {
     template,
     labels,
@@ -1855,6 +2299,7 @@ export function normalizeFigureSpec(raw: unknown): FigureSpec | null {
       }).filter((segment) => segment.from && segment.to)
       : undefined,
     curves: curves?.length ? curves : undefined,
+    chart: chartSpec,
     showHidden: value.showHidden !== false,
     caption: typeof value.caption === "string" ? value.caption.slice(0, 80) : undefined,
     width: typeof value.width === "number" ? value.width : undefined,
@@ -1890,5 +2335,11 @@ export function figureTemplateCatalog() {
     "solid 旋转体/台体：variant 取 cylinder(圆柱)/cone(圆锥)/frustum(圆台)/sphere(球)/prismfrustum(棱台)；params{r:下底半径, r2:上底半径(仅圆台/棱台), h:高, showInsphere:1 画内接球}",
     "polyhedron 任意多面体/楔形/非标准棱柱（底面平行四边形 + 顶边 PQ、ABCDPQ 等多顶点立体，或任何套不进长方体/棱锥/旋转体的立体；不要硬套 pyramid/cuboid/solid）：spacePoints 列出全部顶点 [{id:'A',x:数值,y:数值,z:数值,label:'A'},...]（标签取 label，缺省用 id）；spaceSegments 列出全部棱 [{from:[x,y,z],to:[x,y,z],hidden:true/false,auxiliary:true/false}]；坐标约定 x 向右、y 向纸面后方、z 向上、底面 z=0。被遮挡的棱 hidden:true（深色虚线；showHidden:false 时不画）；题目给出的辅助线（如 MD、高、垂线）hidden:true 且 auxiliary:true（略浅虚线，始终保留）；可见棱不写 hidden。from/to 也可直接写顶点 id（如 from:'A',to:'B'）。labels/params 对 polyhedron 不需要，图注用 caption",
     "conic 圆锥曲线：variant 取 ellipse/hyperbola/parabola；椭圆与双曲线用 params{a,b}（a 半长轴/实半轴、b 半短轴/虚半轴，焦点在 y 轴时加 vertical:1），抛物线用 params{p}（默认开口向右 y²=2px；opening:1 开口向左 y²=-2px，opening:2 开口向上 x²=2py，opening:3 开口向下 x²=-2py）；可选 params{showFoci:1/0, showAsymptotes:1/0, showDirectrix:1/0}；labels 前两个是焦点（如 F₁,F₂）。图上有额外点（P、Q）时用 points:[{id:P,x:数值,y:数值}]，坐标取图中坐标系里的真实值；点之间的连线用 segments:[{from:P,to:F1}]。注意：segments 里焦点一律写 F1、F2，虚线加 dashed:true",
+    "chart 概率与统计图（频率分布直方图、正态分布密度曲线、散点图/回归直线、条形图、折线图、韦恩图；params/labels 留空，数据全部写在 chart 字段里）：",
+    "  · variant=\"histogram\"（频率分布直方图）：chart{xLabel:'红灯等待时间/秒', yLabel:'频率/组距', bins:[55,65,75,85,95,105], heights:[0.01,0.025,0.035,0.02,0.01], yLabels:['0.01','0.025','a','0.02','0.01']}。若纵轴有字母如 a/2a，heights 必须按总面积=1（Σheight×组距=1）或原图比例填具体正数，yLabels 对应位置写字母 'a'！",
+    "  · variant=\"normal\"（正态分布密度曲线）：chart{mu:110, sigma:10, shadeFrom:100, shadeTo:120, xTicks:[{x:100,label:'100'},{x:110,label:'110'},{x:120,label:'120'}], xLabel:'x'}",
+    "  · variant=\"scatter\"（散点图与回归直线）：chart{xLabel:'x', yLabel:'y', dataPoints:[{x:1,y:2},{x:2,y:3.8},...], showRegression:true}",
+    "  · variant=\"bar\" 或 \"line\"（条形图/折线图）：chart{xLabel:'类别', yLabel:'频数', categories:['A','B','C'], values:[12,25,18], valueLabels:['12','25','18']}",
+    "  · variant=\"venn\"（韦恩图/集合事件关系）：chart{universe:'Ω', sets:['A','B'], regions:['0.3','0.2','0.4','0.1']}",
   ].join("\n");
 }

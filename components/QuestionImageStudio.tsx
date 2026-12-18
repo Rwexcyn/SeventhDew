@@ -460,7 +460,7 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
             </div>
             <p className="figure-hint">AI 会结合题干、你的补充描述{referenceUrl ? "与左侧参考图" : ""}自动选择平面/立体工具绘制；生成后可核对微调再插入。</p>
             {model && <p className="figure-meta">模型：{model}</p>}
-            {spec && <p className="figure-meta">AI 判断：{["triangle", "axes", "conic"].includes(spec.template) ? "平面几何（平面标注图）" : "立体几何（3D 标注图）"} · 已自动选择对应工具</p>}
+            {spec && <p className="figure-meta">AI 判断：{spec.template === "chart" ? "概率与统计图（矢量标注图）" : ["triangle", "axes", "conic"].includes(spec.template) ? "平面几何（平面标注图）" : "立体几何（3D 标注图）"} · 已自动选择对应工具</p>}
             {error && <p className="form-error" role="alert">{error}</p>}
             {notice && <p className="figure-notice" role="status">{notice}</p>}
             <div className="image-studio-ai-preview">

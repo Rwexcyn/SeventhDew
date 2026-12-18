@@ -205,3 +205,88 @@ test('conic 圆锥曲线支持竖轴焦点（vertical:1）与抛物线四方向�
   assert.notEqual(renderFigureSvg(paraUp).svg, renderFigureSvg(paraRight).svg);
   assert.match(renderFigureSvg(paraUp).svg, />准线<\/text>/);
 });
+
+test('chart 概率统计模板支持直方图（含纵轴字母刻度）、正态分布、散点回归、条形/折线与韦恩图', () => {
+  // 频率分布直方图（含未知字母 a 与组距刻度 55..105）
+  const hist = normalizeFigureSpec({
+    template: 'chart',
+    variant: 'histogram',
+    labels: [],
+    params: {},
+    chart: {
+      xLabel: '红灯等待时间/秒',
+      yLabel: '频率/组距',
+      bins: [55, 65, 75, 85, 95, 105],
+      heights: [0.01, 0.025, 0.035, 0.02, 0.01],
+      yLabels: ['0.01', '0.025', 'a', '0.02', '0.01'],
+    },
+    caption: '红灯等待时间频率分布直方图',
+  });
+  const histSvg = renderFigureSvg(hist).svg;
+  assert.match(histSvg, />频率\/组距<\/text>/);
+  assert.match(histSvg, />红灯等待时间\/秒<\/text>/);
+  assert.match(histSvg, /font-style="italic"[^>]*>a<\/text>/);
+  assert.match(histSvg, />55<\/text>/);
+  assert.match(histSvg, />105<\/text>/);
+  assert.match(histSvg, /stroke-dasharray="3 3"/);
+
+  // 正态分布曲线与阴影
+  const normal = normalizeFigureSpec({
+    template: 'chart',
+    variant: 'normal',
+    labels: [],
+    params: {},
+    chart: { mu: 110, sigma: 10, shadeFrom: 100, shadeTo: 120 },
+  });
+  const normalSvg = renderFigureSvg(normal).svg;
+  assert.match(normalSvg, /fill-opacity="0\.18"/);
+  assert.match(normalSvg, />110<\/text>/);
+
+  // 散点图 + 自动最小二乘回归线
+  const scatter = normalizeFigureSpec({
+    template: 'chart',
+    variant: 'scatter',
+    labels: [],
+    params: {},
+    chart: {
+      xLabel: 'x',
+      yLabel: 'y',
+      dataPoints: [{ x: 1, y: 2.1 }, { x: 2, y: 3.9 }, { x: 3, y: 6.2 }, { x: 4, y: 7.8 }],
+      showRegression: true,
+    },
+  });
+  const scatterSvg = renderFigureSvg(scatter).svg;
+  assert.match(scatterSvg, /<circle /);
+  assert.match(scatterSvg, /stroke-dasharray="6 4"/);
+
+  // 条形图与折线图
+  const bar = normalizeFigureSpec({
+    template: 'chart',
+    variant: 'bar',
+    labels: [],
+    params: {},
+    chart: { categories: ['甲', '乙', '丙'], values: [12, 24, 18] },
+  });
+  assert.match(renderFigureSvg(bar).svg, />乙<\/text>/);
+
+  const lineChart = normalizeFigureSpec({
+    template: 'chart',
+    variant: 'line',
+    labels: [],
+    params: {},
+    chart: { categories: ['1月', '2月', '3月'], values: [10, 18, 15] },
+  });
+  assert.match(renderFigureSvg(lineChart).svg, /<path d="M/);
+
+  // 韦恩图
+  const venn = normalizeFigureSpec({
+    template: 'chart',
+    variant: 'venn',
+    labels: [],
+    params: {},
+    chart: { universe: 'Ω', sets: ['A', 'B'], regions: ['0.3', '0.2', '0.4', '0.1'] },
+  });
+  const vennSvg = renderFigureSvg(venn).svg;
+  assert.match(vennSvg, />Ω<\/text>/);
+  assert.match(vennSvg, />0\.2<\/text>/);
+});

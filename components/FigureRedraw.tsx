@@ -23,6 +23,7 @@ const TEMPLATE_LABELS: Record<string, string> = {
   axes: "平面直角坐标系",
   conic: "圆锥曲线",
   solid: "旋转体 / 台体",
+  chart: "概率与统计图",
 };
 
 const pointsToText = (points?: FigureSpec["points"]) =>

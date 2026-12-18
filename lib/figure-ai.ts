@@ -69,6 +69,8 @@ const SYSTEM = [
   "只输出一个 JSON 对象，不要 markdown、不要解释。",
   "",
   "第一步必须先判断题型：",
+  "- 概率与统计图形（频率分布直方图、正态分布密度曲线、散点图/线性回归、条形图、折线图、韦恩图/集合事件图）：必须用 template=\"chart\" + 对应 variant（histogram/normal/scatter/bar/line/venn），数据写在 chart 字段里，绝不要拒绝或返回 unsupported！",
+  "  · 画频率分布直方图（variant=\"histogram\"）时，若纵轴有未知字母（如 a、2a、m），必须按「各组矩形面积和=1（Σheight×组距=1）」或原图柱高比例算出具体正数填进 chart.heights，同时在 chart.yLabels 对应位置保留字母（如 \"a\"），完整还原原卷刻度与横纵轴名称。",
   "- 平面几何与函数图象（三角形、圆、直线、坐标系、正弦/余弦/指对数/多项式函数图象、圆锥曲线）：template 用 triangle / axes / conic，不要用 spacePoints。",
   "  · 若题目有函数图象（如 f(x)=sin(ωx+φ)、f(x)=ax^3+bx、y=e^x、y=ln x）或平面圆/直线，必须用 template=\"axes\"，并填写 curves、points、segments！",
   "  · 特别注意：当函数含未知符号参数（如 ω、φ、a、b、k 等）时，绝对不能留空 curves 或直接输出未赋值的字母；必须结合原图形态选取一组具体合理的数值（例如 f(x)=sin(ωx+φ) 选 expr:\"sin(1.5*x + 0.5)\"，并把图中标出的点 A、B、C 算到曲线与坐标轴对应的真实坐标上，再连出线段 AC 等），在 caption 里注明「示意，请按题目核对」。",
@@ -115,7 +117,7 @@ const SYSTEM = [
   "",
   "其他要求：",
   "1. 图形以题目文字和原图为准；题目没给出的点/线不要加。题干/原图里出现的点、棱、辅助线（如 MD、CE、PM、BD）必须画全；解析里为证明临时构造、题干/原图没有的点/线（如取 AB 中点 F 连 EF、CF，或解析里临时取的中点连线）不要画进图里。",
-  "2. 如果题目不需要示意图、是纯代数/概率统计，或无法可靠确定图形，输出 {\"unsupported\":true,\"reason\":\"简短原因\"}。",
+  "2. 如果题目完全不需要示意图（如纯文字计算题），或确实无法可靠确定图形，才输出 {\"unsupported\":true,\"reason\":\"简短原因\"}；频率分布直方图、正态分布图、散点图、条形图、折线图、韦恩图均已有 chart 模板，禁止以概率统计为由拒绝。",
   "3. 老师补充描述优先于你的猜测；描述里要求“只画某物/不画某物”必须遵守。",
   "4. caption 写一句图注（不超过 30 字）；如果尺寸/点是示意，写「示意，请按题目核对」。",
 ].join("\n");
@@ -168,9 +170,11 @@ export async function generateLabeledFigure(ownerId: string, questionId: string,
   // 仍不合格（或模型调用失败）则用确定性预设兜底，保证图形稳定正确。
   const preset = detectPolyhedronPreset({ stem: question.stem, analysis: question.analysis, description });
   const generalPolyhedron = preset === null && (looksLikeGeneralPolyhedron(question.stem) || looksLikeComplexPyramid(question.stem));
-  const looksLikeFunctionGraph = !preset && !generalPolyhedron && /(?:sin|cos|tan|ln|log|e\^|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\)|图象|图像|曲线|抛物线|双曲线|椭圆|函数)/i.test(question.stem);
+  const combinedText = `${question.stem}\n${description}`;
+  const looksLikeStatChart = !preset && !generalPolyhedron && /(?:直方图|频率分布|频率\/组距|正态分布|散点图|回归直线|条形图|柱状图|折线图|韦恩图|Venn)/i.test(combinedText);
+  const looksLikeFunctionGraph = !preset && !generalPolyhedron && !looksLikeStatChart && /(?:sin|cos|tan|ln|log|e\^|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\)|图象|图像|曲线|抛物线|双曲线|椭圆|函数)/i.test(combinedText);
   const polyhedronRetry = preset !== null || generalPolyhedron;
-  const totalAttempts = polyhedronRetry || looksLikeFunctionGraph ? 2 : 1;
+  const totalAttempts = polyhedronRetry || looksLikeFunctionGraph || looksLikeStatChart ? 2 : 1;
   const baseText = questionPrompt(question, description, referenceImage);
 
   let correction = "";
@@ -220,9 +224,11 @@ export async function generateLabeledFigure(ownerId: string, questionId: string,
     if (parsed.unsupported === true) {
       const reason = String(parsed.reason ?? "模型判断为纯文字/非图形题");
       lastError = new FigureAiError(`这题不适合自动画图：${reason}`);
-      if (!polyhedronRetry) throw lastError;
+      if (!polyhedronRetry && !looksLikeStatChart) throw lastError;
       if (lastAttempt) break;
-      correction = buildPolyhedronRetryText(preset, [`上一轮误判为不支持的图形（${reason}）；本题需要多面体示意图`], { general: generalPolyhedron });
+      correction = looksLikeStatChart
+        ? `上一轮误判为不支持的图形（${reason}）；系统已内置 template="chart" 概率统计图模板（支持 histogram 频率分布直方图、normal 正态分布、scatter 散点回归、bar/line、venn 韦恩图），请务必按原图与题干输出完整的 chart FigureSpec JSON！`
+        : buildPolyhedronRetryText(preset, [`上一轮误判为不支持的图形（${reason}）；本题需要多面体示意图`], { general: generalPolyhedron });
       continue;
     }
 
