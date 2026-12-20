@@ -309,7 +309,7 @@ try {
     await waitReady(`http://127.0.0.1:${apiPort}/api/ready?dependencies=1`, instanceId);
   });
   bootTasks.push(apiReadyPromise);
-  start("web", ["node_modules/next/dist/bin/next", mode, "-H", process.env.JIANTI_WEB_HOST ?? "0.0.0.0", "-p", String(webPort)]);
+  start("web", ["node_modules/next/dist/bin/next", mode, "-H", process.env.JIANTI_WEB_HOST ?? "127.0.0.1", "-p", String(webPort)]);
   bootTasks.push(waitReady(`http://127.0.0.1:${webPort}/api/ready`));
   await Promise.all(bootTasks);
   await mkdir(path.dirname(statePath), { recursive: true });

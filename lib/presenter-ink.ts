@@ -1,6 +1,6 @@
 /**
- * Shared normalized ink & sync protocol for ClassroomPresenter (Mac) and PresenterPad (iPad).
- * Coordinates are normalized to [0, 1] so strokes stay aligned across different screen ratios.
+ * Normalized pressure-sensitive ink rendering for ClassroomPresenter.
+ * Coordinates are normalized to [0, 1] so strokes stay aligned across window resizes.
  */
 
 export type InkPoint = {
@@ -17,62 +17,18 @@ export type InkStroke = {
   points: InkPoint[];
 };
 
-export type LaserPoint = { x: number; y: number } | null;
-
-export type SyncedPresenterQuestion = {
-  id: string;
-  number?: string;
-  type: string;
-  stem: string;
-  options?: Array<{ key: string; content: string }>;
-  answer?: string | null;
-  analysis?: string | null;
-  teacherNote?: string | null;
-  difficulty?: string | null;
-  tags?: string[];
-  sourceLabel?: string;
-  assets?: Array<{
-    id: string;
-    role: string;
-    url?: string | null;
-    label?: string;
-  }>;
-};
-
-export type PresenterSessionSnapshot = {
-  sessionId: string;
-  title: string;
-  questions: SyncedPresenterQuestion[];
-  index: number;
-  revealStep: number;
-  boardTheme: "light" | "dark";
-  strokesByIndex: Record<number, InkStroke[]>;
-  ipadCount: number;
-};
-
-export type SyncSender = "host" | "ipad";
-
-export type PresenterSyncEvent =
-  | { type: "snapshot"; state: PresenterSessionSnapshot }
-  | { type: "presence"; ipadCount: number }
-  | { type: "stroke_start"; questionIndex: number; stroke: InkStroke; sender: SyncSender }
-  | { type: "stroke_points"; questionIndex: number; strokeId: string; points: InkPoint[]; sender: SyncSender }
-  | { type: "stroke_end"; questionIndex: number; strokeId: string; sender: SyncSender }
-  | { type: "undo"; questionIndex: number; sender: SyncSender }
-  | { type: "clear"; questionIndex: number; sender: SyncSender }
-  | { type: "laser"; pos: LaserPoint; sender: SyncSender }
-  | { type: "navigate"; index: number; revealStep?: number; sender: SyncSender }
-  | { type: "reveal"; revealStep: number; sender: SyncSender }
-  | { type: "theme"; boardTheme: "light" | "dark"; sender: SyncSender };
-
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
 function pressureWidth(baseWidth: number, pressure: number | undefined) {
   const p = pressure === undefined || !Number.isFinite(pressure) ? 0.5 : clamp(pressure, 0.08, 1);
-  // Subtle Apple Pencil taper: light strokes stay crisp, firm presses feel juicy.
   return baseWidth * (0.58 + p * 0.88);
+}
+
+export function shouldKeepPoint(prev: InkPoint | undefined, next: InkPoint, minDist = 0.0022): boolean {
+  if (!prev) return true;
+  return Math.hypot(next.x - prev.x, next.y - prev.y) >= minDist;
 }
 
 /**
@@ -118,14 +74,12 @@ export function drawSmoothStroke(
   let prevMidX = ((pts[0].x + pts[1].x) / 2) * widthPx;
   let prevMidY = ((pts[0].y + pts[1].y) / 2) * heightPx;
 
-  // Initial segment from first point to first midpoint.
   ctx.lineWidth = pressureWidth(stroke.width, pts[0].p);
   ctx.beginPath();
   ctx.moveTo(pts[0].x * widthPx, pts[0].y * heightPx);
   ctx.lineTo(prevMidX, prevMidY);
   ctx.stroke();
 
-  // Smooth quadratic segments between consecutive midpoints.
   for (let i = 1; i < pts.length - 1; i += 1) {
     const curr = pts[i];
     const next = pts[i + 1];
@@ -140,7 +94,6 @@ export function drawSmoothStroke(
     prevMidY = midY;
   }
 
-  // Final segment to last point.
   const last = pts[pts.length - 1];
   ctx.lineWidth = pressureWidth(stroke.width, last.p);
   ctx.beginPath();
@@ -151,14 +104,8 @@ export function drawSmoothStroke(
   ctx.restore();
 }
 
-export function shouldKeepPoint(prev: InkPoint | undefined, next: InkPoint, minDist = 0.0022): boolean {
-  if (!prev) return true;
-  return Math.hypot(next.x - prev.x, next.y - prev.y) >= minDist;
-}
-
 /**
  * Draw ONLY newly appended points for a stroke in O(new points) time without clearing the canvas.
- * Matches drawSmoothStroke geometry so incremental strokes look identical to full redraws.
  */
 export function drawStrokeIncrement(
   ctx: CanvasRenderingContext2D,
@@ -199,7 +146,6 @@ export function drawStrokeIncrement(
     return;
   }
 
-  // First time we reach 3+ points: draw the opening half-segment pts[0] -> mid(0, 1).
   if (prevCount < 3) {
     ctx.lineWidth = pressureWidth(stroke.width, pts[0].p);
     ctx.beginPath();

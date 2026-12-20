@@ -2,10 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Crosshair,
   Eraser,
   Eye,
@@ -18,7 +16,6 @@ import {
   PenTool,
   Plus,
   Presentation,
-  Smartphone,
   StickyNote,
   Sun,
   Undo2,
@@ -35,9 +32,7 @@ import {
   shouldKeepPoint,
   type InkPoint,
   type InkStroke,
-  type PresenterSyncEvent,
 } from "../lib/presenter-ink";
-import { renderQrSvg } from "../lib/qr-svg";
 import { MathText } from "./MathText";
 
 export type PresenterQuestion = {
@@ -61,14 +56,6 @@ const PEN_COLORS = [
   { id: "green", label: "绿笔", color: "#2e7d32", width: 3.5 },
   { id: "amber", label: "荧光黄", color: "rgba(255, 193, 7, 0.45)", width: 14 },
 ] as const;
-
-type PairSession = {
-  sessionId: string;
-  token: string;
-  lanUrl: string;
-  lanIps: string[];
-  port: number;
-};
 
 export function ClassroomPresenter({
   title = "课堂投屏讲题",
@@ -94,15 +81,6 @@ export function ClassroomPresenter({
   const [noteOpen, setNoteOpen] = useState(false);
   const [palmRejection, setPalmRejection] = useState(false);
 
-  // iPad 无线配对状态
-  const [pairOpen, setPairOpen] = useState(false);
-  const [pairLoading, setPairLoading] = useState(false);
-  const [pairError, setPairError] = useState("");
-  const [pairSession, setPairSession] = useState<PairSession | null>(null);
-  const [selectedIp, setSelectedIp] = useState("");
-  const [ipadCount, setIpadCount] = useState(0);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-
   const rootRef = useRef<HTMLDivElement>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -113,28 +91,11 @@ export function ClassroomPresenter({
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const recordedRef = useRef(false);
 
-  // 同步相关 ref（单通道串行合并发送，彻底消除 HTTP 连接堆积与延迟）
-  const sessionRef = useRef<PairSession | null>(null);
-  sessionRef.current = pairSession;
-  const syncQueueRef = useRef<Array<Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>>>([]);
-  const syncInFlightRef = useRef(false);
-
   const current = questions[index];
   const analysisSteps = useMemo(() => splitAnalysisSteps(current?.analysis), [current?.analysis]);
   const maxRevealStep = 1 + Math.max(1, analysisSteps.length);
   const drawEnabled = toolMode === "draw";
   const laserEnabled = toolMode === "laser";
-
-  const activeLanUrl = useMemo(() => {
-    if (!pairSession) return "";
-    const ip = selectedIp || pairSession.lanIps[0] || "127.0.0.1";
-    return `http://${ip}:${pairSession.port}/present/${pairSession.sessionId}?t=${encodeURIComponent(pairSession.token)}`;
-  }, [pairSession, selectedIp]);
-
-  const qrSvg = useMemo(() => {
-    if (!activeLanUrl) return "";
-    try { return renderQrSvg(activeLanUrl, 196); } catch { return ""; }
-  }, [activeLanUrl]);
 
   // 打开课堂投屏时自动记录一次讲评履历（服务端 20 分钟内自动去重）
   useEffect(() => {
@@ -146,10 +107,6 @@ export function ClassroomPresenter({
       body: JSON.stringify({ ids: questions.map((item) => item.id), title }),
     }).catch(() => undefined);
   }, [questions, title]);
-
-  const currentStrokes = useCallback((qIdx = indexRef.current) => {
-    return strokesByIndexRef.current[qIdx] ?? [];
-  }, []);
 
   const redrawStrokes = useCallback((qIdx = indexRef.current) => {
     const canvas = canvasRef.current;
@@ -173,93 +130,37 @@ export function ClassroomPresenter({
     drawStrokeIncrement(ctx, stroke, prevCount, width, height);
   }, [redrawStrokes]);
 
-  const pumpQueue = useCallback(() => {
-    if (syncInFlightRef.current) return;
-    const session = sessionRef.current;
-    const next = syncQueueRef.current.shift();
-    if (!session || !next) return;
-    syncInFlightRef.current = true;
-    void fetch(`/api/presenter-sessions/${encodeURIComponent(session.sessionId)}?t=${encodeURIComponent(session.token)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(next),
-    }).catch(() => undefined).finally(() => {
-      syncInFlightRef.current = false;
-      if (syncQueueRef.current.length) pumpQueue();
-    });
-  }, []);
-
-  const postEvent = useCallback((event: Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>) => {
-    if (!sessionRef.current) return;
-    const queue = syncQueueRef.current;
-    if (event.type === "stroke_points") {
-      const tail = queue.at(-1);
-      if (tail && tail.type === "stroke_points" && tail.questionIndex === event.questionIndex && tail.strokeId === event.strokeId) {
-        tail.points.push(...event.points);
-        pumpQueue();
-        return;
-      }
-      queue.push({ ...event, points: [...event.points] });
-    } else if (event.type === "laser") {
-      const existingIdx = queue.findIndex((item) => item.type === "laser");
-      if (existingIdx !== -1) queue[existingIdx] = event;
-      else queue.push(event);
-    } else {
-      queue.push(event);
-    }
-    pumpQueue();
-  }, [pumpQueue]);
-
-  const flushPendingPoints = useCallback(() => {
-    pumpQueue();
-  }, [pumpQueue]);
-
-  const clearCanvas = useCallback((sync = true) => {
+  const clearCanvas = useCallback(() => {
     const qIdx = indexRef.current;
     strokesByIndexRef.current[qIdx] = [];
     activeStrokeRef.current = null;
     setStrokeCount(0);
     redrawStrokes(qIdx);
-    if (sync) postEvent({ type: "clear", questionIndex: qIdx, sender: "host" });
-  }, [postEvent, redrawStrokes]);
+  }, [redrawStrokes]);
 
-  const undoStroke = useCallback((sync = true) => {
+  const undoStroke = useCallback(() => {
     const qIdx = indexRef.current;
     const list = strokesByIndexRef.current[qIdx];
     if (!list?.length) return;
     list.pop();
     setStrokeCount(list.length);
     redrawStrokes(qIdx);
-    if (sync) postEvent({ type: "undo", questionIndex: qIdx, sender: "host" });
-  }, [postEvent, redrawStrokes]);
+  }, [redrawStrokes]);
 
-  const goTo = useCallback((nextIdx: number, sync = true, nextReveal = 0) => {
+  const goTo = useCallback((nextIdx: number) => {
     const bounded = Math.min(Math.max(0, nextIdx), Math.max(0, questions.length - 1));
     indexRef.current = bounded;
     setIndex(bounded);
-    setRevealStep(nextReveal);
+    setRevealStep(0);
     setNoteOpen(false);
     setLaserPos(null);
     setStrokeCount((strokesByIndexRef.current[bounded] ?? []).length);
     redrawStrokes(bounded);
-    if (sync) postEvent({ type: "navigate", index: bounded, revealStep: nextReveal, sender: "host" });
-  }, [postEvent, questions.length, redrawStrokes]);
+  }, [questions.length, redrawStrokes]);
 
   const stepReveal = useCallback(() => {
-    setRevealStep((step) => {
-      const next = step < maxRevealStep ? step + 1 : 0;
-      postEvent({ type: "reveal", revealStep: next, sender: "host" });
-      return next;
-    });
-  }, [maxRevealStep, postEvent]);
-
-  const toggleTheme = useCallback(() => {
-    setBoardTheme((prev) => {
-      const next = prev === "light" ? "dark" : "light";
-      postEvent({ type: "theme", boardTheme: next, sender: "host" });
-      return next;
-    });
-  }, [postEvent]);
+    setRevealStep((step) => (step < maxRevealStep ? step + 1 : 0));
+  }, [maxRevealStep]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -270,143 +171,6 @@ export function ClassroomPresenter({
       }
     } catch {}
   }, []);
-
-  // 打开 iPad 扫码配对（复用已创建的会话）
-  const openIpadPairing = useCallback(async () => {
-    setPairOpen((prev) => !prev);
-    if (pairSession || pairLoading) return;
-    setPairLoading(true);
-    setPairError("");
-    try {
-      const response = await fetch("/api/presenter-sessions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          title,
-          questions: questions.map((q) => ({
-            id: q.id,
-            number: q.number,
-            type: q.type,
-            stem: q.stem,
-            options: q.options,
-            answer: q.answer ?? null,
-            analysis: q.analysis ?? null,
-            teacherNote: q.teacherNote ?? null,
-            difficulty: q.difficulty ?? null,
-            tags: q.tags,
-            sourceLabel: q.sourceLabel,
-            assets: q.assets?.map((a) => ({ id: a.id, role: a.role ?? "question", url: a.url ?? null, label: a.label })),
-          })),
-          index: indexRef.current,
-          revealStep,
-          boardTheme,
-          strokesByIndex: strokesByIndexRef.current,
-        }),
-      });
-      const data = await response.json().catch(() => ({})) as Partial<PairSession> & { error?: string };
-      if (!response.ok || !data.sessionId || !data.token || !data.lanUrl) {
-        throw new Error(data.error ?? "创建配对二维码失败");
-      }
-      const created: PairSession = {
-        sessionId: data.sessionId,
-        token: data.token,
-        lanUrl: data.lanUrl,
-        lanIps: data.lanIps ?? [],
-        port: data.port ?? 3050,
-      };
-      setPairSession(created);
-      setSelectedIp(created.lanIps[0] ?? "");
-    } catch (error) {
-      setPairError(error instanceof Error ? error.message : "创建配对二维码失败");
-    } finally {
-      setPairLoading(false);
-    }
-  }, [boardTheme, pairLoading, pairSession, questions, revealStep, title]);
-
-  // 订阅 SSE 接收来自 iPad 的实时笔迹与遥控指令
-  useEffect(() => {
-    if (!pairSession) return;
-    const url = `/api/presenter-sessions/${encodeURIComponent(pairSession.sessionId)}/stream?t=${encodeURIComponent(pairSession.token)}&role=host`;
-    const es = new EventSource(url);
-    es.onmessage = (message) => {
-      let event: PresenterSyncEvent;
-      try { event = JSON.parse(message.data) as PresenterSyncEvent; } catch { return; }
-      if (event.type === "presence") {
-        setIpadCount(event.ipadCount);
-        if (event.ipadCount > 0) setPairOpen(false);
-        return;
-      }
-      if (event.type === "snapshot") {
-        setIpadCount(event.state.ipadCount);
-        return;
-      }
-      if (event.sender !== "ipad") return;
-
-      switch (event.type) {
-        case "stroke_start": {
-          const list = strokesByIndexRef.current[event.questionIndex] ?? [];
-          if (!list.some((s) => s.id === event.stroke.id)) {
-            list.push(event.stroke);
-            strokesByIndexRef.current[event.questionIndex] = list;
-          }
-          if (event.questionIndex === indexRef.current) {
-            setStrokeCount(list.length);
-            drawIncrement(event.stroke, 0);
-          }
-          break;
-        }
-        case "stroke_points": {
-          const list = strokesByIndexRef.current[event.questionIndex];
-          const stroke = list?.find((s) => s.id === event.strokeId);
-          if (stroke) {
-            const prevLen = stroke.points.length;
-            stroke.points.push(...event.points);
-            if (event.questionIndex === indexRef.current) drawIncrement(stroke, prevLen);
-          }
-          break;
-        }
-        case "stroke_end":
-          break;
-        case "undo": {
-          const list = strokesByIndexRef.current[event.questionIndex];
-          if (list?.length) list.pop();
-          if (event.questionIndex === indexRef.current) {
-            setStrokeCount(list?.length ?? 0);
-            redrawStrokes(event.questionIndex);
-          }
-          break;
-        }
-        case "clear": {
-          strokesByIndexRef.current[event.questionIndex] = [];
-          if (event.questionIndex === indexRef.current) {
-            setStrokeCount(0);
-            redrawStrokes(event.questionIndex);
-          }
-          break;
-        }
-        case "laser": {
-          setLaserPos(event.pos);
-          break;
-        }
-        case "navigate": {
-          goTo(event.index, false, event.revealStep ?? 0);
-          break;
-        }
-        case "reveal": {
-          setRevealStep(event.revealStep);
-          break;
-        }
-        case "theme": {
-          setBoardTheme(event.boardTheme);
-          break;
-        }
-      }
-    };
-    return () => {
-      es.close();
-      flushPendingPoints();
-    };
-  }, [flushPendingPoints, goTo, pairSession, redrawStrokes]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -445,7 +209,6 @@ export function ClassroomPresenter({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        if (pairOpen) { setPairOpen(false); return; }
         if (noteOpen) { setNoteOpen(false); return; }
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
         onClose();
@@ -488,7 +251,7 @@ export function ClassroomPresenter({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearCanvas, goTo, index, noteOpen, onClose, pairOpen, stepReveal, toggleFullscreen, undoStroke]);
+  }, [clearCanvas, goTo, index, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
 
   function normPos(event: React.PointerEvent<HTMLCanvasElement>): InkPoint {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -507,7 +270,6 @@ export function ClassroomPresenter({
     const pos = normPos(event);
     if (laserEnabled) {
       setLaserPos({ x: pos.x, y: pos.y });
-      postEvent({ type: "laser", pos: { x: pos.x, y: pos.y }, sender: "host" });
       return;
     }
     if (!drawEnabled) return;
@@ -515,12 +277,11 @@ export function ClassroomPresenter({
     const pen = PEN_COLORS[penIndex] ?? PEN_COLORS[0];
     const stroke: InkStroke = { id: createStrokeId(), color: pen.color, width: pen.width, points: [pos] };
     const qIdx = indexRef.current;
-    const list = [...currentStrokes(qIdx), stroke];
+    const list = [...(strokesByIndexRef.current[qIdx] ?? []), stroke];
     strokesByIndexRef.current[qIdx] = list;
     activeStrokeRef.current = stroke;
     setStrokeCount(list.length);
     drawIncrement(stroke, 0);
-    postEvent({ type: "stroke_start", questionIndex: qIdx, stroke, sender: "host" });
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -537,7 +298,7 @@ export function ClassroomPresenter({
     const samples = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [native];
     const list = samples.length ? samples : [native];
     const prevLen = stroke.points.length;
-    const added: InkPoint[] = [];
+    let added = false;
     for (const s of list) {
       const pt: InkPoint = {
         x: Math.min(1, Math.max(0, (s.clientX - rect.left) / Math.max(1, rect.width))),
@@ -546,21 +307,14 @@ export function ClassroomPresenter({
       };
       if (shouldKeepPoint(stroke.points.at(-1), pt)) {
         stroke.points.push(pt);
-        added.push(pt);
+        added = true;
       }
     }
-    if (added.length) {
-      drawIncrement(stroke, prevLen);
-      postEvent({ type: "stroke_points", questionIndex: indexRef.current, strokeId: stroke.id, points: added, sender: "host" });
-    }
+    if (added) drawIncrement(stroke, prevLen);
   }
 
   function handlePointerUp() {
-    const stroke = activeStrokeRef.current;
-    if (!stroke) return;
     activeStrokeRef.current = null;
-    flushPendingPoints();
-    postEvent({ type: "stroke_end", questionIndex: indexRef.current, strokeId: stroke.id, sender: "host" });
   }
 
   if (!current) return null;
@@ -590,15 +344,6 @@ export function ClassroomPresenter({
           {current.sourceLabel && <small className="presenter-source">{current.sourceLabel}</small>}
         </div>
         <div className="presenter-controls">
-          <button
-            type="button"
-            className={`presenter-btn presenter-ipad-btn${ipadCount > 0 ? " connected" : ""}${pairOpen ? " active" : ""}`}
-            onClick={() => void openIpadPairing()}
-            title="同 Wi-Fi 下 iPad 扫码即可无线手写 + 遥控翻页 + 私密看批注"
-          >
-            <Smartphone size={14} />
-            <span>{ipadCount > 0 ? `iPad 已连接${ipadCount > 1 ? ` (${ipadCount})` : ""}` : "连 iPad 写字"}</span>
-          </button>
           <div className="presenter-group" aria-label="字号调节">
             <button type="button" onClick={() => setFontSize((sz) => Math.max(16, sz - 2))} title="缩小字号 (-)"><Minus size={14} /></button>
             <span>{fontSize}px</span>
@@ -627,13 +372,13 @@ export function ClassroomPresenter({
               type="button"
               className={palmRejection ? "active" : ""}
               onClick={() => setPalmRejection((v) => !v)}
-              title={palmRejection ? "防误触已开启（仅 Apple Pencil / 鼠标书写）" : "开启防手掌误触（随航/iPad 推荐）"}
+              title={palmRejection ? "防误触已开启（仅 Apple Pencil / 鼠标书写）" : "开启防手掌误触（随航使用推荐）"}
               aria-label="防手掌误触"
             >
               <Hand size={13} />
             </button>
-            <button type="button" disabled={strokeCount === 0} onClick={() => undoStroke()} title="撤销上一笔 (Z)"><Undo2 size={14} /></button>
-            <button type="button" disabled={strokeCount === 0} onClick={() => clearCanvas()} title="清空批注 (C)"><Eraser size={14} /></button>
+            <button type="button" disabled={strokeCount === 0} onClick={undoStroke} title="撤销上一笔 (Z)"><Undo2 size={14} /></button>
+            <button type="button" disabled={strokeCount === 0} onClick={clearCanvas} title="清空批注 (C)"><Eraser size={14} /></button>
           </div>
           <button
             type="button"
@@ -645,7 +390,7 @@ export function ClassroomPresenter({
             <span>批注</span>
             {hasNote && <i className="presenter-note-dot" aria-hidden="true" />}
           </button>
-          <button type="button" className="presenter-btn" onClick={toggleTheme} title="切换白板 / 黑板">
+          <button type="button" className="presenter-btn" onClick={() => setBoardTheme((t) => (t === "light" ? "dark" : "light"))} title="切换白板 / 黑板">
             {boardTheme === "light" ? <Moon size={14} /> : <Sun size={14} />}
             <span>{boardTheme === "light" ? "黑板" : "白板"}</span>
           </button>
@@ -658,49 +403,6 @@ export function ClassroomPresenter({
         </div>
       </header>
 
-      {pairOpen && (
-        <div className="presenter-ipad-popover" role="dialog" aria-label="连接 iPad 无线手写">
-          <header>
-            <strong><Smartphone size={15} /> 连接 iPad 无线手写伴侣</strong>
-            <button type="button" onClick={() => setPairOpen(false)} aria-label="关闭二维码"><X size={14} /></button>
-          </header>
-          {pairLoading && <p className="presenter-ipad-tip">正在生成局域网连接码…</p>}
-          {pairError && <p className="form-error">{pairError}</p>}
-          {pairSession && (
-            <>
-              <div className="presenter-qr-box" dangerouslySetInnerHTML={{ __html: qrSvg }} />
-              <p className="presenter-ipad-tip">
-                确保 iPad 与 Mac 连接<strong>同一个 Wi-Fi</strong>，用 iPad 相机扫码打开即可用 Apple Pencil 实时书写、切题、私密看批注。
-              </p>
-              {pairSession.lanIps.length > 1 && (
-                <label className="presenter-ip-select">
-                  <span>切换网卡地址：</span>
-                  <select value={selectedIp || pairSession.lanIps[0]} onChange={(e) => setSelectedIp(e.target.value)}>
-                    {pairSession.lanIps.map((ip) => <option key={ip} value={ip}>{ip}</option>)}
-                  </select>
-                </label>
-              )}
-              <div className="presenter-url-row">
-                <input readOnly value={activeLanUrl} aria-label="iPad 连接地址" onFocus={(e) => e.currentTarget.select()} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(activeLanUrl);
-                    setCopiedUrl(true);
-                    window.setTimeout(() => setCopiedUrl(false), 1800);
-                  }}
-                >
-                  {copiedUrl ? <><Check size={13} /> 已复制</> : <><Copy size={13} /> 复制</>}
-                </button>
-              </div>
-              <small className={`presenter-ipad-status${ipadCount > 0 ? " online" : ""}`}>
-                {ipadCount > 0 ? `已连接 ${ipadCount} 台 iPad · 笔迹实时同步中` : "等待 iPad 扫码加入…"}
-              </small>
-            </>
-          )}
-        </div>
-      )}
-
       <div ref={stageWrapRef} className="presenter-stage-wrap">
         <canvas
           ref={canvasRef}
@@ -710,12 +412,7 @@ export function ClassroomPresenter({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onPointerLeave={() => {
-            if (laserEnabled) {
-              setLaserPos(null);
-              postEvent({ type: "laser", pos: null, sender: "host" });
-            }
-          }}
+          onPointerLeave={() => { if (laserEnabled) setLaserPos(null); }}
         />
 
         {laserPos && (
@@ -739,76 +436,76 @@ export function ClassroomPresenter({
         )}
 
         <div className="presenter-stage">
-        <article className="presenter-card" style={{ fontSize: `${fontSize}px` }}>
-          <div className="presenter-meta">
-            <span className="presenter-num">例 {index + 1}</span>
-            <span className="presenter-pill">{typeLabel}</span>
-            {current.difficulty && <span className={`presenter-pill diff-${current.difficulty}`}>{difficultyLabels[current.difficulty]}</span>}
-            {current.tags?.slice(0, 4).map((tag) => <span key={tag} className="presenter-tag">#{tag}</span>)}
-          </div>
-
-          <div className="presenter-stem">
-            <MathText text={displayStem} />
-          </div>
-
-          {questionAssets.length > 0 && (
-            <div className="presenter-assets">
-              {questionAssets.map((asset) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={asset.id} src={asset.url!} alt={asset.label || "题图"} decoding="async" />
-              ))}
+          <article className="presenter-card" style={{ fontSize: `${fontSize}px` }}>
+            <div className="presenter-meta">
+              <span className="presenter-num">例 {index + 1}</span>
+              <span className="presenter-pill">{typeLabel}</span>
+              {current.difficulty && <span className={`presenter-pill diff-${current.difficulty}`}>{difficultyLabels[current.difficulty]}</span>}
+              {current.tags?.slice(0, 4).map((tag) => <span key={tag} className="presenter-tag">#{tag}</span>)}
             </div>
-          )}
 
-          {Boolean(current.options?.length) && (
-            <div className="presenter-options">
-              {current.options!.map((option) => (
-                <div key={option.key} className="presenter-option">
-                  <b>{option.key}.</b>
-                  <span><MathText text={option.content} /></span>
-                </div>
-              ))}
+            <div className="presenter-stem">
+              <MathText text={displayStem} />
             </div>
-          )}
 
-          {revealStep >= 1 && (
-            <section className="presenter-reveal presenter-answer">
-              <header>参考答案</header>
-              <div>{current.answer?.trim() ? <MathText text={current.answer} /> : <em>本题暂未录入答案</em>}</div>
-            </section>
-          )}
-
-          {revealStep >= 2 && (
-            <section className="presenter-reveal presenter-analysis">
-              <header>
-                <span>详解与思路</span>
-                {analysisSteps.length > 1 && (
-                  <small className="presenter-step-badge">已亮出 {Math.min(visibleAnalysisCount, analysisSteps.length)} / {analysisSteps.length} 步</small>
-                )}
-              </header>
-              <div className="presenter-analysis-steps">
-                {analysisSteps.length > 0 ? (
-                  analysisSteps.slice(0, visibleAnalysisCount).map((step, stepIdx) => (
-                    <div key={stepIdx} className="presenter-analysis-step">
-                      {analysisSteps.length > 1 && <span className="presenter-step-num">步骤 {stepIdx + 1}</span>}
-                      <div><MathText text={step} /></div>
-                    </div>
-                  ))
-                ) : (
-                  <em>本题暂未录入解析</em>
-                )}
+            {questionAssets.length > 0 && (
+              <div className="presenter-assets">
+                {questionAssets.map((asset) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={asset.id} src={asset.url!} alt={asset.label || "题图"} decoding="async" />
+                ))}
               </div>
-              {revealStep >= maxRevealStep && answerAssets.length > 0 && (
-                <div className="presenter-assets">
-                  {answerAssets.map((asset) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={asset.id} src={asset.url!} alt={asset.label || "解析图"} decoding="async" />
-                  ))}
+            )}
+
+            {Boolean(current.options?.length) && (
+              <div className="presenter-options">
+                {current.options!.map((option) => (
+                  <div key={option.key} className="presenter-option">
+                    <b>{option.key}.</b>
+                    <span><MathText text={option.content} /></span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {revealStep >= 1 && (
+              <section className="presenter-reveal presenter-answer">
+                <header>参考答案</header>
+                <div>{current.answer?.trim() ? <MathText text={current.answer} /> : <em>本题暂未录入答案</em>}</div>
+              </section>
+            )}
+
+            {revealStep >= 2 && (
+              <section className="presenter-reveal presenter-analysis">
+                <header>
+                  <span>详解与思路</span>
+                  {analysisSteps.length > 1 && (
+                    <small className="presenter-step-badge">已亮出 {Math.min(visibleAnalysisCount, analysisSteps.length)} / {analysisSteps.length} 步</small>
+                  )}
+                </header>
+                <div className="presenter-analysis-steps">
+                  {analysisSteps.length > 0 ? (
+                    analysisSteps.slice(0, visibleAnalysisCount).map((step, stepIdx) => (
+                      <div key={stepIdx} className="presenter-analysis-step">
+                        {analysisSteps.length > 1 && <span className="presenter-step-num">步骤 {stepIdx + 1}</span>}
+                        <div><MathText text={step} /></div>
+                      </div>
+                    ))
+                  ) : (
+                    <em>本题暂未录入解析</em>
+                  )}
                 </div>
-              )}
-            </section>
-          )}
-        </article>
+                {revealStep >= maxRevealStep && answerAssets.length > 0 && (
+                  <div className="presenter-assets">
+                    {answerAssets.map((asset) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={asset.id} src={asset.url!} alt={asset.label || "解析图"} decoding="async" />
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </article>
         </div>
       </div>
 
@@ -837,10 +534,7 @@ export function ClassroomPresenter({
         <div className="presenter-reveal-bar">
           <span className="presenter-shortcut-hint">←/→ 切题 · 空格分步解析 · D 圈画 · L 激光 · Z 撤销 · N 批注 · F 全屏</span>
           {revealStep < maxRevealStep && analysisSteps.length > 1 && (
-            <button type="button" className="presenter-btn" onClick={() => {
-              setRevealStep(maxRevealStep);
-              postEvent({ type: "reveal", revealStep: maxRevealStep, sender: "host" });
-            }}>
+            <button type="button" className="presenter-btn" onClick={() => setRevealStep(maxRevealStep)}>
               全部展开
             </button>
           )}

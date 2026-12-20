@@ -175,7 +175,7 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
     },
   }), [mode, modeChanging, pathname, router]);
 
-  if (/^\/papers\/[^/]+\/print$/.test(pathname) || /^\/assignments\/[^/]+\/answer-sheet$/.test(pathname) || /^\/present\/[^/]+$/.test(pathname)) return <>{children}</>;
+  if (/^\/papers\/[^/]+\/print$/.test(pathname) || /^\/assignments\/[^/]+\/answer-sheet$/.test(pathname)) return <>{children}</>;
 
   return (
     <TeacherModeContext.Provider value={modeValue}><EducationScopeContext.Provider value={scope}>

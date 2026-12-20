@@ -8,7 +8,6 @@ import { startHeartbeat } from "./runtime";
 import { ensureDatabase, DATABASE_VERSION } from "../db/bootstrap";
 import { authenticate, AuthenticationError, assertAuthenticationConfiguration, tenantContext } from "./core/tenant";
 import { verifyPaperExportToken } from "../lib/paper-export-token";
-import { getPresenterSession } from "../lib/presenter-sync";
 import { result, toResponse } from "./core/result";
 import { getSqlite } from "../db";
 
@@ -47,28 +46,14 @@ class ApiController {
       try { tenant = authenticate(headers); }
       catch (error) {
         // Chromium's print-only page uses a short-lived paper capability.
-        // iPad wireless presenter uses a short-lived session capability token.
-        if (error instanceof AuthenticationError) {
-          const presenterMatch = /^\/api\/presenter-sessions\/([^/]+)(?:\/stream)?$/.exec(url.pathname);
-          if (presenterMatch) {
-            const session = getPresenterSession(presenterMatch[1], url.searchParams.get("t") ?? "");
-            if (session) {
-              tenant = { ownerId: session.ownerId, authentication: "jwt" as const };
-            } else {
-              throw error;
-            }
-          } else if (url.pathname === "/api/view" && request.method === "POST") {
-            const query = await request.clone().json().catch(() => null);
-            const claims = query?.resource === "paper-print" && typeof query.id === "string" && typeof query.token === "string"
-              ? verifyPaperExportToken(query.token, query.id) : null;
-            if (!claims) throw error;
-            tenant = { ownerId: claims.ownerId, authentication: "jwt" as const };
-          } else {
-            throw error;
-          }
-        } else {
-          throw error;
-        }
+        // This exception grants access to this single read model, never the
+        // owner's general API, files, or other paper resources.
+        if (!(error instanceof AuthenticationError) || url.pathname !== "/api/view" || request.method !== "POST") throw error;
+        const query = await request.clone().json().catch(() => null);
+        const claims = query?.resource === "paper-print" && typeof query.id === "string" && typeof query.token === "string"
+          ? verifyPaperExportToken(query.token, query.id) : null;
+        if (!claims) throw error;
+        tenant = { ownerId: claims.ownerId, authentication: "jwt" as const };
       }
       response = await tenantContext.run(tenant, () => dispatchRequest(request));
     } catch (error) {
