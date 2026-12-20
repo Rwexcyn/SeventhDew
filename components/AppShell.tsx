@@ -496,29 +496,16 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
               type="button"
               className="dew-drop-btn"
               aria-label="晨露微光"
-              title="晨露微光"
               onClick={handleDewDropClick}
             >
-              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                <defs>
-                  <linearGradient id="dew-btn-grad" x1="25%" y1="10%" x2="75%" y2="95%">
-                    <stop offset="0%" stopColor="#9cd7ff" />
-                    <stop offset="55%" stopColor="#4b9be0" />
-                    <stop offset="100%" stopColor="#2f7ec4" />
-                  </linearGradient>
-                </defs>
+              <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
                 <path
-                  d="M12 2.4C12 2.4 5.2 10.1 5.2 14.9C5.2 18.65 8.24 21.6 12 21.6C15.76 21.6 18.8 18.65 18.8 14.9C18.8 10.1 12 2.4 12 2.4Z"
-                  fill="url(#dew-btn-grad)"
-                />
-                <path
-                  d="M9.4 14.2C9.2 12.1 10.4 10.1 11.4 8.6"
+                  d="M12 3.2C12 3.2 5.8 10.4 5.8 14.9C5.8 18.35 8.58 21 12 21C15.42 21 18.2 18.35 18.2 14.9C18.2 10.4 12 3.2 12 3.2Z"
                   fill="none"
-                  stroke="rgba(255,255,255,0.78)"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
                 />
-                <circle cx="10.2" cy="16.5" r="1" fill="rgba(255,255,255,0.65)" />
               </svg>
             </button>
             <button
