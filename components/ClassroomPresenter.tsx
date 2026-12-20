@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Crosshair,
   Eraser,
   Eye,
   EyeOff,
+  Hand,
   Maximize2,
   Minimize2,
   Minus,
@@ -15,6 +18,7 @@ import {
   PenTool,
   Plus,
   Presentation,
+  Smartphone,
   StickyNote,
   Sun,
   Undo2,
@@ -24,6 +28,14 @@ import type { QuestionDifficulty, QuestionType } from "../lib/types";
 import { difficultyLabels, typeLabels } from "../lib/question-labels";
 import { stripLeadingQuestionNumber } from "../lib/question-text.js";
 import { splitAnalysisSteps } from "../lib/presenter-steps";
+import {
+  createStrokeId,
+  drawAllStrokes,
+  type InkPoint,
+  type InkStroke,
+  type PresenterSyncEvent,
+} from "../lib/presenter-ink";
+import { renderQrSvg } from "../lib/qr-svg";
 import { MathText } from "./MathText";
 
 export type PresenterQuestion = {
@@ -41,17 +53,20 @@ export type PresenterQuestion = {
   assets?: Array<{ id: string; role?: string; url?: string | null; label?: string }>;
 };
 
-type Stroke = {
-  color: string;
-  width: number;
-  points: Array<{ x: number; y: number }>;
-};
-
 const PEN_COLORS = [
   { id: "red", label: "红笔", color: "#e53935", width: 3.5 },
   { id: "blue", label: "蓝笔", color: "#1e88e5", width: 3.5 },
+  { id: "green", label: "绿笔", color: "#2e7d32", width: 3.5 },
   { id: "amber", label: "荧光黄", color: "rgba(255, 193, 7, 0.45)", width: 14 },
 ] as const;
+
+type PairSession = {
+  sessionId: string;
+  token: string;
+  lanUrl: string;
+  lanIps: string[];
+  port: number;
+};
 
 export function ClassroomPresenter({
   title = "课堂投屏讲题",
@@ -75,18 +90,48 @@ export function ClassroomPresenter({
   const [strokeCount, setStrokeCount] = useState(0);
   const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [palmRejection, setPalmRejection] = useState(false);
+
+  // iPad 无线配对状态
+  const [pairOpen, setPairOpen] = useState(false);
+  const [pairLoading, setPairLoading] = useState(false);
+  const [pairError, setPairError] = useState("");
+  const [pairSession, setPairSession] = useState<PairSession | null>(null);
+  const [selectedIp, setSelectedIp] = useState("");
+  const [ipadCount, setIpadCount] = useState(0);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const strokesRef = useRef<Stroke[]>([]);
-  const activeStrokeRef = useRef<Stroke | null>(null);
+  const canvasSizeRef = useRef({ width: 1, height: 1 });
+  const strokesByIndexRef = useRef<Record<number, InkStroke[]>>({});
+  const indexRef = useRef(index);
+  indexRef.current = index;
+  const activeStrokeRef = useRef<InkStroke | null>(null);
   const recordedRef = useRef(false);
+
+  // 同步相关 ref
+  const sessionRef = useRef<PairSession | null>(null);
+  sessionRef.current = pairSession;
+  const pendingPointsRef = useRef<{ questionIndex: number; strokeId: string; points: InkPoint[] } | null>(null);
+  const flushTimerRef = useRef<number | null>(null);
 
   const current = questions[index];
   const analysisSteps = useMemo(() => splitAnalysisSteps(current?.analysis), [current?.analysis]);
   const maxRevealStep = 1 + Math.max(1, analysisSteps.length);
   const drawEnabled = toolMode === "draw";
   const laserEnabled = toolMode === "laser";
+
+  const activeLanUrl = useMemo(() => {
+    if (!pairSession) return "";
+    const ip = selectedIp || pairSession.lanIps[0] || "127.0.0.1";
+    return `http://${ip}:${pairSession.port}/present/${pairSession.sessionId}?t=${encodeURIComponent(pairSession.token)}`;
+  }, [pairSession, selectedIp]);
+
+  const qrSvg = useMemo(() => {
+    if (!activeLanUrl) return "";
+    try { return renderQrSvg(activeLanUrl, 196); } catch { return ""; }
+  }, [activeLanUrl]);
 
   // 打开课堂投屏时自动记录一次讲评履历（服务端 20 分钟内自动去重）
   useEffect(() => {
@@ -99,52 +144,105 @@ export function ClassroomPresenter({
     }).catch(() => undefined);
   }, [questions, title]);
 
-  const redrawStrokes = useCallback(() => {
+  const currentStrokes = useCallback((qIdx = indexRef.current) => {
+    return strokesByIndexRef.current[qIdx] ?? [];
+  }, []);
+
+  const redrawStrokes = useCallback((qIdx = indexRef.current) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const stroke of strokesRef.current) {
-      if (stroke.points.length < 2) continue;
-      ctx.strokeStyle = stroke.color;
-      ctx.lineWidth = stroke.width;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.beginPath();
-      ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
-      for (let i = 1; i < stroke.points.length; i += 1) {
-        ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
-      }
-      ctx.stroke();
-    }
+    const { width, height } = canvasSizeRef.current;
+    drawAllStrokes(ctx, strokesByIndexRef.current[qIdx] ?? [], width, height);
   }, []);
 
-  const clearCanvas = useCallback(() => {
-    strokesRef.current = [];
+  const postEvent = useCallback((event: Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>) => {
+    const session = sessionRef.current;
+    if (!session) return;
+    void fetch(`/api/presenter-sessions/${encodeURIComponent(session.sessionId)}?t=${encodeURIComponent(session.token)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(event),
+    }).catch(() => undefined);
+  }, []);
+
+  const flushPendingPoints = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    const batch = pendingPointsRef.current;
+    if (!batch || !batch.points.length) return;
+    pendingPointsRef.current = null;
+    postEvent({
+      type: "stroke_points",
+      questionIndex: batch.questionIndex,
+      strokeId: batch.strokeId,
+      points: batch.points,
+      sender: "host",
+    });
+  }, [postEvent]);
+
+  const queuePointSync = useCallback((questionIndex: number, strokeId: string, point: InkPoint) => {
+    if (!sessionRef.current) return;
+    if (!pendingPointsRef.current || pendingPointsRef.current.strokeId !== strokeId) {
+      flushPendingPoints();
+      pendingPointsRef.current = { questionIndex, strokeId, points: [point] };
+    } else {
+      pendingPointsRef.current.points.push(point);
+    }
+    if (flushTimerRef.current === null) {
+      flushTimerRef.current = window.setTimeout(flushPendingPoints, 35);
+    }
+  }, [flushPendingPoints]);
+
+  const clearCanvas = useCallback((sync = true) => {
+    const qIdx = indexRef.current;
+    strokesByIndexRef.current[qIdx] = [];
     activeStrokeRef.current = null;
     setStrokeCount(0);
-    redrawStrokes();
-  }, [redrawStrokes]);
+    redrawStrokes(qIdx);
+    if (sync) postEvent({ type: "clear", questionIndex: qIdx, sender: "host" });
+  }, [postEvent, redrawStrokes]);
 
-  const undoStroke = useCallback(() => {
-    if (!strokesRef.current.length) return;
-    strokesRef.current = strokesRef.current.slice(0, -1);
-    setStrokeCount(strokesRef.current.length);
-    redrawStrokes();
-  }, [redrawStrokes]);
+  const undoStroke = useCallback((sync = true) => {
+    const qIdx = indexRef.current;
+    const list = strokesByIndexRef.current[qIdx];
+    if (!list?.length) return;
+    list.pop();
+    setStrokeCount(list.length);
+    redrawStrokes(qIdx);
+    if (sync) postEvent({ type: "undo", questionIndex: qIdx, sender: "host" });
+  }, [postEvent, redrawStrokes]);
 
-  const goTo = useCallback((nextIdx: number) => {
+  const goTo = useCallback((nextIdx: number, sync = true, nextReveal = 0) => {
     const bounded = Math.min(Math.max(0, nextIdx), Math.max(0, questions.length - 1));
+    indexRef.current = bounded;
     setIndex(bounded);
-    setRevealStep(0);
+    setRevealStep(nextReveal);
     setNoteOpen(false);
-    clearCanvas();
-  }, [clearCanvas, questions.length]);
+    setLaserPos(null);
+    setStrokeCount((strokesByIndexRef.current[bounded] ?? []).length);
+    redrawStrokes(bounded);
+    if (sync) postEvent({ type: "navigate", index: bounded, revealStep: nextReveal, sender: "host" });
+  }, [postEvent, questions.length, redrawStrokes]);
 
   const stepReveal = useCallback(() => {
-    setRevealStep((step) => (step < maxRevealStep ? step + 1 : 0));
-  }, [maxRevealStep]);
+    setRevealStep((step) => {
+      const next = step < maxRevealStep ? step + 1 : 0;
+      postEvent({ type: "reveal", revealStep: next, sender: "host" });
+      return next;
+    });
+  }, [maxRevealStep, postEvent]);
+
+  const toggleTheme = useCallback(() => {
+    setBoardTheme((prev) => {
+      const next = prev === "light" ? "dark" : "light";
+      postEvent({ type: "theme", boardTheme: next, sender: "host" });
+      return next;
+    });
+  }, [postEvent]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -156,24 +254,163 @@ export function ClassroomPresenter({
     } catch {}
   }, []);
 
+  // 打开 iPad 扫码配对（复用已创建的会话）
+  const openIpadPairing = useCallback(async () => {
+    setPairOpen((prev) => !prev);
+    if (pairSession || pairLoading) return;
+    setPairLoading(true);
+    setPairError("");
+    try {
+      const response = await fetch("/api/presenter-sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title,
+          questions: questions.map((q) => ({
+            id: q.id,
+            number: q.number,
+            type: q.type,
+            stem: q.stem,
+            options: q.options,
+            answer: q.answer ?? null,
+            analysis: q.analysis ?? null,
+            teacherNote: q.teacherNote ?? null,
+            difficulty: q.difficulty ?? null,
+            tags: q.tags,
+            sourceLabel: q.sourceLabel,
+            assets: q.assets?.map((a) => ({ id: a.id, role: a.role ?? "question", url: a.url ?? null, label: a.label })),
+          })),
+          index: indexRef.current,
+          revealStep,
+          boardTheme,
+          strokesByIndex: strokesByIndexRef.current,
+        }),
+      });
+      const data = await response.json().catch(() => ({})) as Partial<PairSession> & { error?: string };
+      if (!response.ok || !data.sessionId || !data.token || !data.lanUrl) {
+        throw new Error(data.error ?? "创建配对二维码失败");
+      }
+      const created: PairSession = {
+        sessionId: data.sessionId,
+        token: data.token,
+        lanUrl: data.lanUrl,
+        lanIps: data.lanIps ?? [],
+        port: data.port ?? 3050,
+      };
+      setPairSession(created);
+      setSelectedIp(created.lanIps[0] ?? "");
+    } catch (error) {
+      setPairError(error instanceof Error ? error.message : "创建配对二维码失败");
+    } finally {
+      setPairLoading(false);
+    }
+  }, [boardTheme, pairLoading, pairSession, questions, revealStep, title]);
+
+  // 订阅 SSE 接收来自 iPad 的实时笔迹与遥控指令
+  useEffect(() => {
+    if (!pairSession) return;
+    const url = `/api/presenter-sessions/${encodeURIComponent(pairSession.sessionId)}/stream?t=${encodeURIComponent(pairSession.token)}&role=host`;
+    const es = new EventSource(url);
+    es.onmessage = (message) => {
+      let event: PresenterSyncEvent;
+      try { event = JSON.parse(message.data) as PresenterSyncEvent; } catch { return; }
+      if (event.type === "presence") {
+        setIpadCount(event.ipadCount);
+        if (event.ipadCount > 0) setPairOpen(false);
+        return;
+      }
+      if (event.type === "snapshot") {
+        setIpadCount(event.state.ipadCount);
+        return;
+      }
+      if (event.sender !== "ipad") return;
+
+      switch (event.type) {
+        case "stroke_start": {
+          const list = strokesByIndexRef.current[event.questionIndex] ?? [];
+          if (!list.some((s) => s.id === event.stroke.id)) {
+            list.push(event.stroke);
+            strokesByIndexRef.current[event.questionIndex] = list;
+          }
+          if (event.questionIndex === indexRef.current) {
+            setStrokeCount(list.length);
+            redrawStrokes(event.questionIndex);
+          }
+          break;
+        }
+        case "stroke_points": {
+          const list = strokesByIndexRef.current[event.questionIndex];
+          const stroke = list?.find((s) => s.id === event.strokeId);
+          if (stroke) {
+            stroke.points.push(...event.points);
+            if (event.questionIndex === indexRef.current) redrawStrokes(event.questionIndex);
+          }
+          break;
+        }
+        case "stroke_end":
+          break;
+        case "undo": {
+          const list = strokesByIndexRef.current[event.questionIndex];
+          if (list?.length) list.pop();
+          if (event.questionIndex === indexRef.current) {
+            setStrokeCount(list?.length ?? 0);
+            redrawStrokes(event.questionIndex);
+          }
+          break;
+        }
+        case "clear": {
+          strokesByIndexRef.current[event.questionIndex] = [];
+          if (event.questionIndex === indexRef.current) {
+            setStrokeCount(0);
+            redrawStrokes(event.questionIndex);
+          }
+          break;
+        }
+        case "laser": {
+          setLaserPos(event.pos);
+          break;
+        }
+        case "navigate": {
+          goTo(event.index, false, event.revealStep ?? 0);
+          break;
+        }
+        case "reveal": {
+          setRevealStep(event.revealStep);
+          break;
+        }
+        case "theme": {
+          setBoardTheme(event.boardTheme);
+          break;
+        }
+      }
+    };
+    return () => {
+      es.close();
+      flushPendingPoints();
+    };
+  }, [flushPendingPoints, goTo, pairSession, redrawStrokes]);
+
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // 画布随窗口自适应并重绘已有笔迹
+  // 画布随窗口自适应并重绘当前题已有笔迹
   useEffect(() => {
     const resize = () => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.max(1, Math.round(rect.width * dpr));
-      canvas.height = Math.max(1, Math.round(rect.height * dpr));
+      const width = Math.max(1, rect.width);
+      const height = Math.max(1, rect.height);
+      canvasSizeRef.current = { width, height };
+      canvas.width = Math.max(1, Math.round(width * dpr));
+      canvas.height = Math.max(1, Math.round(height * dpr));
       const ctx = canvas.getContext("2d");
       if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      redrawStrokes();
+      redrawStrokes(indexRef.current);
     };
     resize();
     window.addEventListener("resize", resize);
@@ -184,6 +421,7 @@ export function ClassroomPresenter({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (pairOpen) { setPairOpen(false); return; }
         if (noteOpen) { setNoteOpen(false); return; }
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
         onClose();
@@ -226,53 +464,61 @@ export function ClassroomPresenter({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearCanvas, goTo, index, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
+  }, [clearCanvas, goTo, index, noteOpen, onClose, pairOpen, stepReveal, toggleFullscreen, undoStroke]);
 
-  function pointerPos(event: React.PointerEvent<HTMLCanvasElement>) {
+  function normPos(event: React.PointerEvent<HTMLCanvasElement>): InkPoint {
     const rect = event.currentTarget.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width)));
+    const y = Math.min(1, Math.max(0, (event.clientY - rect.top) / Math.max(1, rect.height)));
+    const p = event.pointerType === "pen" ? Math.min(1, Math.max(0.08, event.pressure || 0.5)) : 0.5;
+    return { x, y, p };
   }
 
   function handlePointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
-    const pos = pointerPos(event);
+    if (event.pointerType === "pen" && !palmRejection) {
+      setPalmRejection(true);
+    }
+    if (palmRejection && event.pointerType === "touch") return;
+
+    const pos = normPos(event);
     if (laserEnabled) {
-      setLaserPos(pos);
+      setLaserPos({ x: pos.x, y: pos.y });
+      postEvent({ type: "laser", pos: { x: pos.x, y: pos.y }, sender: "host" });
       return;
     }
     if (!drawEnabled) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     const pen = PEN_COLORS[penIndex] ?? PEN_COLORS[0];
-    const stroke: Stroke = { color: pen.color, width: pen.width, points: [pos] };
+    const stroke: InkStroke = { id: createStrokeId(), color: pen.color, width: pen.width, points: [pos] };
+    const qIdx = indexRef.current;
+    const list = [...currentStrokes(qIdx), stroke];
+    strokesByIndexRef.current[qIdx] = list;
     activeStrokeRef.current = stroke;
-    strokesRef.current = [...strokesRef.current, stroke];
-    setStrokeCount(strokesRef.current.length);
+    setStrokeCount(list.length);
+    redrawStrokes(qIdx);
+    postEvent({ type: "stroke_start", questionIndex: qIdx, stroke, sender: "host" });
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
-    const pos = pointerPos(event);
+    if (palmRejection && event.pointerType === "touch") return;
+    const pos = normPos(event);
     if (laserEnabled) {
-      setLaserPos(pos);
+      setLaserPos({ x: pos.x, y: pos.y });
       return;
     }
     if (!drawEnabled || !activeStrokeRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!ctx) return;
     const stroke = activeStrokeRef.current;
-    const prev = stroke.points[stroke.points.length - 1];
     stroke.points.push(pos);
-    ctx.strokeStyle = stroke.color;
-    ctx.lineWidth = stroke.width;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(pos.x, pos.y);
-    ctx.stroke();
+    redrawStrokes(indexRef.current);
+    queuePointSync(indexRef.current, stroke.id, pos);
   }
 
   function handlePointerUp() {
+    const stroke = activeStrokeRef.current;
+    if (!stroke) return;
     activeStrokeRef.current = null;
+    flushPendingPoints();
+    postEvent({ type: "stroke_end", questionIndex: indexRef.current, strokeId: stroke.id, sender: "host" });
   }
 
   if (!current) return null;
@@ -302,6 +548,15 @@ export function ClassroomPresenter({
           {current.sourceLabel && <small className="presenter-source">{current.sourceLabel}</small>}
         </div>
         <div className="presenter-controls">
+          <button
+            type="button"
+            className={`presenter-btn presenter-ipad-btn${ipadCount > 0 ? " connected" : ""}${pairOpen ? " active" : ""}`}
+            onClick={() => void openIpadPairing()}
+            title="同 Wi-Fi 下 iPad 扫码即可无线手写 + 遥控翻页 + 私密看批注"
+          >
+            <Smartphone size={14} />
+            <span>{ipadCount > 0 ? `iPad 已连接${ipadCount > 1 ? ` (${ipadCount})` : ""}` : "连 iPad 写字"}</span>
+          </button>
           <div className="presenter-group" aria-label="字号调节">
             <button type="button" onClick={() => setFontSize((sz) => Math.max(16, sz - 2))} title="缩小字号 (-)"><Minus size={14} /></button>
             <span>{fontSize}px</span>
@@ -326,8 +581,17 @@ export function ClassroomPresenter({
                 <i style={{ background: pen.color }} />
               </button>
             ))}
-            <button type="button" disabled={strokeCount === 0} onClick={undoStroke} title="撤销上一笔 (Z)"><Undo2 size={14} /></button>
-            <button type="button" disabled={strokeCount === 0} onClick={clearCanvas} title="清空批注 (C)"><Eraser size={14} /></button>
+            <button
+              type="button"
+              className={palmRejection ? "active" : ""}
+              onClick={() => setPalmRejection((v) => !v)}
+              title={palmRejection ? "防误触已开启（仅 Apple Pencil / 鼠标书写）" : "开启防手掌误触（随航/iPad 推荐）"}
+              aria-label="防手掌误触"
+            >
+              <Hand size={13} />
+            </button>
+            <button type="button" disabled={strokeCount === 0} onClick={() => undoStroke()} title="撤销上一笔 (Z)"><Undo2 size={14} /></button>
+            <button type="button" disabled={strokeCount === 0} onClick={() => clearCanvas()} title="清空批注 (C)"><Eraser size={14} /></button>
           </div>
           <button
             type="button"
@@ -339,7 +603,7 @@ export function ClassroomPresenter({
             <span>批注</span>
             {hasNote && <i className="presenter-note-dot" aria-hidden="true" />}
           </button>
-          <button type="button" className="presenter-btn" onClick={() => setBoardTheme((t) => (t === "light" ? "dark" : "light"))} title="切换白板 / 黑板">
+          <button type="button" className="presenter-btn" onClick={toggleTheme} title="切换白板 / 黑板">
             {boardTheme === "light" ? <Moon size={14} /> : <Sun size={14} />}
             <span>{boardTheme === "light" ? "黑板" : "白板"}</span>
           </button>
@@ -352,21 +616,70 @@ export function ClassroomPresenter({
         </div>
       </header>
 
+      {pairOpen && (
+        <div className="presenter-ipad-popover" role="dialog" aria-label="连接 iPad 无线手写">
+          <header>
+            <strong><Smartphone size={15} /> 连接 iPad 无线手写伴侣</strong>
+            <button type="button" onClick={() => setPairOpen(false)} aria-label="关闭二维码"><X size={14} /></button>
+          </header>
+          {pairLoading && <p className="presenter-ipad-tip">正在生成局域网连接码…</p>}
+          {pairError && <p className="form-error">{pairError}</p>}
+          {pairSession && (
+            <>
+              <div className="presenter-qr-box" dangerouslySetInnerHTML={{ __html: qrSvg }} />
+              <p className="presenter-ipad-tip">
+                确保 iPad 与 Mac 连接<strong>同一个 Wi-Fi</strong>，用 iPad 相机扫码打开即可用 Apple Pencil 实时书写、切题、私密看批注。
+              </p>
+              {pairSession.lanIps.length > 1 && (
+                <label className="presenter-ip-select">
+                  <span>切换网卡地址：</span>
+                  <select value={selectedIp || pairSession.lanIps[0]} onChange={(e) => setSelectedIp(e.target.value)}>
+                    {pairSession.lanIps.map((ip) => <option key={ip} value={ip}>{ip}</option>)}
+                  </select>
+                </label>
+              )}
+              <div className="presenter-url-row">
+                <input readOnly value={activeLanUrl} aria-label="iPad 连接地址" onFocus={(e) => e.currentTarget.select()} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(activeLanUrl);
+                    setCopiedUrl(true);
+                    window.setTimeout(() => setCopiedUrl(false), 1800);
+                  }}
+                >
+                  {copiedUrl ? <><Check size={13} /> 已复制</> : <><Copy size={13} /> 复制</>}
+                </button>
+              </div>
+              <small className={`presenter-ipad-status${ipadCount > 0 ? " online" : ""}`}>
+                {ipadCount > 0 ? `已连接 ${ipadCount} 台 iPad · 笔迹实时同步中` : "等待 iPad 扫码加入…"}
+              </small>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="presenter-stage">
         <canvas
           ref={canvasRef}
           className={`presenter-canvas${drawEnabled || laserEnabled ? " active" : ""}${laserEnabled ? " is-laser" : ""}`}
+          style={{ touchAction: drawEnabled || laserEnabled ? "none" : "auto" }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onPointerLeave={() => { if (laserEnabled) setLaserPos(null); }}
+          onPointerLeave={() => {
+            if (laserEnabled) {
+              setLaserPos(null);
+              postEvent({ type: "laser", pos: null, sender: "host" });
+            }
+          }}
         />
 
-        {laserEnabled && laserPos && (
+        {laserPos && (
           <div
             className="presenter-laser-dot"
-            style={{ left: `${laserPos.x}px`, top: `${laserPos.y}px` }}
+            style={{ left: `${laserPos.x * 100}%`, top: `${laserPos.y * 100}%` }}
             aria-hidden="true"
           />
         )}
@@ -480,7 +793,10 @@ export function ClassroomPresenter({
         <div className="presenter-reveal-bar">
           <span className="presenter-shortcut-hint">←/→ 切题 · 空格分步解析 · D 圈画 · L 激光 · Z 撤销 · N 批注 · F 全屏</span>
           {revealStep < maxRevealStep && analysisSteps.length > 1 && (
-            <button type="button" className="presenter-btn" onClick={() => setRevealStep(maxRevealStep)}>
+            <button type="button" className="presenter-btn" onClick={() => {
+              setRevealStep(maxRevealStep);
+              postEvent({ type: "reveal", revealStep: maxRevealStep, sender: "host" });
+            }}>
               全部展开
             </button>
           )}
