@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   ChevronLeft,
   ChevronRight,
+  Compass,
   Crosshair,
   Eraser,
   Eye,
@@ -34,6 +36,12 @@ import {
   type InkStroke,
 } from "../lib/presenter-ink";
 import { MathText } from "./MathText";
+import { inferMathLabModule } from "../lib/math-lab";
+
+const MathLabBoard = dynamic(
+  () => import("./MathLabBoard").then((m) => m.MathLabBoard),
+  { ssr: false }
+);
 
 export type PresenterQuestion = {
   id: string;
@@ -79,10 +87,11 @@ export function ClassroomPresenter({
   const [penIndex, setPenIndex] = useState(0);
   const [strokeCount, setStrokeCount] = useState(0);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [mathLabOpen, setMathLabOpen] = useState(false);
   const [palmRejection, setPalmRejection] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const stageWrapRef = useRef<HTMLDivElement>(null);
+  const questionPaneRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const laserCanvasRef = useRef<HTMLCanvasElement>(null);
   const laserDotRef = useRef<HTMLDivElement>(null);
@@ -157,7 +166,7 @@ export function ClassroomPresenter({
   }, []);
 
   const moveLaserDot = useCallback((clientX: number, clientY: number) => {
-    const wrap = stageWrapRef.current;
+    const wrap = questionPaneRef.current;
     const dot = laserDotRef.current;
     if (!wrap || !dot) return;
     const rect = wrap.getBoundingClientRect();
@@ -304,9 +313,9 @@ export function ClassroomPresenter({
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // 画布随 stageWrap 自适应（顶栏换行/收起时也精准贴合，绝不盖住按钮）
+  // 画布随 questionPane 自适应（顶栏换行或打开侧边动态画板分屏时也精准贴合）
   useEffect(() => {
-    const wrap = stageWrapRef.current;
+    const wrap = questionPaneRef.current;
     const resize = () => {
       const canvas = canvasRef.current;
       if (!canvas || !wrap) return;
@@ -340,12 +349,23 @@ export function ClassroomPresenter({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
       if (event.key === "Escape") {
         event.preventDefault();
+        if (mathLabOpen) { setMathLabOpen(false); return; }
         if (noteOpen) { setNoteOpen(false); return; }
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
         onClose();
-      } else if (event.key === "ArrowRight" || event.key === "PageDown") {
+        return;
+      }
+      if (inEditable) return;
+      if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
         goTo(index + 1);
       } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
@@ -368,6 +388,9 @@ export function ClassroomPresenter({
         event.preventDefault();
         setToolMode((mode) => (mode === "laser" ? "none" : "laser"));
         clearLaser();
+      } else if (event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        setMathLabOpen((value) => !value);
       } else if (event.key.toLowerCase() === "z") {
         event.preventDefault();
         undoStroke();
@@ -384,7 +407,7 @@ export function ClassroomPresenter({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearCanvas, clearLaser, goTo, index, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
+  }, [clearCanvas, clearLaser, goTo, index, mathLabOpen, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
 
   function normPos(event: React.PointerEvent<HTMLCanvasElement>): InkPoint {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -426,7 +449,7 @@ export function ClassroomPresenter({
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
     if (palmRejection && event.pointerType === "touch") return;
     if (laserEnabled) {
-      const wrap = stageWrapRef.current;
+      const wrap = questionPaneRef.current;
       if (!wrap) return;
       const rect = wrap.getBoundingClientRect();
       moveLaserDot(event.clientX, event.clientY);
@@ -545,6 +568,15 @@ export function ClassroomPresenter({
           </div>
           <button
             type="button"
+            className={`presenter-btn${mathLabOpen ? " active" : ""}`}
+            onClick={() => setMathLabOpen((v) => !v)}
+            title="动态数学画板（内置迷你 GeoGebra，按 M 切换）"
+          >
+            <Compass size={14} />
+            <span>画板</span>
+          </button>
+          <button
+            type="button"
             className={`presenter-btn presenter-note-btn${noteOpen ? " active" : ""}${hasNote ? " has-note" : ""}`}
             onClick={() => setNoteOpen((v) => !v)}
             title="查看老师私房批注（默认隐藏，按 N 切换）"
@@ -566,45 +598,46 @@ export function ClassroomPresenter({
         </div>
       </header>
 
-      <div ref={stageWrapRef} className="presenter-stage-wrap">
-        <canvas
-          ref={canvasRef}
-          className={`presenter-canvas${drawEnabled || laserEnabled ? " active" : ""}${laserEnabled ? " is-laser" : ""}`}
-          style={{ touchAction: drawEnabled || laserEnabled ? "none" : "auto" }}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          onPointerLeave={() => {
-            if (laserEnabled && !laserDrawingRef.current) hideLaserDot();
-          }}
-        />
+      <div className={`presenter-stage-wrap${mathLabOpen ? " with-math-lab" : ""}`}>
+        <div ref={questionPaneRef} className="presenter-question-pane">
+          <canvas
+            ref={canvasRef}
+            className={`presenter-canvas${drawEnabled || laserEnabled ? " active" : ""}${laserEnabled ? " is-laser" : ""}`}
+            style={{ touchAction: drawEnabled || laserEnabled ? "none" : "auto" }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onPointerLeave={() => {
+              if (laserEnabled && !laserDrawingRef.current) hideLaserDot();
+            }}
+          />
 
-        <canvas
-          ref={laserCanvasRef}
-          className="presenter-laser-canvas"
-          aria-hidden="true"
-        />
+          <canvas
+            ref={laserCanvasRef}
+            className="presenter-laser-canvas"
+            aria-hidden="true"
+          />
 
-        <div
-          ref={laserDotRef}
-          className="presenter-laser-dot"
-          aria-hidden="true"
-        />
+          <div
+            ref={laserDotRef}
+            className="presenter-laser-dot"
+            aria-hidden="true"
+          />
 
-        {noteOpen && (
-          <aside className="presenter-note-drawer" aria-label="老师私房批注">
-            <header>
-              <span><StickyNote size={14} /> 老师私房批注</span>
-              <button type="button" onClick={() => setNoteOpen(false)} aria-label="收起批注"><X size={14} /></button>
-            </header>
-            <div>
-              {hasNote ? <p>{current.teacherNote}</p> : <em>本题暂未写教学私房批注，可在题库卡片点「批注」图标随时记录。</em>}
-            </div>
-          </aside>
-        )}
+          {noteOpen && (
+            <aside className="presenter-note-drawer" aria-label="老师私房批注">
+              <header>
+                <span><StickyNote size={14} /> 老师私房批注</span>
+                <button type="button" onClick={() => setNoteOpen(false)} aria-label="收起批注"><X size={14} /></button>
+              </header>
+              <div>
+                {hasNote ? <p>{current.teacherNote}</p> : <em>本题暂未写教学私房批注，可在题库卡片点「批注」图标随时记录。</em>}
+              </div>
+            </aside>
+          )}
 
-        <div className="presenter-stage">
+          <div className="presenter-stage">
           <article key={current.id} className={`presenter-card${slideDir ? ` slide-${slideDir}` : ""}`} style={{ fontSize: `${fontSize}px` }}>
             <div className="presenter-meta">
               <span className="presenter-num">例 {index + 1}</span>
@@ -676,6 +709,22 @@ export function ClassroomPresenter({
             )}
           </article>
         </div>
+        </div>
+        {mathLabOpen && (() => {
+          const inferred = inferMathLabModule(current.stem, current.tags);
+          return (
+            <aside className="presenter-math-lab-pane" aria-label="动态数学画板">
+              <MathLabBoard
+                key={current.id}
+                compact
+                forcedTheme={boardTheme}
+                initialModule={inferred.module}
+                initialSubPreset={inferred.subPreset}
+                onClose={() => setMathLabOpen(false)}
+              />
+            </aside>
+          );
+        })()}
       </div>
 
       <footer className="presenter-footer">
@@ -701,7 +750,7 @@ export function ClassroomPresenter({
         </div>
 
         <div className="presenter-reveal-bar">
-          <span className="presenter-shortcut-hint">←/→ 切题 · 空格分步解析 · D 圈画 · L 激光 · Z 撤销 · N 批注 · F 全屏</span>
+          <span className="presenter-shortcut-hint">←/→ 切题 · 空格解析 · D 圈画 · L 激光 · M 画板 · Z 撤销 · N 批注 · F 全屏</span>
           {revealStep < maxRevealStep && analysisSteps.length > 1 && (
             <button type="button" className="presenter-btn" onClick={() => setRevealStep(maxRevealStep)}>
               全部展开

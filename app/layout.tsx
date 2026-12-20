@@ -15,6 +15,7 @@ import "./teacher-workflow.css";
 import "./theme-blue.css";
 import "./teacher-polish.css";
 import "./ui-refresh.css";
+import "./math-lab.css";
 import "./motion-fx.css";
 import { UndoDeleteProvider } from "../components/UndoDelete";
 
