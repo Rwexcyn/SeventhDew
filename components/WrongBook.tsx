@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BookMarked, Download, FileText, LoaderCircle, Plus, Presentation, RefreshCcw, Sparkles, Tag, Users } from "lucide-react";
@@ -7,8 +8,13 @@ import { useEducationScope } from "./AppShell";
 import { typeLabels } from "../lib/question-labels";
 import type { QuestionDifficulty } from "../lib/types";
 import { MathText } from "./MathText";
-import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
+import type { PresenterQuestion } from "./ClassroomPresenter";
 import styles from "./DuplicateFinder.module.css";
+
+const ClassroomPresenter = dynamic(
+  () => import("./ClassroomPresenter").then((m) => m.ClassroomPresenter),
+  { ssr: false },
+);
 
 type WrongQuestion = {
   id: string;

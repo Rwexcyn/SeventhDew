@@ -399,7 +399,7 @@ export function ClassroomPresenter({
             <div className="presenter-assets">
               {questionAssets.map((asset) => (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img key={asset.id} src={asset.url!} alt={asset.label || "题图"} />
+                <img key={asset.id} src={asset.url!} alt={asset.label || "题图"} decoding="async" />
               ))}
             </div>
           )}
@@ -446,7 +446,7 @@ export function ClassroomPresenter({
                 <div className="presenter-assets">
                   {answerAssets.map((asset) => (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img key={asset.id} src={asset.url!} alt={asset.label || "解析图"} />
+                    <img key={asset.id} src={asset.url!} alt={asset.label || "解析图"} decoding="async" />
                   ))}
                 </div>
               )}

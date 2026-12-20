@@ -235,14 +235,68 @@ export async function buildRemedialPlan(
   if (!uniqueSources.length) return { pairs: [], recommendedIds: [] };
 
   const sources = await getApprovedQuestions(ownerId, uniqueSources);
-  const pool = await getApprovedQuestions(ownerId);
+  if (!sources.length) return { pairs: [], recommendedIds: [] };
+
+  const sqlite = getSqlite();
+  const sourceTypes = Array.from(new Set(sources.map((src) => src.type)));
+  const typeSlots = sourceTypes.map(() => "?").join(",");
+  const srcSlots = uniqueSources.map(() => "?").join(",");
+  type LightCandidate = {
+    id: string;
+    type: string;
+    parentQuestionId: string | null;
+    difficulty: string | null;
+    subject: string;
+    usedBefore: number;
+    tags: string[];
+  };
+  const rawCandidates = sqlite.prepare(
+    `SELECT q.id, q.type, q.parent_question_id AS parentQuestionId, q.difficulty,
+            COALESCE(NULLIF(d.subject, ''), '未设置学科') AS subject,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM paper_items pi JOIN papers p ON p.id = pi.paper_id
+               WHERE pi.question_id = q.id AND p.owner_id = ?
+            ) OR EXISTS (
+              SELECT 1 FROM assignment_items ai JOIN assignments a ON a.id = ai.assignment_id
+               WHERE ai.question_id = q.id AND a.owner_id = ?
+            ) THEN 1 ELSE 0 END AS usedBefore
+       FROM questions q
+       JOIN documents d ON d.id = q.document_id
+      WHERE d.owner_id = ? AND q.status = 'approved'
+        AND q.id NOT IN (${srcSlots})
+        AND (q.parent_question_id IN (${srcSlots}) OR q.type IN (${typeSlots})
+             OR EXISTS (SELECT 1 FROM question_tags qt JOIN question_tags sqt ON sqt.tag_id = qt.tag_id
+                         WHERE qt.question_id = q.id AND sqt.question_id IN (${srcSlots})))
+      ORDER BY d.created_at DESC
+      LIMIT 2000`,
+  ).all(ownerId, ownerId, ownerId, ...uniqueSources, ...uniqueSources, ...sourceTypes, ...uniqueSources) as Array<Omit<LightCandidate, "tags">>;
+
+  const tagMap = new Map<string, string[]>();
+  if (rawCandidates.length) {
+    const candIds = rawCandidates.map((c) => c.id);
+    const candTagRows = sqlite.prepare(
+      `SELECT qt.question_id AS questionId, t.name
+         FROM question_tags qt JOIN tags t ON t.id = qt.tag_id
+        WHERE qt.question_id IN (${candIds.map(() => "?").join(",")})`,
+    ).all(...candIds) as Array<{ questionId: string; name: string }>;
+    for (const row of candTagRows) {
+      const list = tagMap.get(row.questionId);
+      if (list) list.push(row.name);
+      else tagMap.set(row.questionId, [row.name]);
+    }
+  }
+  const pool: LightCandidate[] = rawCandidates.map((cand) => ({
+    ...cand,
+    tags: tagMap.get(cand.id) ?? [],
+  }));
+
   const sourceIdSet = new Set(uniqueSources);
   const usedIds = new Set<string>(uniqueSources);
   const perQuestion = Math.max(1, Math.min(3, Math.floor(options.perQuestion ?? 1)));
   const diffOrder = ["easy", "medium", "hard", "challenge"];
 
-  const pairs: RemedialMatch[] = [];
-  const recommendedIds: string[] = [];
+  const planned: Array<{ src: QuestionWithSource; pickedIds: string[] }> = [];
+  const allPickedIds: string[] = [];
 
   for (const src of sources) {
     const srcTags = new Set(src.tags);
@@ -256,21 +310,34 @@ export async function buildRemedialPlan(
         const overlap = cand.tags.filter((t) => srcTags.has(t)).length;
         score += overlap * 18;
         if (cand.type === src.type) score += 12;
-        if (cand.source.subject === src.source.subject) score += 6;
+        if (cand.subject === src.source.subject) score += 6;
         const candDiffIdx = cand.difficulty ? diffOrder.indexOf(cand.difficulty) : 1;
         score += Math.max(0, 6 - Math.abs(candDiffIdx - srcDiffIdx) * 3);
-        if (!cand.lastUsed) score += 4;
-        return { cand, score, overlap };
+        if (!cand.usedBefore) score += 4;
+        return { id: cand.id, score, overlap };
       })
       .filter((item) => item.score >= 22 || item.overlap > 0)
       .sort((a, b) => b.score - a.score);
 
-    const picked = scored.slice(0, perQuestion).map((item) => item.cand);
-    for (const p of picked) usedIds.add(p.id);
+    const pickedIds = scored.slice(0, perQuestion).map((item) => item.id);
+    for (const id of pickedIds) {
+      usedIds.add(id);
+      allPickedIds.push(id);
+    }
+    planned.push({ src, pickedIds });
+  }
 
+  const hydratedPicked = allPickedIds.length
+    ? await getApprovedQuestions(ownerId, allPickedIds)
+    : [];
+  const hydratedById = new Map(hydratedPicked.map((q) => [q.id, q]));
+
+  const pairs: RemedialMatch[] = [];
+  const recommendedIds: string[] = [];
+  for (const { src, pickedIds } of planned) {
+    const picked = pickedIds.map((id) => hydratedById.get(id)).filter((q): q is QuestionWithSource => Boolean(q));
     if (options.includeOriginals) recommendedIds.push(src.id);
     for (const p of picked) recommendedIds.push(p.id);
-
     pairs.push({
       sourceQuestionId: src.id,
       sourceNumber: src.number,

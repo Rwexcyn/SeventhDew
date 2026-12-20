@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb, getSqlite } from "../../../../../db";
 import { ensureDatabase } from "../../../../../db/bootstrap";
 import { documents } from "../../../../../db/schema";
-import { contentTypeForKey, getFile } from "../../../../../lib/file-storage";
+import { contentTypeForKey, getFile, statFile } from "../../../../../lib/file-storage";
 import { requestOwner } from "../../../../../lib/server";
 
 
@@ -31,12 +31,34 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
   }
   if (!authorized) return new Response("Not found", { status: 404 });
   try {
+    const stats = await statFile(storageKey);
+    const etag = `"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`;
+    const lastModified = stats.mtime.toUTCString();
+    const isImmutable =
+      key[0] === "imports" ||
+      key[2] === "pages" ||
+      /[0-9a-f]{8}-[0-9a-f]{4}/i.test(storageKey);
+    const cacheControl = isImmutable
+      ? "private, max-age=31536000, immutable"
+      : "private, max-age=3600, must-revalidate";
+    if (request.headers.get("if-none-match") === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          etag,
+          "last-modified": lastModified,
+          "cache-control": cacheControl,
+        },
+      });
+    }
     const bytes = await getFile(storageKey);
     return new Response(bytes, {
       headers: {
         "content-type": contentTypeForKey(storageKey),
         "content-length": String(bytes.byteLength),
-        "cache-control": "private, max-age=3600",
+        etag,
+        "last-modified": lastModified,
+        "cache-control": cacheControl,
         "x-content-type-options": "nosniff",
       },
     });

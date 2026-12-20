@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   BookMarked,
@@ -16,8 +17,13 @@ import {
 import type { QuestionWithSource } from "../lib/types";
 import { typeLabels } from "../lib/question-labels";
 import { stripLeadingQuestionNumber } from "../lib/question-text.js";
-import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
+import type { PresenterQuestion } from "./ClassroomPresenter";
 import { MathText } from "./MathText";
+
+const ClassroomPresenter = dynamic(
+  () => import("./ClassroomPresenter").then((m) => m.ClassroomPresenter),
+  { ssr: false },
+);
 
 type ReviewQuestion = QuestionWithSource & {
   wrongCount: number;

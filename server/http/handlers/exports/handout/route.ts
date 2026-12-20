@@ -92,16 +92,19 @@ export async function POST(request: Request) {
   };
 
   const images = new Map<string, WordImage>();
-  for (const question of questions) {
-    for (const asset of question.assets) {
-      if (asset.role === "answer" && !includeAnswers) continue;
+  const assets = questions.flatMap((q) => q.assets.filter((a) => !(a.role === "answer" && !includeAnswers)));
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(4, assets.length) }, async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= assets.length) return;
+      const asset = assets[idx];
       if (asset.vector) {
         try {
           const rendered = renderFigureSvg(asset.vector);
-          const png = await sharp(Buffer.from(rendered.svg), { density: 288 }).png().toBuffer();
-          const meta = await sharp(png).metadata();
-          if (meta.width && meta.height) {
-            images.set(asset.id, { data: png, type: "png", width: meta.width, height: meta.height });
+          const { data, info } = await sharp(Buffer.from(rendered.svg), { density: 288 }).png().toBuffer({ resolveWithObject: true });
+          if (info.width && info.height) {
+            images.set(asset.id, { data, type: "png", width: info.width, height: info.height });
             continue;
           }
         } catch {}
@@ -110,7 +113,7 @@ export async function POST(request: Request) {
       const img = await loadWordImage(asset.cropKey);
       if (img) images.set(asset.id, img);
     }
-  }
+  }));
 
   try {
     const result = await buildPaperDocx({ title, subtitle, questions, settings, includeAnswers, images });

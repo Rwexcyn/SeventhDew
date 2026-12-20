@@ -54,6 +54,10 @@ export function useReviewProgress(initialDocument: ReviewDocument, pages: Review
     const controller = new AbortController();
     let timer: number | undefined;
     const poll = async () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        if (!cancelled) timer = window.setTimeout(poll, 2000);
+        return;
+      }
       try {
         const response = await fetch(`/api/documents/${sourceDocument.id}/progress`, { cache: "no-store", signal: controller.signal });
         if (!response.ok || cancelled) return;
@@ -97,8 +101,20 @@ export function useReviewProgress(initialDocument: ReviewDocument, pages: Review
         if (!cancelled) timer = window.setTimeout(poll, 1000);
       }
     };
+    const onVisibilityChange = () => {
+      if (!document.hidden && !cancelled) {
+        if (timer) window.clearTimeout(timer);
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void poll();
-    return () => { cancelled = true; controller.abort(); window.clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [incompletePageCount, job.status, missingSourcePageCount, sourceDocument.id, sourceDocument.status]);
 
   return { sourceDocument, pageStates, setPageStates, job, setJob, recognition, setRecognition, newResultsAvailable, setNewResultsAvailable, processorAvailable };

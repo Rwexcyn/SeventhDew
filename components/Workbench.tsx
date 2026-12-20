@@ -56,36 +56,6 @@ export function Workbench({ initialPage, importOpen = false }: { importOpen?: bo
     let inFlight = false;
     const controller = new AbortController();
     const refresh = async () => {
-      if (document.hidden || inFlight) return;
-      inFlight = true;
-      try {
-        const response = await fetch("/api/extraction-queue?summary=1", {
-          cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        });
-        if (!response.ok) throw new Error("速度监控暂不可用");
-        const result = await response.json() as Partial<QueueControlState>;
-        if (!cancelled) setSpeed(result.speed);
-      } catch {
-        if (!cancelled) setSpeed(undefined);
-      } finally { inFlight = false; }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 2000);
-    const visible = () => { if (!document.hidden) void refresh(); };
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      cancelled = true;
-      controller.abort();
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", visible);
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    let inFlight = false;
-    const controller = new AbortController();
-    const refresh = async () => {
       if (document.hidden || approvingRef.current || inFlight) return;
       inFlight = true;
       const version = listVersionRef.current;
@@ -102,6 +72,7 @@ export function Workbench({ initialPage, importOpen = false }: { importOpen?: bo
           setDocuments(result.documents);
           setMetadata(result);
           if (result.pagination.page !== page) setPage(result.pagination.page);
+          setSpeed(queue.speed);
           setQueueState({
             automaticAiReviewEnabled: queue.automaticAiReviewEnabled === true,
             paused: Boolean(queue.paused),

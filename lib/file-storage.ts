@@ -1,12 +1,16 @@
 import "server-only";
 
-import { access, mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dataDirectory } from "../db";
 import { resolveFileStorageKey } from "./storage-path";
 
 export function resolveStorageKey(key: string) {
   return resolveFileStorageKey(dataDirectory(), key);
+}
+
+export async function statFile(key: string) {
+  return stat(resolveStorageKey(key));
 }
 
 export async function putFile(key: string, bytes: ArrayBuffer | Uint8Array) {

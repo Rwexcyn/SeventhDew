@@ -32,16 +32,19 @@ export async function GET(request: Request, context: { params: Promise<{ paperId
   const includeAnswers = new URL(request.url).searchParams.get("answers") === "1";
   const settings = normalizePaperSettings(paper.settings, paper.questions);
   const images = new Map<string, WordImage>();
-  for (const question of paper.questions) {
-    for (const asset of question.assets) {
-      if (asset.role === "answer" && !includeAnswers) continue;
+  const assets = paper.questions.flatMap((q) => q.assets.filter((a) => !(a.role === "answer" && !includeAnswers)));
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(4, assets.length) }, async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= assets.length) return;
+      const asset = assets[idx];
       // 重绘过的图形按矢量渲染成高分辨率 PNG，比原裁切图更清晰
       if (asset.vector) {
         try {
           const rendered = renderFigureSvg(asset.vector);
-          const png = await sharp(Buffer.from(rendered.svg), { density: 288 }).png().toBuffer();
-          const metadata = await sharp(png).metadata();
-          if (metadata.width && metadata.height) images.set(asset.id, { data: png, type: "png", width: metadata.width, height: metadata.height });
+          const { data, info } = await sharp(Buffer.from(rendered.svg), { density: 288 }).png().toBuffer({ resolveWithObject: true });
+          if (info.width && info.height) images.set(asset.id, { data, type: "png", width: info.width, height: info.height });
           continue;
         } catch (error) {
           console.error("[api] vector figure rasterize failed", error);
@@ -51,7 +54,7 @@ export async function GET(request: Request, context: { params: Promise<{ paperId
       const image = await loadImage(asset.cropKey);
       if (image) images.set(asset.id, image);
     }
-  }
+  }));
   try {
     const result = await buildPaperDocx({ title: paper.title, subtitle: paper.subtitle, questions: paper.questions, settings, includeAnswers, images });
     const filename = `${safeFilename(paper.title)}${includeAnswers ? "-解析答案" : ""}.docx`;

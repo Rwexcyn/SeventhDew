@@ -1,14 +1,14 @@
 import "server-only";
 
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import katex from "katex";
-import { chromium } from "playwright-core";
 import sharp from "sharp";
 import { renderFigureSvg } from "./figure-vector";
 import { getFile } from "./file-storage";
 import { repairDisplayText, scanMathText, wrapBareLatex } from "./math-format";
-import { chromiumExecutable } from "./pdf-export";
+import { chromiumExecutable, withPooledBrowser } from "./pdf-export";
 import type { PptxImage, PptxRenderedBlocks, PptxTheme } from "./pptx-export";
 import { stripLeadingQuestionNumber } from "./question-text.js";
 import type { QuestionWithSource } from "./types";
@@ -21,26 +21,41 @@ function escapeHtml(text: string) {
     .replace(/"/g, "&quot;");
 }
 
+const pptxKatexCache = new Map<string, string>();
+const MAX_PPTX_KATEX_CACHE = 3000;
+const vectorPngCache = new Map<string, PptxImage>();
+const MAX_VECTOR_PNG_CACHE = 128;
+
+function cachedKatexRender(latex: string, displayMode: boolean) {
+  const key = `${displayMode ? "D" : "I"}:${latex}`;
+  const hit = pptxKatexCache.get(key);
+  if (hit !== undefined) return hit;
+  let rendered: string;
+  try {
+    rendered = katex.renderToString(latex, { displayMode, throwOnError: false, strict: "ignore" });
+  } catch {
+    rendered = `<span>${escapeHtml(latex)}</span>`;
+  }
+  if (pptxKatexCache.size >= MAX_PPTX_KATEX_CACHE) {
+    const oldest = pptxKatexCache.keys().next().value;
+    if (oldest !== undefined) pptxKatexCache.delete(oldest);
+  }
+  pptxKatexCache.set(key, rendered);
+  return rendered;
+}
+
 function renderMathHtml(source: string) {
   const repaired = repairDisplayText(source || "");
   const out: string[] = [];
   for (const token of scanMathText(repaired)) {
     if (token.type === "math") {
-      try {
-        out.push(katex.renderToString(token.value, { displayMode: token.display, throwOnError: false, strict: "ignore" }));
-      } catch {
-        out.push(`<span>${escapeHtml(token.value)}</span>`);
-      }
+      out.push(cachedKatexRender(token.value, Boolean(token.display)));
     } else {
       const wrapped = wrapBareLatex(token.value);
       if (wrapped !== token.value) {
         for (const inner of scanMathText(wrapped)) {
           if (inner.type === "math") {
-            try {
-              out.push(katex.renderToString(inner.value, { displayMode: false, throwOnError: false, strict: "ignore" }));
-            } catch {
-              out.push(`<span>${escapeHtml(inner.value)}</span>`);
-            }
+            out.push(cachedKatexRender(inner.value, false));
           } else {
             out.push(escapeHtml(inner.value).replace(/\n/g, "<br/>"));
           }
@@ -68,19 +83,41 @@ function loadKatexCss() {
   return cachedKatexCss;
 }
 
-/** 加载题图与矢量图（优先 288 DPI 矢量 PNG） */
+/** 加载题图与矢量图（优先 288 DPI 矢量 PNG，并发 + SVG 哈希缓存 + 单次解析） */
 export async function loadPptxQuestionImages(questions: QuestionWithSource[], includeAnswers: boolean) {
   const images = new Map<string, PptxImage>();
+  const assets: QuestionWithSource["assets"] = [];
   for (const question of questions) {
     for (const asset of question.assets) {
       if (asset.role === "answer" && !includeAnswers) continue;
+      assets.push(asset);
+    }
+  }
+  let cursor = 0;
+  const workerCount = Math.min(4, assets.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= assets.length) return;
+      const asset = assets[index];
       if (asset.vector) {
         try {
+          const cacheKey = createHash("sha1").update(JSON.stringify(asset.vector)).digest("hex");
+          const cached = vectorPngCache.get(cacheKey);
+          if (cached) {
+            images.set(asset.id, cached);
+            continue;
+          }
           const rendered = renderFigureSvg(asset.vector);
-          const png = await sharp(Buffer.from(rendered.svg), { density: 288 }).png().toBuffer();
-          const meta = await sharp(png).metadata();
-          if (meta.width && meta.height) {
-            images.set(asset.id, { data: new Uint8Array(png), ext: "png", width: meta.width, height: meta.height });
+          const { data, info } = await sharp(Buffer.from(rendered.svg), { density: 288 }).png().toBuffer({ resolveWithObject: true });
+          if (info.width && info.height) {
+            const img: PptxImage = { data: new Uint8Array(data), ext: "png", width: info.width, height: info.height };
+            if (vectorPngCache.size >= MAX_VECTOR_PNG_CACHE) {
+              const oldest = vectorPngCache.keys().next().value;
+              if (oldest !== undefined) vectorPngCache.delete(oldest);
+            }
+            vectorPngCache.set(cacheKey, img);
+            images.set(asset.id, img);
             continue;
           }
         } catch {}
@@ -98,7 +135,7 @@ export async function loadPptxQuestionImages(questions: QuestionWithSource[], in
         }
       } catch {}
     }
-  }
+  }));
   return images;
 }
 
@@ -113,9 +150,8 @@ export async function renderPptxFormulaBlocks(
 ): Promise<Map<string, PptxRenderedBlocks>> {
   const result = new Map<string, PptxRenderedBlocks>();
   if (!questions.length) return result;
-  let execPath: string;
   try {
-    execPath = chromiumExecutable();
+    chromiumExecutable();
   } catch {
     return result;
   }
@@ -165,39 +201,56 @@ export async function renderPptxFormulaBlocks(
   .katex { font-size: 1.04em; }
 </style></head><body>${blocksHtml}</body></html>`;
 
-  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
-    browser = await chromium.launch({ executablePath: execPath, headless: true, timeout: 25_000 });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: 2 });
-    const page = await context.newPage();
-    await page.setContent(html, { waitUntil: "load" });
-    await page.evaluate(async () => { await document.fonts.ready; });
+    await withPooledBrowser(async (browser) => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.setContent(html, { waitUntil: "load" });
+        await page.evaluate(async () => { await document.fonts.ready; });
 
-    const locators = page.locator(".block");
-    const count = await locators.count();
-    for (let i = 0; i < count; i += 1) {
-      const el = locators.nth(i);
-      const qid = await el.getAttribute("data-qid");
-      const part = await el.getAttribute("data-part");
-      if (!qid || !part) continue;
-      const box = await el.boundingBox();
-      if (!box || box.width < 2 || box.height < 2) continue;
-      const png = await el.screenshot({ type: "png", omitBackground: true });
-      const entry = result.get(qid) ?? {};
-      const img: PptxImage = {
-        data: new Uint8Array(png),
-        ext: "png",
-        width: Math.round(box.width * 2),
-        height: Math.round(box.height * 2),
-      };
-      if (part === "stem") entry.stemImage = img;
-      else if (part === "analysis") entry.analysisImage = img;
-      result.set(qid, entry);
-    }
+        const metaList = await page.evaluate(() => {
+          const nodes = Array.from(document.querySelectorAll<HTMLElement>(".block"));
+          return nodes.map((node, index) => {
+            const rect = node.getBoundingClientRect();
+            return {
+              index,
+              qid: node.getAttribute("data-qid") ?? "",
+              part: node.getAttribute("data-part") ?? "",
+              width: rect.width,
+              height: rect.height,
+            };
+          });
+        });
+
+        const valid = metaList.filter((item) => item.qid && item.part && item.width >= 2 && item.height >= 2);
+        const locators = page.locator(".block");
+        let cursor = 0;
+        const workerCount = Math.min(4, valid.length);
+        await Promise.all(Array.from({ length: workerCount }, async () => {
+          while (true) {
+            const pos = cursor++;
+            if (pos >= valid.length) return;
+            const item = valid[pos];
+            const png = await locators.nth(item.index).screenshot({ type: "png", omitBackground: true });
+            const entry = result.get(item.qid) ?? {};
+            const img: PptxImage = {
+              data: new Uint8Array(png),
+              ext: "png",
+              width: Math.round(item.width * 2),
+              height: Math.round(item.height * 2),
+            };
+            if (item.part === "stem") entry.stemImage = img;
+            else if (item.part === "analysis") entry.analysisImage = img;
+            result.set(item.qid, entry);
+          }
+        }));
+      } finally {
+        await context.close().catch(() => undefined);
+      }
+    }, 25_000);
   } catch (error) {
     console.warn("[pptx] KaTeX formula rasterization skipped, using text fallback:", error);
-  } finally {
-    await browser?.close().catch(() => undefined);
   }
   return result;
 }

@@ -134,8 +134,27 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
       ORDER BY t.name`,
   ).all(...ids) as Array<{ questionId: string; name: string }>;
 
+  const assetsByQuestion = new Map<string, AssetRow[]>();
+  for (const asset of assets) {
+    const list = assetsByQuestion.get(asset.questionId);
+    if (list) list.push(asset);
+    else assetsByQuestion.set(asset.questionId, [asset]);
+  }
+  const regionsByQuestion = new Map<string, RegionRow[]>();
+  for (const region of regions) {
+    const list = regionsByQuestion.get(region.questionId);
+    if (list) list.push(region);
+    else regionsByQuestion.set(region.questionId, [region]);
+  }
+  const tagsByQuestion = new Map<string, string[]>();
+  for (const tag of tagRows) {
+    const list = tagsByQuestion.get(tag.questionId);
+    if (list) list.push(tag.name);
+    else tagsByQuestion.set(tag.questionId, [tag.name]);
+  }
+
   return rows.map((row) => {
-    const questionAssets: QuestionAsset[] = assets.filter((asset) => asset.questionId === row.id).map((asset) => {
+    const questionAssets: QuestionAsset[] = (assetsByQuestion.get(row.id) ?? []).map((asset) => {
       const bbox = parseJson<BoundingBox>(asset.bboxJson, { x: 0, y: 0, width: 10, height: 10 });
       return {
         id: asset.id,
@@ -153,7 +172,7 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
         height: asset.generatedKind ? undefined : asset.pageHeight ? Math.max(1, Math.round(asset.pageHeight * bbox.height / 100)) : undefined,
       };
     });
-    const questionRegions = regions.filter((region) => region.questionId === row.id).map((region) => ({
+    const questionRegions = (regionsByQuestion.get(row.id) ?? []).map((region) => ({
       page: region.page,
       bbox: parseJson<BoundingBox>(region.bboxJson, { x: 0, y: 0, width: 10, height: 10 }),
     }));
@@ -173,7 +192,7 @@ async function hydrateQuestions(rows: QuestionRow[], ownerId?: string): Promise<
       lastUsed: usage?.get(row.id)?.lastUsed ?? null,
       usageCount: usage?.get(row.id)?.count ?? 0,
       usageHistory: usage?.get(row.id)?.history ?? [],
-      tags: tagRows.filter((tag) => tag.questionId === row.id).map((tag) => tag.name),
+      tags: tagsByQuestion.get(row.id) ?? [],
       difficulty: (row.difficulty === "easy" || row.difficulty === "medium" || row.difficulty === "hard" || row.difficulty === "challenge" ? row.difficulty : null) as QuestionDifficulty | null,
       teacherNote: row.teacherNote ?? "",
       wrongGroup: row.wrongGroup ?? "",
@@ -329,11 +348,21 @@ async function loadAnswerPages(
       ORDER BY created_at`,
   ).all(paperDocumentId, paperDocumentId) as Array<{ id: string; name: string }>;
 
+  if (!answerDocs.length) return [];
+  const docIds = answerDocs.map((doc) => doc.id);
+  const allRows = sqlite.prepare(
+    `SELECT p.document_id AS documentId, p.id, p.page_number AS pageNumber, p.storage_key AS storageKey, p.width, p.height
+       FROM pages p WHERE p.document_id IN (${placeholders(docIds.length)}) ORDER BY p.document_id, p.page_number`,
+  ).all(...docIds) as Array<{ documentId: string; id: string; pageNumber: number; storageKey: string; width: number; height: number }>;
+  const pagesByDoc = new Map<string, typeof allRows>();
+  for (const row of allRows) {
+    const list = pagesByDoc.get(row.documentId);
+    if (list) list.push(row);
+    else pagesByDoc.set(row.documentId, [row]);
+  }
+
   return answerDocs.map((doc) => {
-    const rows = sqlite.prepare(
-      `SELECT p.id, p.page_number AS pageNumber, p.storage_key AS storageKey, p.width, p.height
-         FROM pages p WHERE p.document_id = ? ORDER BY p.page_number`,
-    ).all(doc.id) as Array<{ id: string; pageNumber: number; storageKey: string; width: number; height: number }>;
+    const rows = pagesByDoc.get(doc.id) ?? [];
     return {
       documentId: doc.id,
       documentName: doc.name,

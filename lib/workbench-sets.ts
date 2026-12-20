@@ -151,7 +151,7 @@ export async function getWorkbenchSets(ownerId: string, scope?: EducationScope):
        FROM documents d
        LEFT JOIN document_jobs j ON j.document_id = d.id
       WHERE d.owner_id = ? AND d.source_removed_at IS NULL
-      ORDER BY d.created_at`,
+      ORDER BY d.created_at, CASE WHEN COALESCE(d.source_role, 'paper') = 'paper' THEN 0 ELSE 1 END, d.id`,
   ).all(ownerId) as DocumentRow[];
   const setIds = new Set(sets.map((set) => set.id));
   const bySet = new Map<string, DocumentRow[]>();

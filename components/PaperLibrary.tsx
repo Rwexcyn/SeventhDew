@@ -3,7 +3,8 @@ import { useUndoDelete } from "./UndoDelete";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useDeferredValue, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { CalendarPlus, ChevronRight, ClipboardList, FilePlus2, FileText, Files, Folder, FolderPlus, Inbox, MoreHorizontal, Pencil, Plus, Search, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { isEducationStage, stageLabel } from "../lib/education-taxonomy";
 import { gradeMismatch } from "../lib/grade-from-filename";
@@ -12,7 +13,11 @@ import type { PaperFolderRecord, PaperLibraryFile, PaperLibraryRecord } from "..
 import { SelectionCheckbox } from "./SelectionCheckbox";
 import { useTeacherMode } from "./AppShell";
 import { GenerateAnalysisButton, RecognizeSetButton } from "./paper-library/SetAiActions";
-import { PostExamReviewDialog } from "./PostExamReviewDialog";
+
+const PostExamReviewDialog = dynamic(
+  () => import("./PostExamReviewDialog").then((m) => m.PostExamReviewDialog),
+  { ssr: false },
+);
 
 type RenameTarget = { kind: "folder" | "paper" | "uploaded"; id: string; name: string } | null;
 type SortMode = "updated" | "name" | "questions";
@@ -144,30 +149,39 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
     return path;
   }, [currentFolder, folders]);
 
-  const normalizedSearch = search.trim().toLocaleLowerCase("zh-CN");
-  const locationFolders = allPapersView ? [] : folders.filter((folder) => folder.parentId === currentFolderId);
-  const locationPapers = allPapersView ? papers : papers.filter((paper) => paper.folderId === currentFolderId);
-  const visibleFolders = (normalizedSearch
-    ? folders.filter((folder) => `${folderPath(folder)} ${folder.name}`.toLocaleLowerCase("zh-CN").includes(normalizedSearch))
-    : locationFolders).toSorted((left, right) => left.name.localeCompare(right.name, "zh-CN"));
-  // 可选的年级/科目清单：只列当前库中真实存在的，避免下拉框里全是空选项
-  const gradeOptions = [...new Set(papers.map((paper) => paper.grade).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
-  const subjectOptions = [...new Set(papers.map((paper) => paper.subject).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
-  // 年份倒序（最新在前），空年份不列出来
-  const yearOptions = [...new Set(papers.map((paper) => paper.sourceYear).filter((year): year is number => typeof year === "number" && year > 0))]
-    .sort((a, b) => b - a);
-
-  const visiblePapers = locationPapers.filter((paper) => (kind === "all" || paper.kind === kind)
-    && (!gradeFilter || paper.grade === gradeFilter)
-    && (!subjectFilter || paper.subject === subjectFilter)
-    && (!yearFilter || String(paper.sourceYear ?? "") === yearFilter)
-    && paperSearchText(paper).includes(normalizedSearch))
-    .toSorted((left, right) => sortMode === "name" ? paperDisplayTitle(left.title, left.kind).localeCompare(paperDisplayTitle(right.title, right.kind), "zh-CN")
-      : sortMode === "questions" ? right.questionCount - left.questionCount : Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-
-  const sets = papers.filter((paper) => paper.kind === "uploaded");
-  const fileCount = sets.reduce((sum, paper) => sum + paper.files.filter((file) => !file.removed).length, 0);
-  const assembledCount = papers.length - sets.length;
+  const deferredSearch = useDeferredValue(search);
+  const normalizedSearch = deferredSearch.trim().toLocaleLowerCase("zh-CN");
+  const { locationPapers, visibleFolders, gradeOptions, subjectOptions, yearOptions, visiblePapers, sets, fileCount, assembledCount } = useMemo(() => {
+    const locFolders = allPapersView ? [] : folders.filter((folder) => folder.parentId === currentFolderId);
+    const locPapers = allPapersView ? papers : papers.filter((paper) => paper.folderId === currentFolderId);
+    const visFolders = (normalizedSearch
+      ? folders.filter((folder) => `${folderPath(folder)} ${folder.name}`.toLocaleLowerCase("zh-CN").includes(normalizedSearch))
+      : locFolders).toSorted((left, right) => left.name.localeCompare(right.name, "zh-CN"));
+    const grades = [...new Set(papers.map((paper) => paper.grade).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    const subjects = [...new Set(papers.map((paper) => paper.subject).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    const years = [...new Set(papers.map((paper) => paper.sourceYear).filter((year): year is number => typeof year === "number" && year > 0))]
+      .sort((a, b) => b - a);
+    const visPapers = locPapers.filter((paper) => (kind === "all" || paper.kind === kind)
+      && (!gradeFilter || paper.grade === gradeFilter)
+      && (!subjectFilter || paper.subject === subjectFilter)
+      && (!yearFilter || String(paper.sourceYear ?? "") === yearFilter)
+      && paperSearchText(paper).includes(normalizedSearch))
+      .toSorted((left, right) => sortMode === "name" ? paperDisplayTitle(left.title, left.kind).localeCompare(paperDisplayTitle(right.title, right.kind), "zh-CN")
+        : sortMode === "questions" ? right.questionCount - left.questionCount : Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+    const uploadedSets = papers.filter((paper) => paper.kind === "uploaded");
+    const totalFiles = uploadedSets.reduce((sum, paper) => sum + paper.files.filter((file) => !file.removed).length, 0);
+    return {
+      locationPapers: locPapers,
+      visibleFolders: visFolders,
+      gradeOptions: grades,
+      subjectOptions: subjects,
+      yearOptions: years,
+      visiblePapers: visPapers,
+      sets: uploadedSets,
+      fileCount: totalFiles,
+      assembledCount: papers.length - uploadedSets.length,
+    };
+  }, [allPapersView, currentFolderId, folders, papers, normalizedSearch, folderPath, kind, gradeFilter, subjectFilter, yearFilter, sortMode]);
   const selectedPapers = visiblePapers.filter(paper => selectedKeys.includes(paperKey(paper)));
   const allSelected = visiblePapers.length > 0 && selectedPapers.length === visiblePapers.length;
   const canDeleteSelection = selectedPapers.length > 0 && selectedPapers.every(paper => paper.kind === "assembled" || !paper.sourceRemoved);

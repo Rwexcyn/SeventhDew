@@ -498,7 +498,7 @@ button.wb-button.wb-primary,
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.14s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
 .bank-toggle-chip:hover {

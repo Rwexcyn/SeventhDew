@@ -62,6 +62,10 @@ function remember(line) {
  * 必须优先选 Node 22，否则会直接报 ERR_DLOPEN_FAILED。
  */
 function resolveNode() {
+  const cachedNode = readSettings().nodeBin;
+  if (typeof cachedNode === "string" && cachedNode && existsSync(cachedNode)) {
+    return cachedNode;
+  }
   const rawCandidates = [
     process.env.JIANTI_NODE,
     path.join(os.homedir(), ".workbuddy/binaries/node/versions"),
@@ -90,7 +94,10 @@ function resolveNode() {
   for (const bin of bins) {
     try {
       const abi = execFileSync(bin, ["-p", "process.versions.modules"], { encoding: "utf8", timeout: 1500 }).trim();
-      if (abi === "127") return bin;
+      if (abi === "127") {
+        writeSettings({ nodeBin: bin });
+        return bin;
+      }
     } catch {}
   }
   return bins[0] || "node";
@@ -122,18 +129,33 @@ function probe(url) {
   });
 }
 
+async function probeReady() {
+  const ready = await probe(`${APP_URL}/api/ready`);
+  if (ready.ok) {
+    try {
+      if (JSON.parse(ready.body).ok) return true;
+    } catch {}
+  }
+  return false;
+}
+
 async function waitReady(deadline, onTick) {
   let attempt = 0;
+  let useHealthFallback = false;
   while (Date.now() < deadline) {
-    const health = await probe(`${APP_URL}/api/health`);
-    if (health.ok) {
-      try {
-        if (JSON.parse(health.body).ok) return true;
-      } catch {}
+    if (!useHealthFallback && await probeReady()) return true;
+    if (useHealthFallback || attempt > 4 && attempt % 5 === 0) {
+      const health = await probe(`${APP_URL}/api/health`);
+      if (health.ok) {
+        try {
+          if (JSON.parse(health.body).ok) return true;
+        } catch {}
+      }
+      if (attempt > 10 && !useHealthFallback) useHealthFallback = true;
     }
     attempt += 1;
     onTick?.(attempt);
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
   return false;
 }
@@ -373,7 +395,7 @@ function failureHint(output) {
 
 async function bootOnce() {
   if (!splash) createSplash();
-  const alreadyUp = await probe(`${APP_URL}/api/health`);
+  const alreadyUp = await probeReady();
   if (alreadyUp.ok) {
     log("服务已在运行，跳过启动");
   } else {

@@ -60,15 +60,22 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
     } catch {}
   }, []);
 
-  // 有套在识别时每 3 秒刷新一次；识别完自动停。
+  // 有套在识别时每 3 秒刷新一次；切后台自动暂停，切回立即刷新，识别完自动停。
   useEffect(() => {
     if (!sets.some((set) => set.group === "preprocessing")) return;
-    const timer = window.setInterval(() => {
+    const triggerRefresh = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       setRefreshing(true);
       router.refresh();
       window.setTimeout(() => setRefreshing(false), 1200);
-    }, 3000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(triggerRefresh, 3000);
+    const onVisibilityChange = () => { if (!document.hidden) triggerRefresh(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [sets, router]);
 
   const counts = useMemo<Record<Group, number>>(() => ({

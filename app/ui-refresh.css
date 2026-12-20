@@ -299,8 +299,8 @@ html:not([data-appearance="dark"]) .question-actions .row-action:hover:not(:disa
 html:not([data-appearance="dark"]) .question-actions .question-add-to-basket { border-radius: 999px; padding-inline: 12px; font-weight: 600; }
 html:not([data-appearance="dark"]) .question-actions .question-add-to-basket.in-basket { box-shadow: 0 3px 10px rgba(75, 155, 224, 0.28); }
 
-/* Question cards: soft lift on hover. */
-html:not([data-appearance="dark"]) .question-card { border-radius: 12px; transition: box-shadow 0.18s, border-color 0.18s; }
+/* Question cards: skip offscreen layout/paint + lightweight hover transition. */
+html:not([data-appearance="dark"]) .question-card { border-radius: 12px; content-visibility: auto; contain-intrinsic-size: auto 240px; transition: border-color 0.16s, background-color 0.16s; }
 html:not([data-appearance="dark"]) .question-card:hover { box-shadow: var(--zr-shadow-md); border-color: var(--zy-tint-border); }
 
 /* Papers: selection hint is compact. */

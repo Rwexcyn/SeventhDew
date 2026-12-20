@@ -4,7 +4,8 @@ import { useUndoDelete } from "./UndoDelete";
 import Link from "next/link";
 import Image from "next/image";
 import { isVariationQuestion } from "../lib/question-provenance";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowDown,
   ArrowUp,
@@ -57,11 +58,257 @@ import { KnowledgeFilter } from "./KnowledgeFilter";
 import { useQuestionBasket } from "./useQuestionBasket";
 import { SelectionCheckbox } from "./SelectionCheckbox";
 import { MathText } from "./MathText";
-import { QuestionQuickEditDialog, type PatchedQuestionFields } from "./QuestionQuickEditDialog";
-import { QuickAddQuestionDialog } from "./QuickAddQuestionDialog";
-import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
-import { QuestionImageStudio } from "./QuestionImageStudio";
+import type { PatchedQuestionFields } from "./QuestionQuickEditDialog";
+import type { PresenterQuestion } from "./ClassroomPresenter";
 import { useEducationScope } from "./AppShell";
+
+const QuestionQuickEditDialog = dynamic(
+  () => import("./QuestionQuickEditDialog").then((m) => m.QuestionQuickEditDialog),
+  { ssr: false },
+);
+const QuickAddQuestionDialog = dynamic(
+  () => import("./QuickAddQuestionDialog").then((m) => m.QuickAddQuestionDialog),
+  { ssr: false },
+);
+const ClassroomPresenter = dynamic(
+  () => import("./ClassroomPresenter").then((m) => m.ClassroomPresenter),
+  { ssr: false },
+);
+const QuestionImageStudio = dynamic(
+  () => import("./QuestionImageStudio").then((m) => m.QuestionImageStudio),
+  { ssr: false },
+);
+
+type QuestionCardItemProps = {
+  question: QuestionWithSource;
+  checked: boolean;
+  inBasket: boolean;
+  expanded: boolean;
+  editingNote: boolean;
+  noteDraft: string;
+  noteSaving: boolean;
+  wrongBusy: boolean;
+  selectionBusy: boolean;
+  basketReady: boolean;
+  viewMode: "list" | "tiles";
+  showOptionsInline: boolean;
+  onToggleSelect: (question: QuestionWithSource) => void;
+  onToggleExpanded: (id: string) => void;
+  onSelectSource: (documentId: string) => void;
+  onSelectTag: (tag: string) => void;
+  onStartEditNote: (question: QuestionWithSource, currentlyEditing: boolean) => void;
+  onNoteDraftChange: (value: string) => void;
+  onCancelEditNote: () => void;
+  onSaveNote: (questionId: string) => void;
+  onToggleWrong: (question: QuestionWithSource) => void;
+  onPresent: (question: QuestionWithSource) => void;
+  onIllustrate: (question: QuestionWithSource) => void;
+  onVariation: (question: QuestionWithSource) => void;
+  onEdit: (question: QuestionWithSource) => void;
+  onToggleBasket: (question: QuestionWithSource, inBasket: boolean) => void;
+};
+
+const QuestionCardItem = memo(function QuestionCardItem({
+  question,
+  checked,
+  inBasket,
+  expanded,
+  editingNote,
+  noteDraft,
+  noteSaving,
+  wrongBusy,
+  selectionBusy,
+  basketReady,
+  viewMode,
+  showOptionsInline,
+  onToggleSelect,
+  onToggleExpanded,
+  onSelectSource,
+  onSelectTag,
+  onStartEditNote,
+  onNoteDraftChange,
+  onCancelEditNote,
+  onSaveNote,
+  onToggleWrong,
+  onPresent,
+  onIllustrate,
+  onVariation,
+  onEdit,
+  onToggleBasket,
+}: QuestionCardItemProps) {
+  const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || friendlyDocName(question.source.documentName);
+  const used = question.lastUsed;
+  const usageCount = question.usageCount ?? (used ? 1 : 0);
+  const usageKindLabel = used?.kind === "presentation" ? "已讲" : used?.kind === "assignment" ? "已布置" : "已用";
+  const usageLabel = useMemo(
+    () => (used ? [used.paperTitle, used.className, new Date(used.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })].filter(Boolean).join(" · ") : undefined),
+    [used],
+  );
+  const usageTooltip = useMemo(() => {
+    if (!question.usageHistory?.length) return usageLabel;
+    return question.usageHistory.map((item) => {
+      const prefix = item.kind === "presentation" ? "投屏讲评" : item.kind === "assignment" ? "作业" : "组卷";
+      const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+      return `${prefix}：${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
+    }).join("\n");
+  }, [question.usageHistory, usageLabel]);
+
+  return (
+    <article className={`question-card ${checked ? "selected " : ""}${expanded ? "expanded" : ""}`}>
+      <SelectionCheckbox label={`选择第 ${question.number} 题 · ${question.source.documentName}`} checked={checked} disabled={selectionBusy} onChange={() => onToggleSelect(question)} />
+      <div className="question-card-main">
+        <div className="question-meta">
+          <span className="pill gray">{typeLabels[question.type]}</span>
+          {question.difficulty && <span className={`pill difficulty-pill diff-${question.difficulty}`}>{difficultyLabels[question.difficulty]}</span>}
+          <span className="question-grade">{question.source.grade} · {question.source.subject}</span>
+          <button type="button" className="question-source-link" title={question.source.documentName} aria-label={"按来源筛选：" + question.source.documentName} onClick={() => onSelectSource(question.source.documentId)}>{sourceLabel}</button>
+          <span className="source-question-number">原题号 {question.number}</span>
+          {isVariationQuestion(question) && <span className="variation-badge"><WandSparkles size={11} /> AI 变式</span>}
+          {question.source.origin === "manual" && <span className="manual-badge"><ClipboardPaste size={11} /> 随手录</span>}
+          {question.variationReview?.mode === "multi_agent" && <span className={"variation-review-badge " + question.variationReview.status}><Check size={10} /> {question.variationReview.status === "revised" ? "审校后修订" : "双 Agent 审校"}</span>}
+          {question.variationReview?.mode === "rules" && <span className="variation-review-badge rules"><Check size={10} /> 规则校验</span>}
+          {question.source.origin === "imported" && <span className="shared-badge"><PackageOpen size={11} /> 共享包</span>}
+          {question.assets.length > 0 && <span className="has-image"><ImageIcon size={12} /> 含图</span>}
+          {question.tags.slice(0, 3).map((tag) => <button type="button" className="question-tag" key={tag} onClick={() => onSelectTag(tag)}>{tag}</button>)}
+          {question.tags.length > 3 && <span className="question-tag" title={question.tags.slice(3).join("、")}>+{question.tags.length - 3}</span>}
+          {Boolean(question.teacherNote?.trim()) && (
+            <button
+              type="button"
+              className="teacher-note-pill"
+              title={question.teacherNote}
+              onClick={() => onStartEditNote(question, editingNote)}
+            ><StickyNote size={11} /> 批注</button>
+          )}
+          {used && (used.paperId ? (
+            <Link className="question-usage" href={"/papers/" + encodeURIComponent(used.paperId)} title={usageTooltip} aria-label={"上次用于 " + usageLabel}>
+              <History size={12} />{usageKindLabel}{usageCount > 1 ? ` ${usageCount}次` : ""}
+            </Link>
+          ) : (
+            <span className="question-usage is-presented" title={usageTooltip} aria-label={"上次讲评 " + usageLabel}>
+              <History size={12} />{usageKindLabel}{usageCount > 1 ? ` ${usageCount}次` : ""}
+            </span>
+          ))}
+        </div>
+        <button type="button" className="question-stem" onClick={() => onToggleExpanded(question.id)} aria-expanded={expanded}>
+          <span className="question-stem-text"><MathText text={stripLeadingQuestionNumber(question.stem, question.number)} /></span>
+        </button>
+        {showOptionsInline && !expanded && viewMode === "list" && Boolean(question.options?.length) && (
+          <div className="bank-options bank-options-inline">
+            {question.options!.map((option) => <span key={option.key}><b>{option.key}</b><MathText text={option.content} /></span>)}
+          </div>
+        )}
+      </div>
+      <div className="question-actions" role="group" aria-label="题目操作">
+        <div className="question-secondary-actions">
+          <button
+            type="button"
+            className={`row-action row-action-icon${question.markedWrong ? " is-wrong" : ""}`}
+            disabled={wrongBusy}
+            title={question.markedWrong ? "移出错题本" : "标为错题"}
+            aria-label={question.markedWrong ? "移出错题本" : "标为错题"}
+            aria-pressed={Boolean(question.markedWrong)}
+            onClick={() => onToggleWrong(question)}
+          ><BookMarked size={14} /></button>
+          <button
+            type="button"
+            className={`row-action row-action-icon${question.teacherNote?.trim() ? " has-note" : ""}`}
+            title={question.teacherNote?.trim() ? "查看 / 编辑教学私房批注" : "写一句教学私房批注（仅自己可见）"}
+            aria-label="教学私房批注"
+            onClick={() => onStartEditNote(question, editingNote)}
+          ><StickyNote size={14} /></button>
+          <button
+            type="button"
+            className="row-action row-action-icon"
+            title="投屏讲这道题"
+            aria-label="投屏讲这道题"
+            onClick={() => onPresent(question)}
+          ><Presentation size={14} /></button>
+          <button
+            type="button"
+            className="row-action"
+            title="AI 描述生成插图 / 管理题图"
+            aria-label="插图"
+            onClick={() => onIllustrate(question)}
+          ><ImagePlus size={14} /><span>插图</span></button>
+          {!isVariationQuestion(question) && !question.needsHumanReview
+            ? <button type="button" className="row-action" title="生成变式" aria-label="生成变式" onClick={() => onVariation(question)}><WandSparkles size={14} /><span>变式</span></button>
+            : question.needsHumanReview && <span className="source-removed">待复核</span>}
+          <button type="button" className="row-action expand-action" onClick={() => onToggleExpanded(question.id)} aria-expanded={expanded} aria-label={expanded ? "收起答案解析" : "查看答案解析"} title={expanded ? "收起答案解析" : "查看选项、答案与解析"}>
+            <ChevronDown size={14} /><span>{expanded ? "收起" : "展开"}</span>
+          </button>
+          {question.source.origin === "original" && !question.source.sourceRemoved
+            ? <Link className="row-action" title="对照原卷编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={13} /><span>编辑</span></Link>
+            : <button type="button" className="row-action" title="编辑题目" aria-label="编辑" onClick={() => onEdit(question)}><Pencil size={13} /><span>编辑</span></button>}
+        </div>
+        <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basketReady} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={() => onToggleBasket(question, inBasket)}>
+          {inBasket ? <Check size={15} /> : <Plus size={15} />}<span>{inBasket ? "已选" : "选题"}</span>
+        </button>
+      </div>
+      {(expanded || viewMode === "tiles") && <div className="question-details">
+        {question.assets.some((asset) => asset.role === "question" && asset.url) && <div className="bank-question-assets">
+          {question.assets.filter((asset) => asset.role === "question" && asset.url).map((asset) => <figure key={asset.id}>
+            <Image src={asset.url!} width={asset.width ?? 720} height={asset.height ?? 480} alt={asset.label || "题图"} decoding="async" unoptimized />
+            <figcaption>{asset.label || "题图"}</figcaption>
+          </figure>)}
+        </div>}
+        {!!question.options?.length && <div className="bank-options">{question.options.map((option) => <span key={option.key}><b>{option.key}</b><MathText text={option.content} /></span>)}</div>}
+        {expanded && (question.answer || question.analysis || question.assets.some((asset) => asset.role === "answer")) && <div className="answer-preview">
+          {question.answer && <div><b>答案</b><MathText text={question.answer} /></div>}
+          {(question.analysis || question.assets.some((asset) => asset.role === "answer")) && <div><b>解析</b><AnalysisWithImages text={question.analysis} assets={question.assets} /></div>}
+        </div>}
+        {expanded && question.variationKind && <p className="variation-note"><WandSparkles size={12} /> 变式说明：{question.variationKind.split(":").slice(1).join(":") || "基于原题生成"}</p>}
+        {expanded && question.variationReview && <div className="variation-review-detail">
+          <strong>{question.variationReview.mode === "multi_agent" ? "独立审校" + (question.variationReview.score !== null ? " · " + question.variationReview.score + " 分" : "") : "已通过结构与安全规则校验"}</strong>
+          {question.variationReview.reviewer && <span>审校：{question.variationReview.reviewer}</span>}
+          {question.variationReview.issues.length > 0 && <span>修订记录：{question.variationReview.issues.join("；")}</span>}
+        </div>}
+        {expanded && question.teacherNote?.trim() && !editingNote && (
+          <div className="teacher-note-callout">
+            <div className="teacher-note-callout-head">
+              <span><StickyNote size={13} /> 教学私房批注（仅老师可见）</span>
+              <button type="button" className="text-button" onClick={() => onStartEditNote(question, false)}>修改</button>
+            </div>
+            <p>{question.teacherNote}</p>
+          </div>
+        )}
+        {expanded && used && (
+          <div className="expanded-usage-list">
+            <span><History size={12} /> 使用履历（共 {usageCount} 次）：</span>
+            {(question.usageHistory?.length ? question.usageHistory : [used]).map((item, idx) => {
+              const tag = item.kind === "presentation" ? "课堂讲评" : item.kind === "assignment" ? "作业" : "组卷";
+              const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+              const text = `${tag} · ${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
+              return item.paperId
+                ? <Link key={idx} href={"/papers/" + encodeURIComponent(item.paperId)}>{text}</Link>
+                : <em key={idx}>{text}</em>;
+            })}
+          </div>
+        )}
+      </div>}
+      {editingNote && (
+        <div className="teacher-note-inline-editor">
+          <label>
+            <span><StickyNote size={13} /> 教学私房批注（仅自己可见，支持记录易错点、秒杀思路、授课时长）</span>
+            <textarea
+              rows={2}
+              maxLength={4000}
+              value={noteDraft}
+              onChange={(event) => onNoteDraftChange(event.target.value)}
+              placeholder="例：学生易漏讨论 a=0；第(2)问可用数形结合秒杀；讲透约 8 分钟"
+              autoFocus
+            />
+          </label>
+          <div className="teacher-note-inline-actions">
+            <button type="button" className="btn btn-small" disabled={noteSaving} onClick={onCancelEditNote}>取消</button>
+            <button type="button" className="btn btn-primary btn-small" disabled={noteSaving} onClick={() => onSaveNote(question.id)}>
+              {noteSaving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} 保存批注
+            </button>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+});
 
 type BankStats = { total: number; approved: number; withAssets: number; papers: number };
 type Pagination = { page: number; pageSize: number; total: number; pageCount: number };
@@ -144,7 +391,7 @@ export function QuestionBank({
 }) {
   const { subject, stage } = useEducationScope();
   const basket = useQuestionBasket(ownerId, subject, stage);
-  const basketIds = new Set(basket.items.map(question => question.id));
+  const basketIds = useMemo(() => new Set(basket.items.map((question) => question.id)), [basket.items]);
   const basketPanel = useRef<HTMLElement>(null);
   const [questions, setQuestions] = useState(initialQuestions);
   const [pagination, setPagination] = useState(initialPagination);
@@ -224,21 +471,20 @@ export function QuestionBank({
   const [wrongBusyId, setWrongBusyId] = useState("");
   const [exportingPptx, setExportingPptx] = useState(false);
 
-  // Clear immediately on scope changes, before stale results can be selected.
+  // Clear selection on scope changes without forcing an extra synchronous loading flicker during search typing.
   const selectionScope = JSON.stringify([query, type, difficultyFilter, hasNoteOnly, excludeRecentDays, activeTag, source, page, selection, stage, subject, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
   const [previousScope, setPreviousScope] = useState(selectionScope);
   if (previousScope !== selectionScope) {
     setPreviousScope(selectionScope);
     setSelectedQuestions([]);
-    setLoading(true);
     setDeleteError("");
   }
   const selectionBusy = loading || deleting || moving || Boolean(searchError);
   const selected = selectedQuestions;
-  const selectedIds = new Set(selected.map((question) => question.id));
-  const years = [...new Set(bankSources.map(item => item.year).filter((value): value is number => value !== null))].sort((a, b) => b - a);
-  const schools = [...new Set(bankSources.flatMap(item => item.school ? [item.school] : []))];
-  const exams = [...new Set(bankSources.flatMap(item => item.examType ? [item.examType] : []))];
+  const selectedIds = useMemo(() => new Set(selected.map((question) => question.id)), [selected]);
+  const years = useMemo(() => [...new Set(bankSources.map(item => item.year).filter((value): value is number => value !== null))].sort((a, b) => b - a), [bankSources]);
+  const schools = useMemo(() => [...new Set(bankSources.flatMap(item => item.school ? [item.school] : []))], [bankSources]);
+  const exams = useMemo(() => [...new Set(bankSources.flatMap(item => item.examType ? [item.examType] : []))], [bankSources]);
   const textbookOptions = useMemo(() => {
     const options = textbookEditions(subject, stage);
     return options.includes(profileDraft.textbook) ? options : [profileDraft.textbook, ...options];
@@ -1014,187 +1260,43 @@ export function QuestionBank({
             <div className="bank-list-head"><div><label className="resource-select-all"><SelectionCheckbox label="全选当前页题目" checked={allPageSelected} indeterminate={selected.length > 0 && !allPageSelected} disabled={!questions.length || selectionBusy} onChange={togglePage} />全选当前页</label><span>{loading ? <><LoaderCircle size={12} className="spin" /> 查询中…</> : `${pagination.total} 道题`}</span>{!loading && pagination.pageCount > 1 && <small>第 {pagination.page} / {pagination.pageCount} 页</small>}</div><div className="bank-list-tools"><span>批量选择仅当前页 · 选题篮跨页保留</span><select aria-label="题库视图" value={viewMode} onChange={event => setViewMode(event.target.value as "list" | "tiles")}><option value="list">列表阅读</option><option value="tiles">平铺浏览</option></select></div></div>
             {(searchError || deleteError) && <p className="form-error">{searchError || deleteError}</p>}
             <div className={`question-cards ${viewMode} ${loading ? "loading" : ""}`} aria-busy={loading} inert={selectionBusy}>
-              {questions.map((question) => {
-                const checked = selectedIds.has(question.id);
-                const inBasket = basketIds.has(question.id);
-                const expanded = expandAllAnswers || (question.id in expandedIds);
-                const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || friendlyDocName(question.source.documentName);
-                const used = question.lastUsed;
-                const usageCount = question.usageCount ?? (used ? 1 : 0);
-                const usageKindLabel = used?.kind === "presentation" ? "已讲" : used?.kind === "assignment" ? "已布置" : "已用";
-                const usageLabel = used ? [used.paperTitle, used.className, new Date(used.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })].filter(Boolean).join(" · ") : undefined;
-                const usageTooltip = question.usageHistory?.length
-                  ? question.usageHistory.map((item) => {
-                      const prefix = item.kind === "presentation" ? "投屏讲评" : item.kind === "assignment" ? "作业" : "组卷";
-                      const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
-                      return `${prefix}：${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
-                    }).join("\n")
-                  : usageLabel;
-                const editingNote = noteEditorId === question.id;
-                return <article key={question.id} className={`question-card ${checked ? "selected " : ""}${expanded ? "expanded" : ""}`}>
-                  <SelectionCheckbox label={`选择第 ${question.number} 题 · ${question.source.documentName}`} checked={checked} disabled={selectionBusy} onChange={() => toggle(question)} />
-                  <div className="question-card-main">
-                    <div className="question-meta">
-                      <span className="pill gray">{typeLabels[question.type]}</span>
-                      {question.difficulty && <span className={`pill difficulty-pill diff-${question.difficulty}`}>{difficultyLabels[question.difficulty]}</span>}
-                      <span className="question-grade">{question.source.grade} · {question.source.subject}</span>
-                      <button type="button" className="question-source-link" title={question.source.documentName} aria-label={"按来源筛选：" + question.source.documentName} onClick={() => { setSource(question.source.documentId); setPage(1); }}>{sourceLabel}</button>
-                      <span className="source-question-number">原题号 {question.number}</span>
-                      {isVariationQuestion(question) && <span className="variation-badge"><WandSparkles size={11} /> AI 变式</span>}
-                      {question.source.origin === "manual" && <span className="manual-badge"><ClipboardPaste size={11} /> 随手录</span>}
-                      {question.variationReview?.mode === "multi_agent" && <span className={"variation-review-badge " + question.variationReview.status}><Check size={10} /> {question.variationReview.status === "revised" ? "审校后修订" : "双 Agent 审校"}</span>}
-                      {question.variationReview?.mode === "rules" && <span className="variation-review-badge rules"><Check size={10} /> 规则校验</span>}
-                      {question.source.origin === "imported" && <span className="shared-badge"><PackageOpen size={11} /> 共享包</span>}
-                      {question.assets.length > 0 && <span className="has-image"><ImageIcon size={12} /> 含图</span>}
-                      {question.tags.slice(0, 3).map(tag => <button type="button" className="question-tag" key={tag} onClick={() => { setActiveTag(tag); setPage(1); }}>{tag}</button>)}
-                      {question.tags.length > 3 && <span className="question-tag" title={question.tags.slice(3).join("、")}>+{question.tags.length - 3}</span>}
-                      {Boolean(question.teacherNote?.trim()) && (
-                        <button
-                          type="button"
-                          className="teacher-note-pill"
-                          title={question.teacherNote}
-                          onClick={() => {
-                            setNoteEditorId(editingNote ? null : question.id);
-                            setNoteDraft(question.teacherNote ?? "");
-                          }}
-                        ><StickyNote size={11} /> 批注</button>
-                      )}
-                      {used && (used.paperId ? (
-                        <Link className="question-usage" href={"/papers/" + encodeURIComponent(used.paperId)} title={usageTooltip} aria-label={"上次用于 " + usageLabel}>
-                          <History size={12} />{usageKindLabel}{usageCount > 1 ? ` ${usageCount}次` : ""}
-                        </Link>
-                      ) : (
-                        <span className="question-usage is-presented" title={usageTooltip} aria-label={"上次讲评 " + usageLabel}>
-                          <History size={12} />{usageKindLabel}{usageCount > 1 ? ` ${usageCount}次` : ""}
-                        </span>
-                      ))}
-                    </div>
-                    <button type="button" className="question-stem" onClick={() => toggleExpanded(question.id)} aria-expanded={expanded}>
-                      <span className="question-stem-text"><MathText text={stripLeadingQuestionNumber(question.stem, question.number)} /></span>
-                    </button>
-                    {showOptionsInline && !expanded && viewMode === "list" && Boolean(question.options?.length) && (
-                      <div className="bank-options bank-options-inline">
-                        {question.options!.map(option => <span key={option.key}><b>{option.key}</b><MathText text={option.content} /></span>)}
-                      </div>
-                    )}
-                  </div>
-                  <div className="question-actions" role="group" aria-label="题目操作">
-                    <div className="question-secondary-actions">
-                      <button
-                        type="button"
-                        className={`row-action row-action-icon${question.markedWrong ? " is-wrong" : ""}`}
-                        disabled={wrongBusyId === question.id}
-                        title={question.markedWrong ? "移出错题本" : "标为错题"}
-                        aria-label={question.markedWrong ? "移出错题本" : "标为错题"}
-                        aria-pressed={Boolean(question.markedWrong)}
-                        onClick={() => void toggleSingleWrong(question)}
-                      ><BookMarked size={14} /></button>
-                      <button
-                        type="button"
-                        className={`row-action row-action-icon${question.teacherNote?.trim() ? " has-note" : ""}`}
-                        title={question.teacherNote?.trim() ? "查看 / 编辑教学私房批注" : "写一句教学私房批注（仅自己可见）"}
-                        aria-label="教学私房批注"
-                        onClick={() => {
-                          if (editingNote) {
-                            setNoteEditorId(null);
-                          } else {
-                            setNoteEditorId(question.id);
-                            setNoteDraft(question.teacherNote ?? "");
-                          }
-                        }}
-                      ><StickyNote size={14} /></button>
-                      <button
-                        type="button"
-                        className="row-action row-action-icon"
-                        title="投屏讲这道题"
-                        aria-label="投屏讲这道题"
-                        onClick={() => openPresenter([question], `第 ${question.number} 题 · 课堂讲评`)}
-                      ><Presentation size={14} /></button>
-                      <button
-                        type="button"
-                        className="row-action"
-                        title="AI 描述生成插图 / 管理题图"
-                        aria-label="插图"
-                        onClick={() => setIllustratingQuestion(question)}
-                      ><ImagePlus size={14} /><span>插图</span></button>
-                      {!isVariationQuestion(question) && !question.needsHumanReview
-                        ? <button type="button" className="row-action" title="生成变式" aria-label="生成变式" onClick={() => openVariation(question)}><WandSparkles size={14} /><span>变式</span></button>
-                        : question.needsHumanReview && <span className="source-removed">待复核</span>}
-                      <button type="button" className="row-action expand-action" onClick={() => toggleExpanded(question.id)} aria-expanded={expanded} aria-label={expanded ? "收起答案解析" : "查看答案解析"} title={expanded ? "收起答案解析" : "查看选项、答案与解析"}>
-                        <ChevronDown size={14} /><span>{expanded ? "收起" : "展开"}</span>
-                      </button>
-                      {question.source.origin === "original" && !question.source.sourceRemoved
-                        ? <Link className="row-action" title="对照原卷编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={13} /><span>编辑</span></Link>
-                        : <button type="button" className="row-action" title="编辑题目" aria-label="编辑" onClick={() => setEditingQuestion(question)}><Pencil size={13} /><span>编辑</span></button>}
-                    </div>
-                    <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basket.ready} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={() => inBasket ? basket.replace(basket.items.filter(item => item.id !== question.id)) : addToBasket([question])}>
-                      {inBasket ? <Check size={15} /> : <Plus size={15} />}<span>{inBasket ? "已选" : "选题"}</span>
-                    </button>
-                  </div>
-                  {(expanded || viewMode === "tiles") && <div className="question-details">
-                    {question.assets.some(asset => asset.role === "question" && asset.url) && <div className="bank-question-assets">
-                      {question.assets.filter(asset => asset.role === "question" && asset.url).map(asset => <figure key={asset.id}>
-                        <Image src={asset.url!} width={asset.width ?? 720} height={asset.height ?? 480} alt={asset.label || "题图"} unoptimized />
-                        <figcaption>{asset.label || "题图"}</figcaption>
-                      </figure>)}
-                    </div>}
-                    {!!question.options?.length && <div className="bank-options">{question.options.map(option => <span key={option.key}><b>{option.key}</b><MathText text={option.content} /></span>)}</div>}
-                    {expanded && (question.answer || question.analysis || question.assets.some(asset => asset.role === "answer")) && <div className="answer-preview">
-                      {question.answer && <div><b>答案</b><MathText text={question.answer} /></div>}
-                      {(question.analysis || question.assets.some(asset => asset.role === "answer")) && <div><b>解析</b><AnalysisWithImages text={question.analysis} assets={question.assets} /></div>}
-                    </div>}
-                    {expanded && question.variationKind && <p className="variation-note"><WandSparkles size={12} /> 变式说明：{question.variationKind.split(":").slice(1).join(":") || "基于原题生成"}</p>}
-                    {expanded && question.variationReview && <div className="variation-review-detail">
-                      <strong>{question.variationReview.mode === "multi_agent" ? "独立审校" + (question.variationReview.score !== null ? " · " + question.variationReview.score + " 分" : "") : "已通过结构与安全规则校验"}</strong>
-                      {question.variationReview.reviewer && <span>审校：{question.variationReview.reviewer}</span>}
-                      {question.variationReview.issues.length > 0 && <span>修订记录：{question.variationReview.issues.join("；")}</span>}
-                    </div>}
-                    {expanded && question.teacherNote?.trim() && !editingNote && (
-                      <div className="teacher-note-callout">
-                        <div className="teacher-note-callout-head">
-                          <span><StickyNote size={13} /> 教学私房批注（仅老师可见）</span>
-                          <button type="button" className="text-button" onClick={() => { setNoteEditorId(question.id); setNoteDraft(question.teacherNote ?? ""); }}>修改</button>
-                        </div>
-                        <p>{question.teacherNote}</p>
-                      </div>
-                    )}
-                    {expanded && used && (
-                      <div className="expanded-usage-list">
-                        <span><History size={12} /> 使用履历（共 {usageCount} 次）：</span>
-                        {(question.usageHistory?.length ? question.usageHistory : [used]).map((item, idx) => {
-                          const tag = item.kind === "presentation" ? "课堂讲评" : item.kind === "assignment" ? "作业" : "组卷";
-                          const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
-                          const text = `${tag} · ${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
-                          return item.paperId
-                            ? <Link key={idx} href={"/papers/" + encodeURIComponent(item.paperId)}>{text}</Link>
-                            : <em key={idx}>{text}</em>;
-                        })}
-                      </div>
-                    )}
-                  </div>}
-                  {editingNote && (
-                    <div className="teacher-note-inline-editor">
-                      <label>
-                        <span><StickyNote size={13} /> 教学私房批注（仅自己可见，支持记录易错点、秒杀思路、授课时长）</span>
-                        <textarea
-                          rows={2}
-                          maxLength={4000}
-                          value={noteDraft}
-                          onChange={(event) => setNoteDraft(event.target.value)}
-                          placeholder="例：学生易漏讨论 a=0；第(2)问可用数形结合秒杀；讲透约 8 分钟"
-                          autoFocus
-                        />
-                      </label>
-                      <div className="teacher-note-inline-actions">
-                        <button type="button" className="btn btn-small" disabled={noteSaving} onClick={() => setNoteEditorId(null)}>取消</button>
-                        <button type="button" className="btn btn-primary btn-small" disabled={noteSaving} onClick={() => void saveInlineTeacherNote(question.id)}>
-                          {noteSaving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} 保存批注
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </article>;
-              })}
+              {questions.map((question) => (
+                <QuestionCardItem
+                  key={question.id}
+                  question={question}
+                  checked={selectedIds.has(question.id)}
+                  inBasket={basketIds.has(question.id)}
+                  expanded={expandAllAnswers || (question.id in expandedIds)}
+                  editingNote={noteEditorId === question.id}
+                  noteDraft={noteEditorId === question.id ? noteDraft : ""}
+                  noteSaving={noteSaving}
+                  wrongBusy={wrongBusyId === question.id}
+                  selectionBusy={selectionBusy}
+                  basketReady={basket.ready}
+                  viewMode={viewMode}
+                  showOptionsInline={showOptionsInline}
+                  onToggleSelect={toggle}
+                  onToggleExpanded={toggleExpanded}
+                  onSelectSource={(docId) => { setSource(docId); setPage(1); }}
+                  onSelectTag={(tag) => { setActiveTag(tag); setPage(1); }}
+                  onStartEditNote={(q, currentlyEditing) => {
+                    if (currentlyEditing) setNoteEditorId(null);
+                    else {
+                      setNoteEditorId(q.id);
+                      setNoteDraft(q.teacherNote ?? "");
+                    }
+                  }}
+                  onNoteDraftChange={setNoteDraft}
+                  onCancelEditNote={() => setNoteEditorId(null)}
+                  onSaveNote={(id) => void saveInlineTeacherNote(id)}
+                  onToggleWrong={(q) => void toggleSingleWrong(q)}
+                  onPresent={(q) => openPresenter([q], `第 ${q.number} 题 · 课堂讲评`)}
+                  onIllustrate={setIllustratingQuestion}
+                  onVariation={openVariation}
+                  onEdit={setEditingQuestion}
+                  onToggleBasket={(q, inBasket) => (inBasket ? basket.replace(basket.items.filter((item) => item.id !== q.id)) : addToBasket([q]))}
+                />
+              ))}
             </div>
             {!questions.length && !loading && !searchError && <div className="empty-state explorer-empty"><FolderOpen size={42} /><h2>{activeFilterCount ? "没有匹配的题目" : selection.kind === "folder" || selection.kind === "unfiled" ? "当前文件夹没有题目" : bankStats.approved ? "当前学科、学段没有已入库题目" : "我的题库还没有已入库题目"}</h2><p>{activeFilterCount ? "清除部分条件后重新查找；来源试卷中尚未审核的题目不会出现在题库。" : "上传试卷并完成审核后，题目会出现在这里。也可以导入共享包积累个人题目。"}</p>{activeFilterCount > 0 && <button className="btn btn-primary" type="button" onClick={clearFilters}>清除筛选</button>}{!activeFilterCount && <Link className="btn btn-primary" href="/?import=1"><Upload size={15} />导入试卷题目</Link>}</div>}
             {pagination.pageCount > 1 && <nav className="bank-pagination" aria-label="题库分页"><button type="button" disabled={pagination.page <= 1 || loading} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={14} /> 上一页</button><span>第 {pagination.page} / {pagination.pageCount} 页</span><button type="button" disabled={pagination.page >= pagination.pageCount || loading} onClick={() => setPage((value) => Math.min(pagination.pageCount, value + 1))}>下一页 <ChevronRight size={14} /></button></nav>}

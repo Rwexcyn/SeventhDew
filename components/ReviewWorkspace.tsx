@@ -4,11 +4,11 @@ import { useUndoDelete } from "./UndoDelete";
 import Link from "next/link";
 import "./review/review-workspace.css";
 import { ReviewContentField } from "./review/ReviewContentField";
-import { FigureRedraw } from "./FigureRedraw";
 import { ReviewEditorSection } from "./review/ReviewEditorSection";
 import { CropRecognizePanel } from "./review/CropRecognizePanel";
 import NextImage from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -46,9 +46,20 @@ import { useReviewProgress } from "./review/useReviewProgress";
 import { ReviewPending } from "./review/ReviewPending";
 import { DocumentModelLogsButton } from "./review/DocumentModelLogsButton";
 import { AiAnalyzePanel } from "./review/AiAnalyzePanel";
-import { QuestionImageStudio } from "./QuestionImageStudio";
-import { QuestionEditDialog } from "./review/QuestionEditDialog";
 import { persistDirtyQuestionDrafts } from "../lib/review-draft-persistence";
+
+const FigureRedraw = dynamic(
+  () => import("./FigureRedraw").then((m) => m.FigureRedraw),
+  { ssr: false },
+);
+const QuestionImageStudio = dynamic(
+  () => import("./QuestionImageStudio").then((m) => m.QuestionImageStudio),
+  { ssr: false },
+);
+const QuestionEditDialog = dynamic(
+  () => import("./review/QuestionEditDialog").then((m) => m.QuestionEditDialog),
+  { ssr: false },
+);
 import { aiReviewLabel, questionReviewContentKey, reconcileAiReview } from "../lib/question-ai-review";
 import { describeWordSummary } from "../lib/word-mime";
 
@@ -58,20 +69,34 @@ function clamp(value: number, min: number, max: number) {
 
 function CropPreview({ bbox, imageUrl }: { bbox: BoundingBox; imageUrl: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imageRef = useRef<{ url: string; img: HTMLImageElement } | null>(null);
   useEffect(() => {
-    const image = new Image();
-    image.onload = () => {
+    let cancelled = false;
+    const draw = (image: HTMLImageElement) => {
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas || !image.naturalWidth || !image.naturalHeight || !bbox.width || !bbox.height) return;
       const sourceX = image.naturalWidth * bbox.x / 100;
       const sourceY = image.naturalHeight * bbox.y / 100;
       const sourceWidth = image.naturalWidth * bbox.width / 100;
       const sourceHeight = image.naturalHeight * bbox.height / 100;
-      canvas.width = 440;
-      canvas.height = Math.max(130, Math.round(440 * sourceHeight / sourceWidth));
+      const targetHeight = Math.max(130, Math.round(440 * sourceHeight / sourceWidth));
+      if (canvas.width !== 440) canvas.width = 440;
+      if (canvas.height !== targetHeight) canvas.height = targetHeight;
       canvas.getContext("2d")?.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
     };
+    const cached = imageRef.current;
+    if (cached && cached.url === imageUrl && cached.img.complete && cached.img.naturalWidth) {
+      draw(cached.img);
+      return;
+    }
+    const image = new Image();
+    image.onload = () => {
+      if (cancelled) return;
+      imageRef.current = { url: imageUrl, img: image };
+      draw(image);
+    };
     image.src = imageUrl;
+    return () => { cancelled = true; };
   }, [bbox, imageUrl]);
   return <canvas ref={canvasRef} className="crop-preview-canvas" />;
 }
@@ -106,6 +131,12 @@ export function ReviewWorkspace({
   // 右侧编辑栏宽度：拖动左边缘调整，宽度变化时面板内字体按比例缩放。
   const [editorWidth, setEditorWidth] = useState(560);
   const widthDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const widthRafRef = useRef<number | null>(null);
+  const pendingWidthRef = useRef<number | null>(null);
+  const drawRafRef = useRef<number | null>(null);
+  const pendingDrawBoxRef = useRef<typeof drawBox>(null);
+  const boxDragRafRef = useRef<number | null>(null);
+  const pendingBoxRef = useRef<BoundingBox | null>(null);
 
   function startWidthDrag(event: React.PointerEvent) {
     widthDragRef.current = { startX: event.clientX, startWidth: editorWidth };
@@ -115,10 +146,25 @@ export function ReviewWorkspace({
   function onWidthDrag(event: React.PointerEvent) {
     if (!widthDragRef.current) return;
     const delta = widthDragRef.current.startX - event.clientX;
-    const next = Math.min(window.innerWidth * 0.62, Math.max(380, widthDragRef.current.startWidth + delta));
-    setEditorWidth(Math.round(next));
+    pendingWidthRef.current = Math.round(Math.min(window.innerWidth * 0.62, Math.max(380, widthDragRef.current.startWidth + delta)));
+    if (widthRafRef.current === null) {
+      widthRafRef.current = window.requestAnimationFrame(() => {
+        widthRafRef.current = null;
+        if (pendingWidthRef.current !== null) setEditorWidth(pendingWidthRef.current);
+      });
+    }
   }
-  function endWidthDrag() { widthDragRef.current = null; }
+  function endWidthDrag() {
+    widthDragRef.current = null;
+    if (widthRafRef.current !== null) {
+      window.cancelAnimationFrame(widthRafRef.current);
+      widthRafRef.current = null;
+    }
+    if (pendingWidthRef.current !== null) {
+      setEditorWidth(pendingWidthRef.current);
+      pendingWidthRef.current = null;
+    }
+  }
   // 以 560px 为基准，0.82~1.15 之间缩放面板字号。
   const editorScale = Math.min(1.15, Math.max(0.82, editorWidth / 560));
   const ZOOM_MIN = 40;
@@ -270,16 +316,37 @@ export function ReviewWorkspace({
   const activeAssetPageInfo = activeAsset
     ? pageStates.find((page) => page.pageNumber === activeAsset.page)
     : undefined;
-  const approvedCount = questions.filter((question) => question.status === "approved").length;
-  const unapprovedQuestions = questions.filter((question) => question.status !== "approved");
+  const { approvedCount, unapprovedQuestions, missingQuestionNumbers, invalidQuestionNumbers } = useMemo(() => {
+    const approved = questions.filter((question) => question.status === "approved").length;
+    const unapproved = questions.filter((question) => question.status !== "approved");
+    const numbers = questions.map((question) => question.number);
+    return {
+      approvedCount: approved,
+      unapprovedQuestions: unapproved,
+      missingQuestionNumbers: missingPositiveNumbers(numbers),
+      invalidQuestionNumbers: numbers.filter((number) => !isValidQuestionNumber(number)),
+    };
+  }, [questions]);
+  const questionsByPage = useMemo(() => {
+    const map = new Map<number, QuestionWithSource[]>();
+    for (const question of questions) {
+      const seen = new Set<number>();
+      for (const region of question.regions) {
+        if (seen.has(region.page)) continue;
+        seen.add(region.page);
+        const list = map.get(region.page);
+        if (list) list.push(question);
+        else map.set(region.page, [question]);
+      }
+    }
+    return map;
+  }, [questions]);
   const gradeSuggestion = gradeMismatch(sourceDocument.name, documentMeta.grade);
   const progress = questions.length ? Math.round(approvedCount / questions.length * 100) : 0;
-  const incompletePages = pageStates.filter((page) => page.extractionStatus !== "complete");
-  const failedPages = pageStates.filter((page) => page.extractionStatus === "failed");
+  const incompletePages = useMemo(() => pageStates.filter((page) => page.extractionStatus !== "complete"), [pageStates]);
+  const failedPages = useMemo(() => pageStates.filter((page) => page.extractionStatus === "failed"), [pageStates]);
   const missingSourcePageCount = Math.max(0, sourceDocument.pageCount - pageStates.length);
   const unexpectedSourcePageCount = Math.max(0, pageStates.length - sourceDocument.pageCount);
-  const missingQuestionNumbers = missingPositiveNumbers(questions.map((question) => question.number));
-  const invalidQuestionNumbers = questions.map((question) => question.number).filter((number) => !isValidQuestionNumber(number));
   const documentReadyForReview = missingSourcePageCount === 0 && unexpectedSourcePageCount === 0 && incompletePages.length === 0 && missingQuestionNumbers.length === 0 && invalidQuestionNumbers.length === 0;
   const integrityMessage = missingSourcePageCount
     ? `原卷声明 ${sourceDocument.pageCount} 页，但目前只保存了 ${pageStates.length} 页。请重新上传同一 PDF 补齐，现有识别结果会保留。`
@@ -670,7 +737,7 @@ export function ReviewWorkspace({
     target.setPointerCapture?.(event.pointerId);
   }
 
-  /** 拖动中：按起始矩形算相对位置（不依赖 ref 查表，滚动时也准） */
+  /** 拖动中：按起始矩形算相对位置（不依赖 ref 查表，滚动时也准），用 rAF 合批防掉帧 */
   function moveDraw(event: React.PointerEvent) {
     const drag = drawRef.current;
     if (!drag) return;
@@ -681,17 +748,28 @@ export function ReviewWorkspace({
     const y1 = toY(drag.startY);
     const x2 = toX(event.clientX);
     const y2 = toY(event.clientY);
-    setDrawBox({
+    pendingDrawBoxRef.current = {
       page: drag.page,
       docId: drag.docId,
       bbox: { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) },
-    });
+    };
+    if (drawRafRef.current === null) {
+      drawRafRef.current = window.requestAnimationFrame(() => {
+        drawRafRef.current = null;
+        if (pendingDrawBoxRef.current) setDrawBox(pendingDrawBoxRef.current);
+      });
+    }
   }
 
   /** 松手：框太小就丢弃，否则加入待识别列表；若是手动补的新题，同步更新本题原卷范围 */
   function endDraw() {
+    if (drawRafRef.current !== null) {
+      window.cancelAnimationFrame(drawRafRef.current);
+      drawRafRef.current = null;
+    }
     const drag = drawRef.current;
-    const box = drawBox;
+    const box = pendingDrawBoxRef.current ?? drawBox;
+    pendingDrawBoxRef.current = null;
     drawRef.current = null;
     setDrawBox(null);
     if (!drag || !box) return;
@@ -713,17 +791,21 @@ export function ReviewWorkspace({
     if (!drag || !rect) return;
     const dx = (event.clientX - drag.x) / rect.width * 100;
     const dy = (event.clientY - drag.y) / rect.height * 100;
-    if (drag.mode === "move") {
-      patchBox({
-        ...drag.box,
-        x: clamp(drag.box.x + dx, 0, 100 - drag.box.width),
-        y: clamp(drag.box.y + dy, 0, 100 - drag.box.height),
-      });
-    } else {
-      patchBox({
-        ...drag.box,
-        width: clamp(drag.box.width + dx, 3, 100 - drag.box.x),
-        height: clamp(drag.box.height + dy, 3, 100 - drag.box.y),
+    pendingBoxRef.current = drag.mode === "move"
+      ? {
+          ...drag.box,
+          x: clamp(drag.box.x + dx, 0, 100 - drag.box.width),
+          y: clamp(drag.box.y + dy, 0, 100 - drag.box.height),
+        }
+      : {
+          ...drag.box,
+          width: clamp(drag.box.width + dx, 3, 100 - drag.box.x),
+          height: clamp(drag.box.height + dy, 3, 100 - drag.box.y),
+        };
+    if (boxDragRafRef.current === null) {
+      boxDragRafRef.current = window.requestAnimationFrame(() => {
+        boxDragRafRef.current = null;
+        if (pendingBoxRef.current) patchBox(pendingBoxRef.current);
       });
     }
   }
@@ -1077,7 +1159,7 @@ export function ReviewWorkspace({
           )}
           <div ref={sourceStageRef} className="page-stage page-stage-continuous" style={{ display: "block" }} onScroll={syncCurrentPageFromScroll}>
             {pageStates.map((pageInfo, pageIndex) => {
-              const questionsForPage = questions.filter((question) => question.regions.some((region) => region.page === pageInfo.pageNumber));
+              const questionsForPage = questionsByPage.get(pageInfo.pageNumber) ?? [];
               const assetsForPage = active.assets.filter((asset) => !asset.generatedKind && asset.page === pageInfo.pageNumber);
               const isCurrentPage = pageInfo.pageNumber === currentPage;
               return (
@@ -1093,7 +1175,7 @@ export function ReviewWorkspace({
                     onPointerUp={() => { dragRef.current = null; endDraw(); }}
                     onPointerCancel={() => { dragRef.current = null; setDrawBox(null); drawRef.current = null; }}
                   >
-                    <NextImage src={pageInfo.imageUrl} alt={`原试卷第 ${pageInfo.pageNumber} 页`} width={pageInfo.width} height={pageInfo.height} draggable={false} priority={pageIndex === 0} unoptimized />
+                    <NextImage src={pageInfo.imageUrl} alt={`原试卷第 ${pageInfo.pageNumber} 页`} width={pageInfo.width} height={pageInfo.height} draggable={false} priority={pageIndex === 0} loading={pageIndex > 1 ? "lazy" : undefined} decoding="async" unoptimized />
                     {/* 正在拖出的框 */}
                     {drawBox?.page === pageInfo.pageNumber && drawBox.docId === "paper" && <div className="draw-box" style={{ left: drawBox.bbox.x + "%", top: drawBox.bbox.y + "%", width: drawBox.bbox.width + "%", height: drawBox.bbox.height + "%" }} />}
                     {/* 已画好、等待识别的框 */}

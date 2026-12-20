@@ -1,5 +1,5 @@
 import Image from "next/image";
-import type { CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import type { QuestionWithSource } from "../lib/types";
 import { renderFigureSvg } from "../lib/figure-vector";
 import { defaultAssetLayout, questionStemHasAnswerBlank, scoreForQuestion, type PaperSettings } from "../lib/paper-templates";
@@ -34,7 +34,7 @@ function stripPromo(text: string) {
     .trim();
 }
 
-export function PaperPrintable({ title, subtitle, questions, settings, includeAnswers, preserveQuestionNumbers = false }: {
+export const PaperPrintable = memo(function PaperPrintable({ title, subtitle, questions, settings, includeAnswers, preserveQuestionNumbers = false }: {
   title: string;
   subtitle: string;
   questions: QuestionWithSource[];
@@ -42,11 +42,11 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
   includeAnswers?: boolean;
   preserveQuestionNumbers?: boolean;
 }) {
-  const questionMap = new Map(questions.map((question) => [question.id, question]));
+  const questionMap = useMemo(() => new Map(questions.map((question) => [question.id, question])), [questions]);
   const style = settings.style;
   const pageDimensions = style.pageSize === "A3" ? [297, 420] : [210, 297];
   const [pageWidth, pageHeight] = style.orientation === "landscape" ? [...pageDimensions].reverse() : pageDimensions;
-  const paperVariables = {
+  const paperVariables = useMemo(() => ({
     "--paper-width": `${pageWidth}mm`,
     "--paper-height": `${pageHeight}mm`,
     "--paper-margin-top": `${style.marginTop}mm`,
@@ -81,8 +81,8 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
     "--paper-question-indent": `${style.questionIndent}mm`,
     "--paper-option-columns": style.optionColumns,
     "--paper-column-count": style.columns,
-  } as CSSProperties;
-  const header = <>
+  }) as CSSProperties, [pageWidth, pageHeight, style]);
+  const header = useMemo(() => <>
       <header className="paper-document-header">
         {style.headerStyle === "exam" && style.headerLabel && <div className="paper-exam-label">{style.headerLabel}</div>}
         <h1>{title}</h1>
@@ -91,9 +91,10 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
       </header>
       {settings.notice.trim() && style.noticeStyle !== "hidden" && <section className="paper-notice"><strong>注意事项</strong>{settings.notice.split("\n").map((line, index) => <p key={`${index}-${line}`}>{line}</p>)}</section>}
       {!questions.length && <section className="empty-state"><h2>空白试卷</h2><p>这份试卷还没有题目。</p></section>}
-  </>;
-  let globalIndex = 0;
-  const blocks: PaperBlock[] = settings.sections.flatMap((section) => {
+  </>, [style.headerStyle, style.headerLabel, style.noticeStyle, title, subtitle, settings.infoFields, settings.notice, questions.length]);
+  const blocks = useMemo<PaperBlock[]>(() => {
+    let globalIndex = 0;
+    return settings.sections.flatMap((section) => {
         const sectionQuestions = section.questionIds.map((id) => questionMap.get(id)).filter(Boolean) as QuestionWithSource[];
         return sectionQuestions.map((question, sectionIndex) => {
               const questionNumber = ++globalIndex;
@@ -116,7 +117,7 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
                     <div style={{ transform: `translate(${layout.x}px, ${layout.y}px) scale(${layout.scale / 100})` }}>
                       {printedVector
                         ? <div style={{ width: printedVector.width }} dangerouslySetInnerHTML={{ __html: printedVector.svg }} />
-                        : <Image src={asset.url} width={asset.width ?? 420} height={asset.height ?? 280} alt={caption || fallbackCaption} unoptimized loading="eager" />}
+                        : <Image src={asset.url} width={asset.width ?? 420} height={asset.height ?? 280} alt={caption || fallbackCaption} decoding="async" unoptimized loading="eager" />}
                       {printedCaption && <figcaption>{printedCaption}</figcaption>}
                     </div>
                   </figure>
@@ -137,7 +138,8 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
                 </>,
               };
         });
-  });
+    });
+  }, [settings.sections, settings.assetLayouts, settings.answerSpaces, questionMap, preserveQuestionNumbers, style.questionNumberStyle, style.scoreStyle, includeAnswers]);
   const className = `${settings.compact ? "compact" : "formal"} header-${style.headerStyle} divider-${style.headerDivider} section-divider-${style.sectionDivider} info-${style.infoStyle} notice-${style.noticeStyle} score-${style.scoreStyle} title-${style.titleAlign}${style.titleItalic ? " title-italic" : ""}${style.titleUnderline ? " title-underline" : ""}${style.showBindingLine ? " has-binding-line" : ""}`;
   return <>
     <style>{`@page { size: ${pageWidth}mm ${pageHeight}mm; margin: 0; }`}</style>
@@ -145,4 +147,4 @@ export function PaperPrintable({ title, subtitle, questions, settings, includeAn
       binding={style.showBindingLine && <aside className="paper-binding-line"><span>{style.bindingText}</span></aside>}
       footerText={style.footerText} showPageNumber={style.showPageNumber} columns={style.columns} />
   </>;
-}
+});

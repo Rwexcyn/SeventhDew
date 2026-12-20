@@ -31,18 +31,48 @@ export function getSqlite() {
     sqlite.exec("PRAGMA foreign_keys = ON");
     sqlite.exec("PRAGMA busy_timeout = 5000");
     sqlite.exec("PRAGMA synchronous = NORMAL");
+    sqlite.exec("PRAGMA cache_size = -64000");
+    sqlite.exec("PRAGMA temp_store = MEMORY");
+    sqlite.exec("PRAGMA mmap_size = 268435456");
+    sqlite.exec("PRAGMA journal_size_limit = 67108864");
     globalThis.__JIANTI_SQLITE__ = sqlite;
   }
   return globalThis.__JIANTI_SQLITE__;
 }
 
+const MAX_STATEMENT_CACHE = 256;
+const statementCaches = new WeakMap<Database.Database, Map<string, Database.Statement>>();
+
+function getCachedStatement(sqlite: Database.Database, sql: string, raw: boolean) {
+  let cache = statementCaches.get(sqlite);
+  if (!cache) {
+    cache = new Map();
+    statementCaches.set(sqlite, cache);
+  }
+  const key = `${raw ? "Q" : "R"}:${sql}`;
+  let statement = cache.get(key);
+  if (statement) {
+    // LRU touch
+    cache.delete(key);
+    cache.set(key, statement);
+    return statement;
+  }
+  statement = sqlite.prepare(sql);
+  if (raw) statement.raw(true);
+  if (cache.size >= MAX_STATEMENT_CACHE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, statement);
+  return statement;
+}
+
 function query(sql: string, params: unknown[], method: "run" | "all" | "values" | "get") {
-  const statement = getSqlite().prepare(sql);
+  const statement = getCachedStatement(getSqlite(), sql, method !== "run");
   if (method === "run") {
     const result = statement.run(...params);
     return Promise.resolve({ rows: [], changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid });
   }
-  statement.raw(true);
   if (method === "get") return Promise.resolve({ rows: statement.get(...params) as unknown as never[] });
   return Promise.resolve({ rows: statement.all(...params) as unknown[][] });
 }
@@ -52,12 +82,11 @@ function batchQuery(batch: Array<{ sql: string; params: unknown[]; method: "run"
   sqlite.exec("BEGIN IMMEDIATE");
   try {
     const results = batch.map(({ sql, params, method }) => {
-      const statement = sqlite.prepare(sql);
+      const statement = getCachedStatement(sqlite, sql, method !== "run");
       if (method === "run") {
         const result = statement.run(...params);
         return { rows: [], changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid };
       }
-      statement.raw(true);
       if (method === "get") return { rows: statement.get(...params) as unknown as never[] };
       return { rows: statement.all(...params) as unknown[][] };
     });

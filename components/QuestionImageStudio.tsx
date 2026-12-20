@@ -415,12 +415,12 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
           </div>
           {pages.length > 0 && <div className="image-studio-page-thumbs" ref={thumbsRef} role="group" aria-label="原卷页码缩略图">
             {pages.map((item) => <button key={item.pageNumber} type="button" ref={item.pageNumber === activePageNumber ? activeThumbRef : undefined} className={item.pageNumber === activePageNumber ? "active" : ""} aria-current={item.pageNumber === activePageNumber ? "page" : undefined} aria-label={`切换到第 ${item.pageNumber} 页`} onClick={() => goToPage(item.pageNumber)}>
-              <img src={item.imageUrl} alt={`第 ${item.pageNumber} 页缩略图`} loading="lazy" draggable={false} />
+              <img src={item.imageUrl} alt={`第 ${item.pageNumber} 页缩略图`} loading="lazy" decoding="async" draggable={false} />
               <span>第 {item.pageNumber} 页</span>
             </button>)}
           </div>}
           {page ? <div className="image-crop-stage" ref={stageRef} onPointerDown={startDraw} onPointerMove={moveDraw} onPointerUp={endDraw} onPointerCancel={endDraw}>
-            <img src={page.imageUrl} alt={`原卷第 ${activePageNumber} 页`} draggable={false} />
+            <img src={page.imageUrl} alt={`原卷第 ${activePageNumber} 页`} decoding="async" draggable={false} />
             {cropBox.width > 0 && cropBox.height > 0 && <div className="image-crop-box" style={{ left: `${cropBox.x}%`, top: `${cropBox.y}%`, width: `${cropBox.width}%`, height: `${cropBox.height}%` }} />}
           </div> : <p className="form-error">原卷页面还没加载好</p>}
           <div className="image-studio-actions">
@@ -429,13 +429,13 @@ export function QuestionImageStudio({ open, onClose, question, pages, onInsert, 
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="figure-notice" role="status">{notice}</p>}
-          {sourceAssets.length > 0 && <div className="image-studio-assets"><span>或直接用这道题已有的题图：</span><div>{sourceAssets.map((asset) => <button key={asset.id} type="button" onClick={() => void useAsset(asset.url ?? "", asset.label)}><img src={asset.url ?? ""} alt={asset.label} /><small>{asset.label}</small></button>)}</div></div>}
+          {sourceAssets.length > 0 && <div className="image-studio-assets"><span>或直接用这道题已有的题图：</span><div>{sourceAssets.map((asset) => <button key={asset.id} type="button" onClick={() => void useAsset(asset.url ?? "", asset.label)}><img src={asset.url ?? ""} alt={asset.label} loading="lazy" decoding="async" /><small>{asset.label}</small></button>)}</div></div>}
         </div>}
 
         {tab === "ai" && <div className="image-studio-ai">
           <div className="image-studio-reference-preview">
             <span>参考图（选填）</span>
-            {referenceUrl ? <img src={referenceUrl} alt="参考图" /> : <div className="figure-preview-empty">无参考图（可直接按题干/描述生成）</div>}
+            {referenceUrl ? <img src={referenceUrl} alt="参考图" decoding="async" /> : <div className="figure-preview-empty">无参考图（可直接按题干/描述生成）</div>}
             <small>{referenceLabel || (hasPages ? "也可回上一步裁原卷图作参考" : "不传图也能直接按描述画")}</small>
             <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
               <label className="btn btn-small image-upload"><ImagePlus size={12} /> {referenceUrl ? "换参考图" : "上传参考图"}<input type="file" accept="image/*" onChange={(event) => void upload(event.target.files?.[0])} /></label>

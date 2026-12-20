@@ -45,6 +45,9 @@ export async function proxyBackendRequest(request: Request): Promise<Response> {
     }
     const responseHeaders = new Headers(response.headers);
     for (const header of ["content-encoding", "content-length", "transfer-encoding", "connection"]) responseHeaders.delete(header);
+    if (response.status === 304 || response.status === 204) {
+      return new Response(null, { status: response.status, headers: responseHeaders });
+    }
     return new Response(response.body, { status: response.status, headers: responseHeaders });
   } catch (error) {
     const requestId = crypto.randomUUID();

@@ -154,6 +154,7 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
   }
 
   useEffect(() => {
+    if (!open) return;
     let cancelled = false;
     void fetch("/api/teacher-profile", { cache: "no-store" })
       .then(async (response) => response.ok ? response.json() : null)
@@ -167,9 +168,10 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, []);
+  }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     let cancelled = false;
     void fetch("/api/extraction-queue?summary=1", { cache: "no-store" })
       .then(async (response) => ({ response, result: await response.json() as QueueSnapshot }))
@@ -179,7 +181,7 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, []);
+  }, [open]);
 
   useEffect(() => {
     let cancelled = false;

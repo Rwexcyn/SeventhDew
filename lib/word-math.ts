@@ -426,19 +426,43 @@ export function mathmlToOmml(mathml: string, fractionSize: number | null = null)
  * `bodySize` (points) keeps `\dfrac` at full height inside a line of that size.
  * A formula on its own line is already laid out full size by Word.
  */
+const MAX_OMML_CACHE = 2000;
+const ommlCache = new Map<string, XmlNode | null>();
+
 export function latexToOmml(latex: string, display: boolean, bodySize?: number): XmlNode | null {
+  const key = `${display ? "D" : "I"}:${bodySize ?? ""}:${latex}`;
+  if (ommlCache.has(key)) {
+    const cached = ommlCache.get(key)!;
+    ommlCache.delete(key);
+    ommlCache.set(key, cached);
+    return cached ? structuredClone(cached) : null;
+  }
   let html: string;
   try {
     html = katex.renderToString(prepareLatex(latex, display), {
       displayMode: display, throwOnError: true, strict: false, output: "mathml", trust: false, macros: { ...KATEX_MACROS },
     });
   } catch {
+    if (ommlCache.size >= MAX_OMML_CACHE) {
+      const oldest = ommlCache.keys().next().value;
+      if (oldest !== undefined) ommlCache.delete(oldest);
+    }
+    ommlCache.set(key, null);
     return null;
   }
   const mathml = html.match(/<math[\s\S]*<\/math>/)?.[0];
-  if (!mathml) return null;
+  if (!mathml) {
+    ommlCache.set(key, null);
+    return null;
+  }
   const math = mathmlToOmml(mathml, !display && bodySize ? Math.round(bodySize * 2 / INLINE_FRACTION_SCALE) : null);
-  return display ? element("m:oMathPara", [math]) : math;
+  const result = display ? element("m:oMathPara", [math]) : math;
+  if (ommlCache.size >= MAX_OMML_CACHE) {
+    const oldest = ommlCache.keys().next().value;
+    if (oldest !== undefined) ommlCache.delete(oldest);
+  }
+  ommlCache.set(key, result);
+  return structuredClone(result);
 }
 
 const escapeText = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

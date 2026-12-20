@@ -1,19 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import katex from "katex";
-import { KATEX_MACROS, prepareLatex, repairDisplayText, scanMathText, unescapeTextLiterals } from "../../lib/math-format";
+import { repairDisplayText, scanMathText, unescapeTextLiterals } from "../../lib/math-format";
+import { renderKatexToHtml } from "../MathText";
 import { Pencil } from "lucide-react";
 
 /** 渲染单个公式；失败时显示紧凑提示。 */
 function Katex({ latex, display }: { latex: string; display: boolean }) {
-  const html = useMemo(() => {
-    try {
-      return katex.renderToString(prepareLatex(latex, display), {
-        displayMode: display, throwOnError: true, strict: false, output: "html", trust: false, macros: KATEX_MACROS,
-      });
-    } catch { return null; }
-  }, [latex, display]);
+  const html = useMemo(() => renderKatexToHtml(latex, display), [latex, display]);
   if (!html) return <span className="math-error" title={latex}>公式待核对</span>;
   return <span className={display ? "math-display" : "math-inline"} dangerouslySetInnerHTML={{ __html: html }} />;
 }

@@ -88,15 +88,16 @@ type HashRow = { id: string; stem: string; optionsJson: string | null; contentHa
  * 注意：指纹算法加入选项后，旧 content_hash 全部失效（会让「题干同、选项不同」误判重复），
  * 所以这里不做「有值就跳过」，而是每次都按当前算法重算并覆盖。
  */
-export async function backfillContentHashes(ownerId: string, scope?: EducationScope) {
+export async function backfillContentHashes(ownerId: string, scope?: EducationScope, force = false) {
   await ensureDatabase();
   const sqlite = getSqlite();
   const filter = documentScopeSql(scope);
+  const missingClause = force ? "" : " AND (q.content_hash IS NULL OR q.content_hash = '')";
   const rows = sqlite.prepare(
     `SELECT q.id AS id, q.stem AS stem, q.options_json AS optionsJson, q.content_hash AS contentHash
        FROM questions q JOIN documents d ON d.id = q.document_id
       WHERE d.owner_id = ? AND q.status = 'approved'
-        AND COALESCE(d.source_role, 'paper') = 'paper'${filter.sql}`,
+        AND COALESCE(d.source_role, 'paper') = 'paper'${missingClause}${filter.sql}`,
   ).all(ownerId, ...filter.params) as HashRow[];
   if (!rows.length) return 0;
   const update = sqlite.prepare("UPDATE questions SET content_hash = ? WHERE id = ?");

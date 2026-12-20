@@ -8,9 +8,16 @@ export type QuestionUsageSummary = {
   history: QuestionUsage[];
 };
 
+const presentationsTableReady = new WeakMap<Database.Database, boolean>();
+
 function hasPresentationsTable(db: Database.Database) {
+  if (presentationsTableReady.get(db)) return true;
   const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_presentations'").get();
-  return Boolean(row);
+  if (row) {
+    presentationsTableReady.set(db, true);
+    return true;
+  }
+  return false;
 }
 
 export function questionUsageDetails(db: Database.Database, ownerId: string, ids: string[]) {

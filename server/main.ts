@@ -89,7 +89,11 @@ const stopHeartbeat = await startHeartbeat("api");
 const app = await NestFactory.create(BackendModule, { bodyParser: false, abortOnError: false });
 const host = process.env.JIANTI_API_HOST ?? "127.0.0.1";
 const port = Number(process.env.JIANTI_API_PORT ?? 3051);
-await app.listen(port, host);
+const httpServer = await app.listen(port, host);
+if (httpServer && typeof httpServer === "object") {
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
+}
 console.log(`[api] ready http://${host}:${port} schema=${DATABASE_VERSION}`);
 
 async function shutdown() {

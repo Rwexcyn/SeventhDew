@@ -294,19 +294,24 @@ try {
       }
     } else console.log("[local] using existing frontend build");
   }
+  const bootTasks = [];
   if (args.has("--with-python") || process.env.JIANTI_WITH_PYTHON === "1") {
     const python = await preparePython(root);
     process.env.JIANTI_PROCESSOR_TOKEN ||= crypto.randomUUID() + crypto.randomUUID();
     process.env.JIANTI_DOCUMENT_PROCESSOR_URL = `http://127.0.0.1:${processorPort}`;
     start("processor", ["-m", "uvicorn", "processor.main:app", "--host", "127.0.0.1", "--port", String(processorPort)], {}, python);
-    await waitReady(`http://127.0.0.1:${processorPort}/ready`, instanceId);
+    bootTasks.push(waitReady(`http://127.0.0.1:${processorPort}/ready`, instanceId));
   }
+  // Launch API + Web + Python concurrently so cold-start latency is max(...) rather than sum(...).
   start("api", ["--import", "./server/register.mjs", "--import", "tsx", "server/main.ts"]);
-  await waitReady(`http://127.0.0.1:${apiPort}/api/ready`, instanceId);
-  start("worker", ["--import", "./server/register.mjs", "--import", "tsx", "server/worker.ts"]);
-  await waitReady(`http://127.0.0.1:${apiPort}/api/ready?dependencies=1`, instanceId);
+  const apiReadyPromise = waitReady(`http://127.0.0.1:${apiPort}/api/ready`, instanceId).then(async () => {
+    start("worker", ["--import", "./server/register.mjs", "--import", "tsx", "server/worker.ts"]);
+    await waitReady(`http://127.0.0.1:${apiPort}/api/ready?dependencies=1`, instanceId);
+  });
+  bootTasks.push(apiReadyPromise);
   start("web", ["node_modules/next/dist/bin/next", mode, "-H", process.env.JIANTI_WEB_HOST ?? "127.0.0.1", "-p", String(webPort)]);
-  await waitReady(`http://127.0.0.1:${webPort}/api/ready`);
+  bootTasks.push(waitReady(`http://127.0.0.1:${webPort}/api/ready`));
+  await Promise.all(bootTasks);
   await mkdir(path.dirname(statePath), { recursive: true });
   await writeFile(statePath, JSON.stringify({ project: root, supervisorPid: process.pid, instanceId, webPort, apiPort, startedAt: new Date().toISOString() }, null, 2));
   console.log(`[local] ready http://localhost:${webPort} (NestJS + independent worker${process.env.JIANTI_DOCUMENT_PROCESSOR_URL ? " + FastAPI PDF" : ""})`);

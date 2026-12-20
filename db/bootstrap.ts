@@ -955,6 +955,35 @@ function initialize() {
         `);
       },
     },
+    {
+      version: 28,
+      name: "performance-indexes",
+      checksum: "performance-indexes-v1",
+      // 补齐高频查询外键与复合索引，消除全表扫描。
+      up: sqlite => {
+        sqlite.exec(`
+          CREATE INDEX IF NOT EXISTS paper_items_question_idx
+            ON paper_items(question_id, paper_id);
+          CREATE INDEX IF NOT EXISTS assignment_items_question_idx
+            ON assignment_items(question_id, assignment_id);
+          CREATE INDEX IF NOT EXISTS documents_paper_set_idx
+            ON documents(paper_set_id);
+          CREATE INDEX IF NOT EXISTS question_assets_crop_key_idx
+            ON question_assets(crop_key);
+          CREATE INDEX IF NOT EXISTS questions_status_doc_idx
+            ON questions(status, document_id);
+          CREATE INDEX IF NOT EXISTS questions_wrong_status_updated_idx
+            ON questions(marked_wrong, status, updated_at DESC);
+          CREATE INDEX IF NOT EXISTS extraction_runs_doc_page_created_idx
+            ON extraction_runs(document_id, page_number, created_at DESC);
+          CREATE INDEX IF NOT EXISTS document_jobs_status_lease_idx
+            ON document_jobs(status, lease_expires_at);
+          CREATE INDEX IF NOT EXISTS document_jobs_owner_updated_idx
+            ON document_jobs(owner_id, updated_at DESC);
+          ANALYZE;
+        `);
+      },
+    },
   ]);
   initialized = true;
 }

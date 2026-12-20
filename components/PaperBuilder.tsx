@@ -4,7 +4,8 @@ import { TeachingDraft } from "./TeachingDraft";
 import { analyzePaperBlueprint } from "../lib/paper-blueprint";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Clock, Code2, Download, Eye, GripVertical, History, ImageIcon, LayoutTemplate, ListPlus, LoaderCircle, Plus, Presentation, Save, Settings2, StickyNote, Table2, Trash2, X } from "lucide-react";
 import type { QuestionWithSource } from "../lib/types";
 import { stageFromGrade, stageLabel } from "../lib/education-taxonomy";
@@ -14,7 +15,12 @@ import { resolveInitialPaperQuestions } from "../lib/paper-draft";
 import { validatePaperSubtitle } from "../lib/paper-display";
 import { useEducationScope } from "./AppShell";
 import { PaperPrintable } from "./PaperPrintable";
-import { ClassroomPresenter, type PresenterQuestion } from "./ClassroomPresenter";
+import type { PresenterQuestion } from "./ClassroomPresenter";
+
+const ClassroomPresenter = dynamic(
+  () => import("./ClassroomPresenter").then((m) => m.ClassroomPresenter),
+  { ssr: false },
+);
 
 function orderedIds(sections: PaperSection[]) { return sections.flatMap((section) => section.questionIds); }
 
@@ -80,6 +86,9 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const ids = useMemo(() => orderedIds(sections), [sections]);
   const selected = useMemo(() => ids.map((id) => questions.find((question) => question.id === id)).filter(Boolean) as QuestionWithSource[], [ids, questions]);
   const settings: PaperSettings = useMemo(() => ({ templateId, subject: paperSubject, stage: paperStage, showAnswers, layoutMode, handout, answerSpaces, assetLayouts, sections, notice, infoFields, compact, style: paperStyle }), [answerSpaces, assetLayouts, compact, handout, infoFields, layoutMode, notice, paperStage, paperStyle, paperSubject, sections, showAnswers, templateId]);
+  const deferredTitle = useDeferredValue(title);
+  const deferredSubtitle = useDeferredValue(subtitle);
+  const deferredSettings = useDeferredValue(settings);
   const draftFingerprint = useMemo(() => JSON.stringify({ title, subtitle, ids, settings }), [ids, settings, subtitle, title]);
   const savedFingerprint = useRef<string | null>(initialPaper ? draftFingerprint : null);
   const currentFingerprint = useRef(draftFingerprint);
@@ -417,7 +426,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
                   <button type="button" className="text-button" onClick={() => setSections((items) => [...items, { id: crypto.randomUUID(), title: `${items.length + 1}、自定义板块`, scoreDetail: "请填写分值说明", acceptedTypes: ["single", "multiple", "fill", "answer"], defaultScore: 5, questionIds: [] }])}><Plus size={13} /> 添加板块</button>
                 </div></div>}
               </div>
-              <aside className="template-studio-preview"><header><span>实时预览</span><small>{selected.length > 5 ? "展示前 5 题" : "调整立即生效"}</small></header><div><PaperPrintable title={title} subtitle={subtitle} questions={selected.slice(0, 5)} settings={settings} includeAnswers={showAnswers} /></div></aside>
+              <aside className="template-studio-preview"><header><span>实时预览</span><small>{selected.length > 5 ? "展示前 5 题" : "调整立即生效"}</small></header><div><PaperPrintable title={deferredTitle} subtitle={deferredSubtitle} questions={selected.slice(0, 5)} settings={deferredSettings} includeAnswers={showAnswers} /></div></aside>
             </div>
             <footer className="template-studio-footer"><label><span>模板名称</span><input placeholder="为这套模板命名" value={customName} onChange={(event) => setCustomName(event.target.value)} /></label><div>{templateMessage && <span className="template-studio-message">{templateMessage}</span>}<button type="button" className="btn" onClick={() => setTemplateStudioOpen(false)}>关闭</button><button type="button" className="btn btn-primary" onClick={() => void saveTemplateAndClose()}><Save size={14} /> 保存并应用</button></div></footer>
           </section></>}
@@ -530,7 +539,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
           </div>
           <Link href="/bank" className="btn add-from-bank">＋ 从题库继续选题</Link>
         </aside>
-        <main className={`paper-preview-wrap${selected.length ? "" : " empty"}`}>{selected.length ? <PaperPrintable title={title} subtitle={subtitle} questions={selected} settings={settings} includeAnswers={showAnswers} /> : <section className="paper-empty-state no-print"><div><ListPlus size={28} /></div><h2>还没有选择题目</h2><p>先去题库勾选需要的题目，再回来调整题序、分值和版式。未点击“保存试卷”前，不会写入试卷库。</p><Link className="btn btn-primary" href="/bank">去题库选题</Link></section>}</main>
+        <main className={`paper-preview-wrap${selected.length ? "" : " empty"}`}>{selected.length ? <PaperPrintable title={deferredTitle} subtitle={deferredSubtitle} questions={selected} settings={deferredSettings} includeAnswers={showAnswers} /> : <section className="paper-empty-state no-print"><div><ListPlus size={28} /></div><h2>还没有选择题目</h2><p>先去题库勾选需要的题目，再回来调整题序、分值和版式。未点击“保存试卷”前，不会写入试卷库。</p><Link className="btn btn-primary" href="/bank">去题库选题</Link></section>}</main>
       </div>
       {presenterOpen && selected.length > 0 && (
         <ClassroomPresenter
