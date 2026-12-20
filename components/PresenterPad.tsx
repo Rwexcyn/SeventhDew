@@ -124,7 +124,7 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
       let event: PresenterSyncEvent;
       try { event = JSON.parse(message.data) as PresenterSyncEvent; } catch { return; }
       if (event.type === "snapshot") {
-        strokesByIndexRef.current = structuredClone(event.state.strokesByIndex ?? {});
+        strokesByIndexRef.current = JSON.parse(JSON.stringify(event.state.strokesByIndex ?? {})) as Record<number, InkStroke[]>;
         setSnapshot(event.state);
         indexRef.current = event.state.index;
         setStrokeCount((strokesByIndexRef.current[event.state.index] ?? []).length);
