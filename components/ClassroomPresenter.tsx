@@ -78,13 +78,17 @@ export function ClassroomPresenter({
   const [toolMode, setToolMode] = useState<"none" | "draw" | "laser">("none");
   const [penIndex, setPenIndex] = useState(0);
   const [strokeCount, setStrokeCount] = useState(0);
-  const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [palmRejection, setPalmRejection] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const laserCanvasRef = useRef<HTMLCanvasElement>(null);
+  const laserDotRef = useRef<HTMLDivElement>(null);
+  const laserDrawingRef = useRef(false);
+  const laserStrokesRef = useRef<Array<Array<{ x: number; y: number; t: number }>>>([]);
+  const laserRafRef = useRef(0);
   const canvasSizeRef = useRef({ width: 1, height: 1 });
   const strokesByIndexRef = useRef<Record<number, InkStroke[]>>({});
   const indexRef = useRef(index);
@@ -148,6 +152,124 @@ export function ClassroomPresenter({
     redrawStrokes(qIdx);
   }, [redrawStrokes]);
 
+  const hideLaserDot = useCallback(() => {
+    if (laserDotRef.current) laserDotRef.current.style.opacity = "0";
+  }, []);
+
+  const moveLaserDot = useCallback((clientX: number, clientY: number) => {
+    const wrap = stageWrapRef.current;
+    const dot = laserDotRef.current;
+    if (!wrap || !dot) return;
+    const rect = wrap.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    dot.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    dot.style.opacity = "1";
+    return { x: px, y: py };
+  }, []);
+
+  const clearLaser = useCallback(() => {
+    laserDrawingRef.current = false;
+    laserStrokesRef.current = [];
+    hideLaserDot();
+    if (laserRafRef.current) {
+      window.cancelAnimationFrame(laserRafRef.current);
+      laserRafRef.current = 0;
+    }
+    const lc = laserCanvasRef.current;
+    if (lc) {
+      const ctx = lc.getContext("2d");
+      if (ctx) {
+        const { width, height } = canvasSizeRef.current;
+        ctx.clearRect(0, 0, width, height);
+      }
+    }
+  }, [hideLaserDot]);
+
+  const startLaserLoop = useCallback(() => {
+    if (laserRafRef.current) return;
+    const LASER_TTL_MS = 1100;
+    const render = (now: number) => {
+      const lc = laserCanvasRef.current;
+      if (!lc) {
+        laserRafRef.current = 0;
+        return;
+      }
+      const ctx = lc.getContext("2d");
+      if (!ctx) {
+        laserRafRef.current = 0;
+        return;
+      }
+      const { width, height } = canvasSizeRef.current;
+      ctx.clearRect(0, 0, width, height);
+
+      const alive: Array<Array<{ x: number; y: number; t: number }>> = [];
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      for (const stroke of laserStrokesRef.current) {
+        const fresh = stroke.filter((pt) => now - pt.t < LASER_TTL_MS);
+        if (fresh.length === 0) continue;
+        alive.push(fresh);
+        if (fresh.length === 1) {
+          const pt = fresh[0];
+          const a = Math.max(0, 1 - (now - pt.t) / LASER_TTL_MS);
+          ctx.fillStyle = `rgba(255, 45, 32, ${(a * 0.65).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(255, 255, 255, ${(a * 0.92).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+        for (let i = 1; i < fresh.length; i++) {
+          const p0 = fresh[i - 1];
+          const p1 = fresh[i];
+          const age = now - p1.t;
+          const a = Math.max(0, 1 - age / LASER_TTL_MS);
+          const ease = a * a;
+          // 3-layer neon laser beam: outer glow + vivid crimson + white-hot core
+          ctx.strokeStyle = `rgba(255, 45, 32, ${(ease * 0.34).toFixed(3)})`;
+          ctx.lineWidth = 7.5 * (0.4 + 0.6 * a);
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 59, 48, ${(ease * 0.88).toFixed(3)})`;
+          ctx.lineWidth = 3.5 * (0.35 + 0.65 * a);
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(ease * 0.92).toFixed(3)})`;
+          ctx.lineWidth = 1.45 * (0.3 + 0.7 * a);
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
+      }
+
+      laserStrokesRef.current = alive;
+      if (alive.length > 0 || laserDrawingRef.current) {
+        laserRafRef.current = window.requestAnimationFrame(render);
+      } else {
+        laserRafRef.current = 0;
+      }
+    };
+    laserRafRef.current = window.requestAnimationFrame(render);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (laserRafRef.current) window.cancelAnimationFrame(laserRafRef.current);
+    };
+  }, []);
+
   const goTo = useCallback((nextIdx: number) => {
     const bounded = Math.min(Math.max(0, nextIdx), Math.max(0, questions.length - 1));
     if (bounded !== indexRef.current) {
@@ -157,10 +279,10 @@ export function ClassroomPresenter({
     setIndex(bounded);
     setRevealStep(0);
     setNoteOpen(false);
-    setLaserPos(null);
+    clearLaser();
     setStrokeCount((strokesByIndexRef.current[bounded] ?? []).length);
     redrawStrokes(bounded);
-  }, [questions.length, redrawStrokes]);
+  }, [clearLaser, questions.length, redrawStrokes]);
 
   const stepReveal = useCallback(() => {
     setRevealStep((step) => (step < maxRevealStep ? step + 1 : 0));
@@ -197,6 +319,13 @@ export function ClassroomPresenter({
       canvas.height = Math.max(1, Math.round(height * dpr));
       const ctx = canvas.getContext("2d");
       if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const lc = laserCanvasRef.current;
+      if (lc) {
+        lc.width = Math.max(1, Math.round(width * dpr));
+        lc.height = Math.max(1, Math.round(height * dpr));
+        const lctx = lc.getContext("2d");
+        if (lctx) lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
       redrawStrokes(indexRef.current);
     };
     resize();
@@ -234,11 +363,11 @@ export function ClassroomPresenter({
       } else if (event.key.toLowerCase() === "d") {
         event.preventDefault();
         setToolMode((mode) => (mode === "draw" ? "none" : "draw"));
-        setLaserPos(null);
+        clearLaser();
       } else if (event.key.toLowerCase() === "l") {
         event.preventDefault();
         setToolMode((mode) => (mode === "laser" ? "none" : "laser"));
-        setLaserPos(null);
+        clearLaser();
       } else if (event.key.toLowerCase() === "z") {
         event.preventDefault();
         undoStroke();
@@ -255,7 +384,7 @@ export function ClassroomPresenter({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearCanvas, goTo, index, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
+  }, [clearCanvas, clearLaser, goTo, index, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
 
   function normPos(event: React.PointerEvent<HTMLCanvasElement>): InkPoint {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -271,12 +400,18 @@ export function ClassroomPresenter({
     }
     if (palmRejection && event.pointerType === "touch") return;
 
-    const pos = normPos(event);
     if (laserEnabled) {
-      setLaserPos({ x: pos.x, y: pos.y });
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      laserDrawingRef.current = true;
+      const pt = moveLaserDot(event.clientX, event.clientY);
+      if (pt) {
+        laserStrokesRef.current.push([{ x: pt.x, y: pt.y, t: performance.now() }]);
+        startLaserLoop();
+      }
       return;
     }
     if (!drawEnabled) return;
+    const pos = normPos(event);
     event.currentTarget.setPointerCapture?.(event.pointerId);
     const pen = PEN_COLORS[penIndex] ?? PEN_COLORS[0];
     const stroke: InkStroke = { id: createStrokeId(), color: pen.color, width: pen.width, points: [pos] };
@@ -291,8 +426,31 @@ export function ClassroomPresenter({
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
     if (palmRejection && event.pointerType === "touch") return;
     if (laserEnabled) {
-      const pos = normPos(event);
-      setLaserPos({ x: pos.x, y: pos.y });
+      const wrap = stageWrapRef.current;
+      if (!wrap) return;
+      const rect = wrap.getBoundingClientRect();
+      moveLaserDot(event.clientX, event.clientY);
+      if (laserDrawingRef.current || (event.pointerType === "mouse" && (event.buttons & 1) === 1)) {
+        laserDrawingRef.current = true;
+        const native = event.nativeEvent;
+        const samples = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [native];
+        const list = samples.length ? samples : [native];
+        let currentTrail = laserStrokesRef.current.at(-1);
+        if (!currentTrail) {
+          currentTrail = [];
+          laserStrokesRef.current.push(currentTrail);
+        }
+        const now = performance.now();
+        for (const s of list) {
+          const px = s.clientX - rect.left;
+          const py = s.clientY - rect.top;
+          const prev = currentTrail.at(-1);
+          if (!prev || Math.hypot(px - prev.x, py - prev.y) >= 1.5) {
+            currentTrail.push({ x: px, y: py, t: now });
+          }
+        }
+        startLaserLoop();
+      }
       return;
     }
     if (!drawEnabled || !activeStrokeRef.current) return;
@@ -319,6 +477,7 @@ export function ClassroomPresenter({
 
   function handlePointerUp() {
     activeStrokeRef.current = null;
+    laserDrawingRef.current = false;
   }
 
   if (!current) return null;
@@ -354,10 +513,10 @@ export function ClassroomPresenter({
             <button type="button" onClick={() => setFontSize((sz) => Math.min(34, sz + 2))} title="放大字号 (+)"><Plus size={14} /></button>
           </div>
           <div className="presenter-group" aria-label="画笔与激光笔">
-            <button type="button" className={drawEnabled ? "active" : ""} onClick={() => { setToolMode((m) => (m === "draw" ? "none" : "draw")); setLaserPos(null); }} title="电子白板圈画 (D)">
+            <button type="button" className={drawEnabled ? "active" : ""} onClick={() => { setToolMode((m) => (m === "draw" ? "none" : "draw")); clearLaser(); }} title="电子白板圈画 (D)">
               <PenTool size={14} /> <span>{drawEnabled ? "圈画中" : "圈画"}</span>
             </button>
-            <button type="button" className={laserEnabled ? "active" : ""} onClick={() => { setToolMode((m) => (m === "laser" ? "none" : "laser")); setLaserPos(null); }} title="激光指示点 (L)">
+            <button type="button" className={laserEnabled ? "active" : ""} onClick={() => { setToolMode((m) => (m === "laser" ? "none" : "laser")); clearLaser(); }} title="激光指示与渐隐光束 (L)">
               <Crosshair size={14} /> <span>{laserEnabled ? "激光中" : "激光"}</span>
             </button>
             {drawEnabled && PEN_COLORS.map((pen, idx) => (
@@ -416,16 +575,22 @@ export function ClassroomPresenter({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onPointerLeave={() => { if (laserEnabled) setLaserPos(null); }}
+          onPointerLeave={() => {
+            if (laserEnabled && !laserDrawingRef.current) hideLaserDot();
+          }}
         />
 
-        {laserPos && (
-          <div
-            className="presenter-laser-dot"
-            style={{ left: `${laserPos.x * 100}%`, top: `${laserPos.y * 100}%` }}
-            aria-hidden="true"
-          />
-        )}
+        <canvas
+          ref={laserCanvasRef}
+          className="presenter-laser-canvas"
+          aria-hidden="true"
+        />
+
+        <div
+          ref={laserDotRef}
+          className="presenter-laser-dot"
+          aria-hidden="true"
+        />
 
         {noteOpen && (
           <aside className="presenter-note-drawer" aria-label="老师私房批注">
