@@ -20,6 +20,8 @@ import {
 import {
   createStrokeId,
   drawAllStrokes,
+  drawStrokeIncrement,
+  shouldKeepPoint,
   type InkPoint,
   type InkStroke,
   type PresenterSessionSnapshot,
@@ -50,13 +52,14 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
   const [noteOpen, setNoteOpen] = useState(true);
   const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
 
+  const stageWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvasSizeRef = useRef({ width: 1, height: 1 });
   const strokesByIndexRef = useRef<Record<number, InkStroke[]>>({});
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const indexRef = useRef(0);
-  const pendingPointsRef = useRef<{ questionIndex: number; strokeId: string; points: InkPoint[] } | null>(null);
-  const flushTimerRef = useRef<number | null>(null);
+  const syncQueueRef = useRef<Array<Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>>>([]);
+  const syncInFlightRef = useRef(false);
 
   const currentIndex = snapshot?.index ?? 0;
   indexRef.current = currentIndex;
@@ -74,42 +77,57 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
     drawAllStrokes(ctx, strokesByIndexRef.current[qIdx] ?? [], canvasSizeRef.current.width, canvasSizeRef.current.height);
   }, []);
 
-  const postEvent = useCallback((event: Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>) => {
+  const drawIncrement = useCallback((stroke: InkStroke, prevCount: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    if (stroke.color.startsWith("rgba(")) {
+      redrawStrokes(indexRef.current);
+      return;
+    }
+    const { width, height } = canvasSizeRef.current;
+    drawStrokeIncrement(ctx, stroke, prevCount, width, height);
+  }, [redrawStrokes]);
+
+  const pumpQueue = useCallback(() => {
+    if (syncInFlightRef.current) return;
+    const next = syncQueueRef.current.shift();
+    if (!next) return;
+    syncInFlightRef.current = true;
     void fetch(`/api/presenter-sessions/${encodeURIComponent(sessionId)}?t=${encodeURIComponent(token)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(event),
-    }).catch(() => undefined);
+      body: JSON.stringify(next),
+    }).catch(() => undefined).finally(() => {
+      syncInFlightRef.current = false;
+      if (syncQueueRef.current.length) pumpQueue();
+    });
   }, [sessionId, token]);
 
-  const flushPendingPoints = useCallback(() => {
-    if (flushTimerRef.current !== null) {
-      window.clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-    const batch = pendingPointsRef.current;
-    if (!batch || !batch.points.length) return;
-    pendingPointsRef.current = null;
-    postEvent({
-      type: "stroke_points",
-      questionIndex: batch.questionIndex,
-      strokeId: batch.strokeId,
-      points: batch.points,
-      sender: "ipad",
-    });
-  }, [postEvent]);
-
-  const queuePointSync = useCallback((questionIndex: number, strokeId: string, point: InkPoint) => {
-    if (!pendingPointsRef.current || pendingPointsRef.current.strokeId !== strokeId) {
-      flushPendingPoints();
-      pendingPointsRef.current = { questionIndex, strokeId, points: [point] };
+  const postEvent = useCallback((event: Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>) => {
+    const queue = syncQueueRef.current;
+    if (event.type === "stroke_points") {
+      const tail = queue.at(-1);
+      if (tail && tail.type === "stroke_points" && tail.questionIndex === event.questionIndex && tail.strokeId === event.strokeId) {
+        tail.points.push(...event.points);
+        pumpQueue();
+        return;
+      }
+      queue.push({ ...event, points: [...event.points] });
+    } else if (event.type === "laser") {
+      const existingIdx = queue.findIndex((item) => item.type === "laser");
+      if (existingIdx !== -1) queue[existingIdx] = event;
+      else queue.push(event);
     } else {
-      pendingPointsRef.current.points.push(point);
+      queue.push(event);
     }
-    if (flushTimerRef.current === null) {
-      flushTimerRef.current = window.setTimeout(flushPendingPoints, 35);
-    }
-  }, [flushPendingPoints]);
+    pumpQueue();
+  }, [pumpQueue]);
+
+  const flushPendingPoints = useCallback(() => {
+    pumpQueue();
+  }, [pumpQueue]);
 
   useEffect(() => {
     if (!token) {
@@ -144,15 +162,16 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
           }
           if (event.questionIndex === indexRef.current) {
             setStrokeCount(list.length);
-            redrawStrokes(event.questionIndex);
+            drawIncrement(event.stroke, 0);
           }
           break;
         }
         case "stroke_points": {
           const stroke = strokesByIndexRef.current[event.questionIndex]?.find((s) => s.id === event.strokeId);
           if (stroke) {
+            const prevLen = stroke.points.length;
             stroke.points.push(...event.points);
-            if (event.questionIndex === indexRef.current) redrawStrokes(event.questionIndex);
+            if (event.questionIndex === indexRef.current) drawIncrement(stroke, prevLen);
           }
           break;
         }
@@ -201,10 +220,11 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
   }, [flushPendingPoints, redrawStrokes, sessionId, token]);
 
   useEffect(() => {
+    const wrap = stageWrapRef.current;
     const resize = () => {
       const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
+      if (!canvas || !wrap) return;
+      const rect = wrap.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       const width = Math.max(1, rect.width);
       const height = Math.max(1, rect.height);
@@ -216,8 +236,13 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
       redrawStrokes(indexRef.current);
     };
     resize();
+    const ro = wrap && typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    if (wrap && ro) ro.observe(wrap);
     window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", resize);
+    };
   }, [redrawStrokes, snapshot]);
 
   function normPos(event: React.PointerEvent<HTMLCanvasElement>): InkPoint {
@@ -252,23 +277,41 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
     strokesByIndexRef.current[qIdx] = list;
     activeStrokeRef.current = stroke;
     setStrokeCount(list.length);
-    redrawStrokes(qIdx);
+    drawIncrement(stroke, 0);
     postEvent({ type: "stroke_start", questionIndex: qIdx, stroke, sender: "ipad" });
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
     if (palmRejection && penDetected && event.pointerType === "touch") return;
-    const pos = normPos(event);
     if (toolMode === "laser") {
+      const pos = normPos(event);
       setLaserPos({ x: pos.x, y: pos.y });
       postEvent({ type: "laser", pos: { x: pos.x, y: pos.y }, sender: "ipad" });
       return;
     }
     if (toolMode !== "draw" || !activeStrokeRef.current) return;
     const stroke = activeStrokeRef.current;
-    stroke.points.push(pos);
-    redrawStrokes(indexRef.current);
-    queuePointSync(indexRef.current, stroke.id, pos);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const native = event.nativeEvent;
+    const samples = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [native];
+    const list = samples.length ? samples : [native];
+    const prevLen = stroke.points.length;
+    const added: InkPoint[] = [];
+    for (const s of list) {
+      const pt: InkPoint = {
+        x: Math.min(1, Math.max(0, (s.clientX - rect.left) / Math.max(1, rect.width))),
+        y: Math.min(1, Math.max(0, (s.clientY - rect.top) / Math.max(1, rect.height))),
+        p: s.pointerType === "pen" ? Math.min(1, Math.max(0.08, s.pressure || 0.5)) : 0.5,
+      };
+      if (shouldKeepPoint(stroke.points.at(-1), pt)) {
+        stroke.points.push(pt);
+        added.push(pt);
+      }
+    }
+    if (added.length) {
+      drawIncrement(stroke, prevLen);
+      postEvent({ type: "stroke_points", questionIndex: indexRef.current, strokeId: stroke.id, points: added, sender: "ipad" });
+    }
   }
 
   function handlePointerUp() {
@@ -405,7 +448,7 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
         </div>
       </header>
 
-      <main className="ipad-pad-stage">
+      <div ref={stageWrapRef} className="ipad-pad-stage-wrap">
         <canvas
           ref={canvasRef}
           className={`ipad-pad-canvas${toolMode === "scroll" ? " passive" : ""}`}
@@ -424,6 +467,7 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
           />
         )}
 
+        <main className="ipad-pad-stage">
         <article className="ipad-pad-card">
           <div className="presenter-meta">
             <span className="presenter-num">例 {currentIndex + 1}</span>
@@ -483,6 +527,7 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
             </section>
           )}
         </article>
+        </main>
 
         {noteOpen && (
           <aside className="ipad-pad-note">
@@ -493,7 +538,7 @@ export function PresenterPad({ sessionId, token }: { sessionId: string; token: s
             <p>{hasNote ? current.teacherNote : "本题暂无私房批注。写字时手掌可放心搭在屏幕上，Apple Pencil 自动防误触。"}</p>
           </aside>
         )}
-      </main>
+      </div>
 
       <footer className="ipad-pad-footer">
         <button type="button" disabled={currentIndex <= 0} onClick={() => goTo(currentIndex - 1)}>

@@ -992,6 +992,7 @@ html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: 
   color: #edf4f0;
 }
 .ipad-pad-topbar {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1000,7 +1001,7 @@ html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: 
   padding: 10px 14px;
   background: rgba(255, 255, 255, 0.96);
   border-bottom: 1px solid #d5e5f5;
-  z-index: 20;
+  z-index: 30;
 }
 .ipad-pad-root.theme-dark .ipad-pad-topbar {
   background: rgba(20, 35, 30, 0.96);
@@ -1059,6 +1060,14 @@ html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: 
 .ipad-pad-tools button:disabled {
   opacity: 0.4;
 }
+.ipad-pad-stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .ipad-pad-stage {
   position: relative;
   flex: 1;
@@ -1069,14 +1078,11 @@ html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: 
   padding: 18px 20px 110px;
 }
 .ipad-pad-canvas {
-  position: fixed;
-  top: 56px;
-  left: 0;
-  right: 0;
-  bottom: 66px;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: calc(100% - 122px);
-  z-index: 12;
+  height: 100%;
+  z-index: 15;
   cursor: crosshair;
 }
 .ipad-pad-canvas.passive {
@@ -1138,6 +1144,7 @@ html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: 
   line-height: 1.5;
 }
 .ipad-pad-footer {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1145,7 +1152,7 @@ html:not([data-appearance="dark"]) .wb-set-table th:nth-child(2) { white-space: 
   padding: 10px 16px;
   background: rgba(255, 255, 255, 0.96);
   border-top: 1px solid #d5e5f5;
-  z-index: 20;
+  z-index: 30;
 }
 .ipad-pad-root.theme-dark .ipad-pad-footer {
   background: rgba(20, 35, 30, 0.96);

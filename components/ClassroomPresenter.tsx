@@ -31,6 +31,8 @@ import { splitAnalysisSteps } from "../lib/presenter-steps";
 import {
   createStrokeId,
   drawAllStrokes,
+  drawStrokeIncrement,
+  shouldKeepPoint,
   type InkPoint,
   type InkStroke,
   type PresenterSyncEvent,
@@ -102,6 +104,7 @@ export function ClassroomPresenter({
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const stageWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvasSizeRef = useRef({ width: 1, height: 1 });
   const strokesByIndexRef = useRef<Record<number, InkStroke[]>>({});
@@ -110,11 +113,11 @@ export function ClassroomPresenter({
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const recordedRef = useRef(false);
 
-  // 同步相关 ref
+  // 同步相关 ref（单通道串行合并发送，彻底消除 HTTP 连接堆积与延迟）
   const sessionRef = useRef<PairSession | null>(null);
   sessionRef.current = pairSession;
-  const pendingPointsRef = useRef<{ questionIndex: number; strokeId: string; points: InkPoint[] } | null>(null);
-  const flushTimerRef = useRef<number | null>(null);
+  const syncQueueRef = useRef<Array<Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>>>([]);
+  const syncInFlightRef = useRef(false);
 
   const current = questions[index];
   const analysisSteps = useMemo(() => splitAnalysisSteps(current?.analysis), [current?.analysis]);
@@ -157,45 +160,59 @@ export function ClassroomPresenter({
     drawAllStrokes(ctx, strokesByIndexRef.current[qIdx] ?? [], width, height);
   }, []);
 
-  const postEvent = useCallback((event: Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>) => {
+  const drawIncrement = useCallback((stroke: InkStroke, prevCount: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    if (stroke.color.startsWith("rgba(")) {
+      redrawStrokes(indexRef.current);
+      return;
+    }
+    const { width, height } = canvasSizeRef.current;
+    drawStrokeIncrement(ctx, stroke, prevCount, width, height);
+  }, [redrawStrokes]);
+
+  const pumpQueue = useCallback(() => {
+    if (syncInFlightRef.current) return;
     const session = sessionRef.current;
-    if (!session) return;
+    const next = syncQueueRef.current.shift();
+    if (!session || !next) return;
+    syncInFlightRef.current = true;
     void fetch(`/api/presenter-sessions/${encodeURIComponent(session.sessionId)}?t=${encodeURIComponent(session.token)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(event),
-    }).catch(() => undefined);
+      body: JSON.stringify(next),
+    }).catch(() => undefined).finally(() => {
+      syncInFlightRef.current = false;
+      if (syncQueueRef.current.length) pumpQueue();
+    });
   }, []);
 
-  const flushPendingPoints = useCallback(() => {
-    if (flushTimerRef.current !== null) {
-      window.clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-    const batch = pendingPointsRef.current;
-    if (!batch || !batch.points.length) return;
-    pendingPointsRef.current = null;
-    postEvent({
-      type: "stroke_points",
-      questionIndex: batch.questionIndex,
-      strokeId: batch.strokeId,
-      points: batch.points,
-      sender: "host",
-    });
-  }, [postEvent]);
-
-  const queuePointSync = useCallback((questionIndex: number, strokeId: string, point: InkPoint) => {
+  const postEvent = useCallback((event: Exclude<PresenterSyncEvent, { type: "snapshot" | "presence" }>) => {
     if (!sessionRef.current) return;
-    if (!pendingPointsRef.current || pendingPointsRef.current.strokeId !== strokeId) {
-      flushPendingPoints();
-      pendingPointsRef.current = { questionIndex, strokeId, points: [point] };
+    const queue = syncQueueRef.current;
+    if (event.type === "stroke_points") {
+      const tail = queue.at(-1);
+      if (tail && tail.type === "stroke_points" && tail.questionIndex === event.questionIndex && tail.strokeId === event.strokeId) {
+        tail.points.push(...event.points);
+        pumpQueue();
+        return;
+      }
+      queue.push({ ...event, points: [...event.points] });
+    } else if (event.type === "laser") {
+      const existingIdx = queue.findIndex((item) => item.type === "laser");
+      if (existingIdx !== -1) queue[existingIdx] = event;
+      else queue.push(event);
     } else {
-      pendingPointsRef.current.points.push(point);
+      queue.push(event);
     }
-    if (flushTimerRef.current === null) {
-      flushTimerRef.current = window.setTimeout(flushPendingPoints, 35);
-    }
-  }, [flushPendingPoints]);
+    pumpQueue();
+  }, [pumpQueue]);
+
+  const flushPendingPoints = useCallback(() => {
+    pumpQueue();
+  }, [pumpQueue]);
 
   const clearCanvas = useCallback((sync = true) => {
     const qIdx = indexRef.current;
@@ -334,7 +351,7 @@ export function ClassroomPresenter({
           }
           if (event.questionIndex === indexRef.current) {
             setStrokeCount(list.length);
-            redrawStrokes(event.questionIndex);
+            drawIncrement(event.stroke, 0);
           }
           break;
         }
@@ -342,8 +359,9 @@ export function ClassroomPresenter({
           const list = strokesByIndexRef.current[event.questionIndex];
           const stroke = list?.find((s) => s.id === event.strokeId);
           if (stroke) {
+            const prevLen = stroke.points.length;
             stroke.points.push(...event.points);
-            if (event.questionIndex === indexRef.current) redrawStrokes(event.questionIndex);
+            if (event.questionIndex === indexRef.current) drawIncrement(stroke, prevLen);
           }
           break;
         }
@@ -396,12 +414,13 @@ export function ClassroomPresenter({
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // 画布随窗口自适应并重绘当前题已有笔迹
+  // 画布随 stageWrap 自适应（顶栏换行/收起时也精准贴合，绝不盖住按钮）
   useEffect(() => {
+    const wrap = stageWrapRef.current;
     const resize = () => {
       const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
+      if (!canvas || !wrap) return;
+      const rect = wrap.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       const width = Math.max(1, rect.width);
       const height = Math.max(1, rect.height);
@@ -413,8 +432,13 @@ export function ClassroomPresenter({
       redrawStrokes(indexRef.current);
     };
     resize();
+    const ro = wrap && typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    if (wrap && ro) ro.observe(wrap);
     window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", resize);
+    };
   }, [redrawStrokes]);
 
   useEffect(() => {
@@ -495,22 +519,40 @@ export function ClassroomPresenter({
     strokesByIndexRef.current[qIdx] = list;
     activeStrokeRef.current = stroke;
     setStrokeCount(list.length);
-    redrawStrokes(qIdx);
+    drawIncrement(stroke, 0);
     postEvent({ type: "stroke_start", questionIndex: qIdx, stroke, sender: "host" });
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
     if (palmRejection && event.pointerType === "touch") return;
-    const pos = normPos(event);
     if (laserEnabled) {
+      const pos = normPos(event);
       setLaserPos({ x: pos.x, y: pos.y });
       return;
     }
     if (!drawEnabled || !activeStrokeRef.current) return;
     const stroke = activeStrokeRef.current;
-    stroke.points.push(pos);
-    redrawStrokes(indexRef.current);
-    queuePointSync(indexRef.current, stroke.id, pos);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const native = event.nativeEvent;
+    const samples = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [native];
+    const list = samples.length ? samples : [native];
+    const prevLen = stroke.points.length;
+    const added: InkPoint[] = [];
+    for (const s of list) {
+      const pt: InkPoint = {
+        x: Math.min(1, Math.max(0, (s.clientX - rect.left) / Math.max(1, rect.width))),
+        y: Math.min(1, Math.max(0, (s.clientY - rect.top) / Math.max(1, rect.height))),
+        p: s.pointerType === "pen" ? Math.min(1, Math.max(0.08, s.pressure || 0.5)) : 0.5,
+      };
+      if (shouldKeepPoint(stroke.points.at(-1), pt)) {
+        stroke.points.push(pt);
+        added.push(pt);
+      }
+    }
+    if (added.length) {
+      drawIncrement(stroke, prevLen);
+      postEvent({ type: "stroke_points", questionIndex: indexRef.current, strokeId: stroke.id, points: added, sender: "host" });
+    }
   }
 
   function handlePointerUp() {
@@ -659,7 +701,7 @@ export function ClassroomPresenter({
         </div>
       )}
 
-      <div className="presenter-stage">
+      <div ref={stageWrapRef} className="presenter-stage-wrap">
         <canvas
           ref={canvasRef}
           className={`presenter-canvas${drawEnabled || laserEnabled ? " active" : ""}${laserEnabled ? " is-laser" : ""}`}
@@ -696,6 +738,7 @@ export function ClassroomPresenter({
           </aside>
         )}
 
+        <div className="presenter-stage">
         <article className="presenter-card" style={{ fontSize: `${fontSize}px` }}>
           <div className="presenter-meta">
             <span className="presenter-num">例 {index + 1}</span>
@@ -766,6 +809,7 @@ export function ClassroomPresenter({
             </section>
           )}
         </article>
+        </div>
       </div>
 
       <footer className="presenter-footer">

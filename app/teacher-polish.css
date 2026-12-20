@@ -790,6 +790,8 @@ button.wb-button.wb-primary,
 }
 
 .presenter-topbar {
+  position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -952,9 +954,19 @@ button.wb-button.wb-primary,
   color: #a63428 !important;
 }
 
+.presenter-stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .presenter-stage {
   position: relative;
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 28px 40px 44px;
   display: flex;
@@ -963,10 +975,10 @@ button.wb-button.wb-primary,
 }
 
 .presenter-canvas {
-  position: fixed;
-  inset: 58px 0 64px 0;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: calc(100vh - 122px);
+  height: 100%;
   z-index: 15;
   pointer-events: none;
 }
@@ -1120,6 +1132,8 @@ button.wb-button.wb-primary,
 }
 
 .presenter-footer {
+  position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
