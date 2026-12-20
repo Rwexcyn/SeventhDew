@@ -273,18 +273,13 @@ export function SeventhDewCanvas({
   motionMode: MotionMode;
 }) {
   const [mounted, setMounted] = useState(false);
-  const [easterToastVisible, setEasterToastVisible] = useState(false);
   const ambientRef = useRef<HTMLCanvasElement | null>(null);
   const fxRef = useRef<HTMLCanvasElement | null>(null);
   const appearanceRef = useRef<Appearance>(appearance);
   const motionRef = useRef<MotionMode>(motionMode);
-  const easterTimerRef = useRef<number>(0);
 
   useEffect(() => {
     setMounted(true);
-    return () => {
-      if (easterTimerRef.current) window.clearTimeout(easterTimerRef.current);
-    };
   }, []);
 
   useEffect(() => {
@@ -608,6 +603,7 @@ export function SeventhDewCanvas({
     let easterStart = 0;
     let easterCenter = { x: width * 0.5, y: height * 0.48 };
     let easterShockwaveFired = false;
+    let easterRevealSignature = false;
 
     const resize = () => {
       width = window.innerWidth;
@@ -653,7 +649,7 @@ export function SeventhDewCanvas({
       ensureLoop();
     };
 
-    const startEasterEgg = () => {
+    const startEasterEgg = (reveal = false) => {
       const cx = width * 0.5;
       const cy = height * 0.48;
       const scale = Math.min(width, height) * 0.019;
@@ -661,6 +657,7 @@ export function SeventhDewCanvas({
       easterCenter = { x: cx, y: cy };
       easterStart = performance.now();
       easterShockwaveFired = false;
+      easterRevealSignature = reveal;
 
       const next: EasterParticle[] = [];
       const total = 140;
@@ -690,9 +687,6 @@ export function SeventhDewCanvas({
         });
       }
       easterParticles = next;
-      setEasterToastVisible(true);
-      if (easterTimerRef.current) window.clearTimeout(easterTimerRef.current);
-      easterTimerRef.current = window.setTimeout(() => setEasterToastVisible(false), 3800);
       ensureLoop();
     };
 
@@ -879,6 +873,45 @@ export function SeventhDewCanvas({
               ctx.fillText(EASTER_GLYPHS[k], gx, gy);
               ctx.restore();
             }
+
+            // Hidden stardust signature: ONLY blooms on secret reveal (7th drop, 7th logo click, or typing "seventhdew")
+            if (easterRevealSignature && elapsed >= 1150) {
+              const sigAlpha = elapsed < 1650
+                ? (elapsed - 1150) / 500
+                : elapsed < 2850
+                ? 1
+                : Math.max(0, 1 - (elapsed - 2850) / 350);
+              const sigScale = elapsed < 1650 ? 0.92 + 0.08 * ((elapsed - 1150) / 500) : 1;
+              const isDark = appearanceRef.current === "dark";
+              ctx.save();
+              ctx.translate(cx, cy + 4);
+              ctx.scale(sigScale, sigScale);
+              ctx.globalAlpha = sigAlpha;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+
+              ctx.shadowBlur = isDark ? 24 : 18;
+              ctx.shadowColor = isDark ? "rgba(130, 204, 255, 0.95)" : "rgba(75, 155, 224, 0.65)";
+              ctx.font = `italic 700 ${Math.round(Math.min(width, height) * 0.05)}px "Georgia", "Times New Roman", serif`;
+              const tg = ctx.createLinearGradient(-110, -14, 110, 14);
+              if (isDark) {
+                tg.addColorStop(0, "#cdeaff");
+                tg.addColorStop(0.5, "#ffffff");
+                tg.addColorStop(1, "#ffe59c");
+              } else {
+                tg.addColorStop(0, "#246cb3");
+                tg.addColorStop(0.5, "#4b9be0");
+                tg.addColorStop(1, "#d99d2f");
+              }
+              ctx.fillStyle = tg;
+              ctx.fillText("SeventhDew", 0, -6);
+
+              ctx.shadowBlur = isDark ? 12 : 8;
+              ctx.font = `600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+              ctx.fillStyle = isDark ? "rgba(232, 244, 255, 0.88)" : "rgba(38, 92, 148, 0.82)";
+              ctx.fillText("· 第七滴露珠 ·", 0, 26);
+              ctx.restore();
+            }
           } else if (elapsed < 4800) {
             // Phase 4: Dissolve gently upward into rising morning dew
             const dp = (elapsed - 3200) / 1600;
@@ -949,8 +982,9 @@ export function SeventhDewCanvas({
       ensureLoop();
     };
 
-    const onEaster = () => {
-      startEasterEgg();
+    const onEaster = (e: Event) => {
+      const detail = (e as CustomEvent<{ reveal?: boolean }>).detail ?? {};
+      startEasterEgg(Boolean(detail.reveal));
     };
 
     const onCelebrate = (e: Event) => {
@@ -1040,11 +1074,6 @@ export function SeventhDewCanvas({
         <canvas id="app-dew-canvas" ref={ambientRef} aria-hidden="true" />
       )}
       <canvas id="app-dew-fx-canvas" ref={fxRef} aria-hidden="true" />
-      {easterToastVisible && (
-        <div className="dew-easter-toast" role="status" aria-live="polite">
-          <span>💧 SeventhDew · 清晨第七滴露珠</span>
-        </div>
-      )}
     </>
   );
 }

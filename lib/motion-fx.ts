@@ -48,9 +48,9 @@ export function subscribeMotionMode(callback: () => void): () => void {
   };
 }
 
-export function triggerSeventhDew(x?: number, y?: number): void {
+export function triggerSeventhDew(reveal = false): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent("seventhdew:easter", { detail: { x, y } }));
+  window.dispatchEvent(new CustomEvent("seventhdew:easter", { detail: { reveal } }));
 }
 
 export function triggerCelebration(x?: number, y?: number, count = 32): void {

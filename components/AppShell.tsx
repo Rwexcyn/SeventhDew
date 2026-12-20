@@ -99,6 +99,8 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
   const mainRef = useRef<HTMLElement>(null);
   const brandClicksRef = useRef(0);
   const brandTimerRef = useRef<number>(0);
+  const dewClicksRef = useRef(0);
+  const dewTimerRef = useRef<number>(0);
 
   useEffect(() => {
     document.documentElement.dataset.appearance = appearance;
@@ -109,8 +111,39 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
   }, [motionMode]);
 
   useEffect(() => {
+    console.debug(
+      "%c💧 SeventhDew %c· 清晨第七滴露珠",
+      "color:#4b9be0;font-weight:700;font-size:12px;",
+      "color:#7fa8cc;font-weight:400;font-size:11px;"
+    );
+
+    // Silent secret keyboard trigger: type "seventhdew" outside form inputs
+    const secret = "seventhdew";
+    let buffer = "";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key.length !== 1) return;
+      buffer = (buffer + event.key.toLowerCase()).slice(-secret.length);
+      if (buffer === secret) {
+        buffer = "";
+        triggerSeventhDew(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       if (brandTimerRef.current) window.clearTimeout(brandTimerRef.current);
+      if (dewTimerRef.current) window.clearTimeout(dewTimerRef.current);
     };
   }, []);
 
@@ -217,11 +250,25 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
     if (brandTimerRef.current) window.clearTimeout(brandTimerRef.current);
     if (brandClicksRef.current >= 7) {
       brandClicksRef.current = 0;
-      triggerSeventhDew();
+      triggerSeventhDew(true);
     } else {
       brandTimerRef.current = window.setTimeout(() => {
         brandClicksRef.current = 0;
       }, 3000);
+    }
+  }
+
+  function handleDewDropClick() {
+    dewClicksRef.current += 1;
+    if (dewTimerRef.current) window.clearTimeout(dewTimerRef.current);
+    if (dewClicksRef.current >= 7) {
+      dewClicksRef.current = 0;
+      triggerSeventhDew(true);
+    } else {
+      triggerSeventhDew(false);
+      dewTimerRef.current = window.setTimeout(() => {
+        dewClicksRef.current = 0;
+      }, 8000);
     }
   }
   const [scopeChanging, startScopeTransition] = useTransition();
@@ -307,7 +354,7 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
       <div className="app-frame shell-ui">
         <aside className={`sidebar${mobileNavOpen ? " mobile-open" : ""}`}>
           <div className="shell-brand-row">
-          <Link href="/" className="brand" title="连点 7 次点亮 SeventhDew 彩蛋 💧" onClick={handleBrandClick}>
+          <Link href="/" className="brand" onClick={handleBrandClick}>
             <span className="brand-mark"><BookOpen size={21} strokeWidth={2.2} /></span>
             <span><strong>{branding?.title || "拣题"}</strong><small>{branding?.subtitle || "教师智能工作台"}</small></span>
           </Link>
@@ -445,7 +492,35 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
             <button type="button" className={appearance === "dark" ? "active" : ""} aria-pressed={appearance === "dark"} title="深色夜间模式" onClick={(e) => changeAppearance("dark", e)}><Moon size={13} /><span>夜间</span></button>
           </div>
           <div className="sidebar-dew-row">
-            <button type="button" className="dew-footer-pill is-easter" title="点亮 SeventhDew 第七滴露珠彩蛋" onClick={() => triggerSeventhDew()}>💧 SeventhDew</button>
+            <button
+              type="button"
+              className="dew-drop-btn"
+              aria-label="晨露微光"
+              title="晨露微光"
+              onClick={handleDewDropClick}
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <defs>
+                  <linearGradient id="dew-btn-grad" x1="25%" y1="10%" x2="75%" y2="95%">
+                    <stop offset="0%" stopColor="#9cd7ff" />
+                    <stop offset="55%" stopColor="#4b9be0" />
+                    <stop offset="100%" stopColor="#2f7ec4" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M12 2.4C12 2.4 5.2 10.1 5.2 14.9C5.2 18.65 8.24 21.6 12 21.6C15.76 21.6 18.8 18.65 18.8 14.9C18.8 10.1 12 2.4 12 2.4Z"
+                  fill="url(#dew-btn-grad)"
+                />
+                <path
+                  d="M9.4 14.2C9.2 12.1 10.4 10.1 11.4 8.6"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.78)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="10.2" cy="16.5" r="1" fill="rgba(255,255,255,0.65)" />
+              </svg>
+            </button>
             <button
               type="button"
               className="dew-footer-pill"
