@@ -3,7 +3,7 @@ import { educationScopeCookie, normalizeEducationScope, type EducationScope } fr
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type MouseEvent as ReactMouseEvent } from "react";
 import {BarChart3,
   BookOpen,
   BookMarked,
@@ -24,6 +24,8 @@ import {BarChart3,
   Users, Tag } from "lucide-react";
 import { educationStages, subjects, type EducationStage } from "../lib/education-taxonomy";
 import type { TeacherMode } from "../lib/school-workflow";
+import { MOTION_MODES, nextMotionMode, readMotionMode, setMotionMode, subscribeMotionMode, triggerSeventhDew, type MotionMode } from "../lib/motion-fx";
+import { SeventhDewCanvas } from "./SeventhDewCanvas";
 
 type EducationScopeValue = {
   subject: string;
@@ -90,16 +92,137 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const appearance = useSyncExternalStore<AppearanceMode>(subscribeAppearance, readAppearance, () => "light");
+  const motionMode = useSyncExternalStore<MotionMode>(subscribeMotionMode, readMotionMode, () => "full");
   const { subject, stage } = initialScope;
+  const navGroupRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const brandClicksRef = useRef(0);
+  const brandTimerRef = useRef<number>(0);
 
   useEffect(() => {
     document.documentElement.dataset.appearance = appearance;
   }, [appearance]);
 
-  function changeAppearance(next: AppearanceMode) {
+  useEffect(() => {
+    document.documentElement.dataset.motion = motionMode;
+  }, [motionMode]);
+
+  useEffect(() => {
+    return () => {
+      if (brandTimerRef.current) window.clearTimeout(brandTimerRef.current);
+    };
+  }, []);
+
+  // Liquid spring-gliding sidebar active indicator
+  useLayoutEffect(() => {
+    const group = navGroupRef.current;
+    const pill = indicatorRef.current;
+    if (!group || !pill) return;
+    const sync = () => {
+      const activeLink = group.querySelector<HTMLAnchorElement>("a.active");
+      if (!activeLink) {
+        pill.style.opacity = "0";
+        return;
+      }
+      pill.style.opacity = "1";
+      pill.style.height = `${activeLink.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${activeLink.offsetTop}px, 0)`;
+    };
+    sync();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    ro?.observe(group);
+    return () => ro?.disconnect();
+  }, [pathname, mode, motionMode]);
+
+  // Delegated card pointer spotlight (lightweight radial sheen)
+  useEffect(() => {
+    const root = mainRef.current;
+    if (!root) return;
+    let activeCard: HTMLElement | null = null;
+    const onMove = (event: PointerEvent) => {
+      if (document.documentElement.dataset.motion === "off") return;
+      const target = (event.target as Element | null)?.closest<HTMLElement>(".wb-overview > button, .model-profile-card, .question-card");
+      if (!target) {
+        if (activeCard) {
+          activeCard.style.setProperty("--mx", "-999px");
+          activeCard.style.setProperty("--my", "-999px");
+          activeCard = null;
+        }
+        return;
+      }
+      if (activeCard && activeCard !== target) {
+        activeCard.style.setProperty("--mx", "-999px");
+        activeCard.style.setProperty("--my", "-999px");
+      }
+      activeCard = target;
+      const rect = target.getBoundingClientRect();
+      target.style.setProperty("--mx", `${(event.clientX - rect.left).toFixed(1)}px`);
+      target.style.setProperty("--my", `${(event.clientY - rect.top).toFixed(1)}px`);
+    };
+    const onLeave = () => {
+      if (activeCard) {
+        activeCard.style.setProperty("--mx", "-999px");
+        activeCard.style.setProperty("--my", "-999px");
+        activeCard = null;
+      }
+    };
+    root.addEventListener("pointermove", onMove, { passive: true });
+    root.addEventListener("pointerleave", onLeave, { passive: true });
+    return () => {
+      root.removeEventListener("pointermove", onMove);
+      root.removeEventListener("pointerleave", onLeave);
+    };
+  }, []);
+
+  function applyAppearance(next: AppearanceMode) {
     document.documentElement.dataset.appearance = next;
     try { window.localStorage.setItem(APPEARANCE_KEY, next); } catch {}
     window.dispatchEvent(new Event(APPEARANCE_KEY));
+  }
+
+  function changeAppearance(next: AppearanceMode, event?: ReactMouseEvent<HTMLButtonElement>) {
+    const docWithVT = document as Document & {
+      startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+    };
+    if (next === appearance || motionMode === "off" || typeof docWithVT.startViewTransition !== "function" || !event) {
+      applyAppearance(next);
+      return;
+    }
+    const x = event.clientX || window.innerWidth / 2;
+    const y = event.clientY || window.innerHeight / 2;
+    const endRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = docWithVT.startViewTransition(() => applyAppearance(next));
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius.toFixed(1)}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 520,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          }
+        );
+      })
+      .catch(() => {});
+  }
+
+  function handleBrandClick() {
+    brandClicksRef.current += 1;
+    if (brandTimerRef.current) window.clearTimeout(brandTimerRef.current);
+    if (brandClicksRef.current >= 7) {
+      brandClicksRef.current = 0;
+      triggerSeventhDew();
+    } else {
+      brandTimerRef.current = window.setTimeout(() => {
+        brandClicksRef.current = 0;
+      }, 3000);
+    }
   }
   const [scopeChanging, startScopeTransition] = useTransition();
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -179,10 +302,12 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
 
   return (
     <TeacherModeContext.Provider value={modeValue}><EducationScopeContext.Provider value={scope}>
+      <SeventhDewCanvas appearance={appearance} motionMode={motionMode} />
+      {motionMode !== "off" && <div key={pathname} className="route-progress-bar" aria-hidden="true" />}
       <div className="app-frame shell-ui">
         <aside className={`sidebar${mobileNavOpen ? " mobile-open" : ""}`}>
           <div className="shell-brand-row">
-          <Link href="/" className="brand">
+          <Link href="/" className="brand" title="连点 7 次点亮 SeventhDew 彩蛋 💧" onClick={handleBrandClick}>
             <span className="brand-mark"><BookOpen size={21} strokeWidth={2.2} /></span>
             <span><strong>{branding?.title || "拣题"}</strong><small>{branding?.subtitle || "教师智能工作台"}</small></span>
           </Link>
@@ -251,8 +376,9 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
           )}
           {modeError && <p className="shell-mode-error" role="alert">{modeError}</p>}
           <nav className="side-nav" aria-label="主导航">
-            {[{ label: "教学工作", settings: false }].map(group => <div className="nav-group" key={group.label}>
+            {[{ label: "教学工作", settings: false }].map(group => <div className="nav-group" key={group.label} ref={navGroupRef}>
             <span className="nav-kicker">{group.label}</span>
+            <span className="side-nav-indicator" ref={indicatorRef} aria-hidden="true" />
             {navigation.filter((item) => (!item.schoolOnly || mode === "school") && item.href.startsWith("/settings/") === group.settings).map(({ href, label, icon: Icon }) => {
               const active = href === "/"
                 ? pathname === "/" || pathname.startsWith("/review")
@@ -297,6 +423,16 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
                           <button type="button" className={mode === "school" ? "active" : ""} disabled={modeChanging} onClick={() => void modeValue.setMode("school")}>学校教师</button>
                         </div>
                       </div>
+                      <div className="settings-modal-mode">
+                        <span>界面动效</span>
+                        <div className="settings-mode-pills" role="group" aria-label="切换界面动效">
+                          {MOTION_MODES.map((item) => (
+                            <button key={item.value} type="button" className={motionMode === item.value ? "active" : ""} onClick={() => setMotionMode(item.value)}>
+                              {item.value === "full" ? "炫彩" : item.value === "subtle" ? "轻柔" : "关闭"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -304,16 +440,27 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
             );
           })()}
           <div className="appearance-switch" role="group" aria-label="界面护眼主题">
-            <button type="button" className={appearance === "light" ? "active" : ""} aria-pressed={appearance === "light"} title="清透白" onClick={() => changeAppearance("light")}><Sun size={13} /><span>清透</span></button>
-            <button type="button" className={appearance === "paper" ? "active" : ""} aria-pressed={appearance === "paper"} title="暖纸护眼模式" onClick={() => changeAppearance("paper")}><BookOpen size={13} /><span>护眼</span></button>
-            <button type="button" className={appearance === "dark" ? "active" : ""} aria-pressed={appearance === "dark"} title="深色夜间模式" onClick={() => changeAppearance("dark")}><Moon size={13} /><span>夜间</span></button>
+            <button type="button" className={appearance === "light" ? "active" : ""} aria-pressed={appearance === "light"} title="清透白" onClick={(e) => changeAppearance("light", e)}><Sun size={13} /><span>清透</span></button>
+            <button type="button" className={appearance === "paper" ? "active" : ""} aria-pressed={appearance === "paper"} title="暖纸护眼模式" onClick={(e) => changeAppearance("paper", e)}><BookOpen size={13} /><span>护眼</span></button>
+            <button type="button" className={appearance === "dark" ? "active" : ""} aria-pressed={appearance === "dark"} title="深色夜间模式" onClick={(e) => changeAppearance("dark", e)}><Moon size={13} /><span>夜间</span></button>
+          </div>
+          <div className="sidebar-dew-row">
+            <button type="button" className="dew-footer-pill is-easter" title="点亮 SeventhDew 第七滴露珠彩蛋" onClick={() => triggerSeventhDew()}>💧 SeventhDew</button>
+            <button
+              type="button"
+              className="dew-footer-pill"
+              title="切换动效模式（炫彩 / 轻柔 / 关闭）"
+              onClick={() => setMotionMode(nextMotionMode(motionMode))}
+            >
+              {MOTION_MODES.find((m) => m.value === motionMode)?.shortLabel ?? "✨ 炫彩"}
+            </button>
           </div>
           <div className="sidebar-footnote">
             {mode === "school" ? "出题 · 批改 · 教学分析" : (branding?.footnote || "从原卷到题库")}
           </div>
           </div>
         </aside>
-        <main className="app-main" key={`${stage}:${subject}`} aria-busy={scopeChanging}>{scopeChanging ? <p role="status">正在切换教学范围…</p> : children}</main>
+        <main className="app-main" ref={mainRef} key={`${stage}:${subject}`} aria-busy={scopeChanging}>{scopeChanging ? <p role="status">正在切换教学范围…</p> : children}</main>
       </div>
     </EducationScopeContext.Provider></TeacherModeContext.Provider>
   );

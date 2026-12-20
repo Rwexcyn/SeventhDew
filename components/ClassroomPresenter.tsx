@@ -69,6 +69,7 @@ export function ClassroomPresenter({
   onClose: () => void;
 }) {
   const [index, setIndex] = useState(() => Math.min(Math.max(0, initialIndex), Math.max(0, questions.length - 1)));
+  const [slideDir, setSlideDir] = useState<"next" | "prev" | null>(null);
   // 0=仅题目, 1=显示答案, 2..maxRevealStep=逐步亮出解析步骤
   const [revealStep, setRevealStep] = useState(0);
   const [fontSize, setFontSize] = useState(23);
@@ -149,6 +150,9 @@ export function ClassroomPresenter({
 
   const goTo = useCallback((nextIdx: number) => {
     const bounded = Math.min(Math.max(0, nextIdx), Math.max(0, questions.length - 1));
+    if (bounded !== indexRef.current) {
+      setSlideDir(bounded > indexRef.current ? "next" : "prev");
+    }
     indexRef.current = bounded;
     setIndex(bounded);
     setRevealStep(0);
@@ -436,7 +440,7 @@ export function ClassroomPresenter({
         )}
 
         <div className="presenter-stage">
-          <article className="presenter-card" style={{ fontSize: `${fontSize}px` }}>
+          <article key={current.id} className={`presenter-card${slideDir ? ` slide-${slideDir}` : ""}`} style={{ fontSize: `${fontSize}px` }}>
             <div className="presenter-meta">
               <span className="presenter-num">例 {index + 1}</span>
               <span className="presenter-pill">{typeLabel}</span>

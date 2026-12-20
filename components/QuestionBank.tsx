@@ -4,6 +4,7 @@ import { useUndoDelete } from "./UndoDelete";
 import Link from "next/link";
 import Image from "next/image";
 import { isVariationQuestion } from "../lib/question-provenance";
+import { flyDewToTarget, triggerCelebration } from "../lib/motion-fx";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
@@ -105,7 +106,7 @@ type QuestionCardItemProps = {
   onIllustrate: (question: QuestionWithSource) => void;
   onVariation: (question: QuestionWithSource) => void;
   onEdit: (question: QuestionWithSource) => void;
-  onToggleBasket: (question: QuestionWithSource, inBasket: boolean) => void;
+  onToggleBasket: (question: QuestionWithSource, inBasket: boolean, sourceRect?: DOMRect) => void;
 };
 
 const QuestionCardItem = memo(function QuestionCardItem({
@@ -240,7 +241,7 @@ const QuestionCardItem = memo(function QuestionCardItem({
             ? <Link className="row-action" title="对照原卷编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={13} /><span>编辑</span></Link>
             : <button type="button" className="row-action" title="编辑题目" aria-label="编辑" onClick={() => onEdit(question)}><Pencil size={13} /><span>编辑</span></button>}
         </div>
-        <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basketReady} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={() => onToggleBasket(question, inBasket)}>
+        <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basketReady} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={(e) => onToggleBasket(question, inBasket, e.currentTarget.getBoundingClientRect())}>
           {inBasket ? <Check size={15} /> : <Plus size={15} />}<span>{inBasket ? "已选" : "选题"}</span>
         </button>
       </div>
@@ -667,6 +668,7 @@ export function QuestionBank({
       });
     }
     setNotice("新题目已直接入库");
+    triggerCelebration(undefined, undefined, 28);
     setRefreshKey((value) => value + 1);
   }
 
@@ -1044,6 +1046,7 @@ export function QuestionBank({
       }));
       resetVariationDialog();
       setNotice(`已采用 ${accepted} 道变式题并加入原题文件夹${variationResult.qualityMode === "reviewed" ? "，审校记录已随题保存" : ""}`);
+      triggerCelebration(undefined, undefined, 36);
       setRefreshKey((value) => value + 1);
       setBankStats((value) => ({ ...value, total: value.total + accepted, approved: value.approved + accepted }));
     } catch (error) {
@@ -1294,7 +1297,14 @@ export function QuestionBank({
                   onIllustrate={setIllustratingQuestion}
                   onVariation={openVariation}
                   onEdit={setEditingQuestion}
-                  onToggleBasket={(q, inBasket) => (inBasket ? basket.replace(basket.items.filter((item) => item.id !== q.id)) : addToBasket([q]))}
+                  onToggleBasket={(q, inBasket, sourceRect) => {
+                    if (inBasket) {
+                      basket.replace(basket.items.filter((item) => item.id !== q.id));
+                    } else {
+                      addToBasket([q]);
+                      if (sourceRect) flyDewToTarget(sourceRect, ".bank-open-basket", '.side-nav a[href="/papers/new"]');
+                    }
+                  }}
                 />
               ))}
             </div>

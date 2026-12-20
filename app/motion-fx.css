@@ -1,0 +1,570 @@
+/* ==========================================================================
+   SeventhDew · 晨露极光 Desktop Motion System
+   Loaded LAST in app/layout.tsx (after ui-refresh.css).
+   Performance & safety invariants:
+   - NEVER apply transform/animation-with-transform to .app-main or .app-main > *
+     so descendant position:fixed modals stay un-trapped.
+   - NEVER add backdrop-filter to .question-card, .wb-set-table, or sticky bars.
+   ========================================================================== */
+
+/* ---------- 1. Layering & Ambient Aurora Mesh ---------- */
+.app-frame {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-motion="full"] .app-frame,
+html[data-motion="full"] .app-main {
+  background: transparent !important;
+}
+html[data-appearance="dark"]:not([data-motion="full"]) .app-frame {
+  background: #10151c !important;
+}
+html[data-appearance="paper"]:not([data-motion="full"]) .app-frame {
+  background: #f2ede3 !important;
+}
+
+html[data-motion="full"] :is(.paper-library-page, .bank-explorer-page, .skill-page) {
+  background: transparent !important;
+}
+
+/* Fix dark-mode contrast & surface cohesion on resource pages (/bank, /papers, /settings/skills) */
+html[data-appearance="dark"] {
+  --ink: #e2ecf6;
+  --muted: #96adc2;
+  --line: #273445;
+}
+html[data-appearance="dark"] :is(.paper-library-page, .bank-explorer-page, .skill-page) {
+  --resource-ink: #e2ecf6 !important;
+  --resource-muted: #96adc2 !important;
+  --resource-border: #273445 !important;
+  color: #e2ecf6 !important;
+  background: #10151c !important;
+}
+html[data-appearance="dark"][data-motion="full"] :is(.paper-library-page, .bank-explorer-page, .skill-page) {
+  background: transparent !important;
+}
+html[data-appearance="dark"] .bank-tabbar,
+html[data-appearance="dark"] .bank-tabbar-clean,
+html[data-appearance="dark"] .bank-list-head,
+html[data-appearance="dark"] .bank-explorer-page .explorer-main,
+html[data-appearance="dark"] .bank-explorer-page .explorer-content,
+html[data-appearance="dark"] .bank-explorer-page .bank-content,
+html[data-appearance="dark"] .bank-explorer-page .question-cards,
+html[data-appearance="dark"] .bank-explorer-page .bank-toolbar.explorer-toolbar,
+html[data-appearance="dark"] .bank-explorer-page .bank-browse-pane,
+html[data-appearance="dark"] .bank-explorer-page .bank-folder-pane,
+html[data-appearance="dark"] .bank-explorer-page .explorer-commandbar,
+html[data-appearance="dark"] .bank-explorer-page .bank-applied-filters,
+html[data-appearance="dark"] .paper-library-page .paper-folder-tree,
+html[data-appearance="dark"] .asset-table th {
+  background: #151e29 !important;
+  border-color: #273445 !important;
+  color: #d6e4f2 !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .resource-select-all,
+html[data-appearance="dark"] .bank-list-head > div > span {
+  color: #d6e4f2 !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-card .question-actions .row-action {
+  color: #b8cde0 !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-card .question-actions .row-action:hover:not(:disabled) {
+  background: #22354a !important;
+  color: #9ed4ff !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-meta .question-tag,
+html[data-appearance="dark"] .bank-explorer-page .question-meta .question-source-link,
+html[data-appearance="dark"] .bank-explorer-page .question-meta > span,
+html[data-appearance="dark"] .bank-explorer-page .question-usage,
+html[data-appearance="dark"] .bank-explorer-page .bank-options b,
+html[data-appearance="dark"] .bank-explorer-page .bank-scope-label,
+html[data-appearance="dark"] .bank-explorer-page .bank-applied-filters button,
+html[data-appearance="dark"] .bank-open-basket b {
+  background: #1e2d3f !important;
+  border-color: #2f4359 !important;
+  color: #b6d0e8 !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-usage.is-presented {
+  background: #1b3652 !important;
+  border-color: #366894 !important;
+  color: #93cefc !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-card input[type="checkbox"],
+html[data-appearance="dark"] .bank-explorer-page .resource-select-all input[type="checkbox"] {
+  accent-color: #4b9be0;
+  background-color: #192431;
+}
+html[data-appearance="dark"] .bank-explorer-page .bank-type-options button {
+  color: #a9bfd4 !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .bank-type-options button[aria-pressed="true"] {
+  background: #1d354e !important;
+  color: #93cefc !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-card.selected {
+  background: #1e2e40 !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-add-to-basket:not(.in-basket) {
+  background: #1a2d42 !important;
+  border-color: #366590 !important;
+  color: #9cd4ff !important;
+}
+html[data-appearance="dark"] .bank-explorer-page .question-add-to-basket:not(.in-basket):hover {
+  background: #2a6399 !important;
+  color: #ffffff !important;
+}
+
+html[data-motion="full"]:not([data-appearance="dark"]):not([data-appearance="paper"]) .sidebar {
+  background: rgba(255, 255, 255, 0.84) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+html[data-motion="full"][data-appearance="paper"] .sidebar {
+  background: rgba(250, 247, 240, 0.86) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+html[data-motion="full"][data-appearance="dark"] .sidebar {
+  background: rgba(22, 29, 38, 0.84) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.dew-aurora-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.dew-aurora-blob {
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform;
+  opacity: 0.42;
+}
+.dew-aurora-blob.blob-a {
+  width: 56vw;
+  height: 56vw;
+  left: -14vw;
+  top: -18vw;
+  background: radial-gradient(circle, rgba(124, 198, 255, 0.34) 0%, rgba(124, 198, 255, 0) 68%);
+  animation: auroraDriftA 22s ease-in-out infinite;
+}
+.dew-aurora-blob.blob-b {
+  width: 52vw;
+  height: 52vw;
+  right: -14vw;
+  top: 12vh;
+  background: radial-gradient(circle, rgba(94, 210, 194, 0.24) 0%, rgba(94, 210, 194, 0) 68%);
+  animation: auroraDriftB 26s ease-in-out infinite;
+}
+.dew-aurora-blob.blob-c {
+  width: 48vw;
+  height: 48vw;
+  left: 28vw;
+  bottom: -18vw;
+  background: radial-gradient(circle, rgba(154, 178, 255, 0.22) 0%, rgba(154, 178, 255, 0) 68%);
+  animation: auroraDriftC 24s ease-in-out infinite;
+}
+html[data-appearance="paper"] .dew-aurora-blob.blob-a {
+  background: radial-gradient(circle, rgba(226, 196, 148, 0.28) 0%, rgba(226, 196, 148, 0) 68%);
+}
+html[data-appearance="paper"] .dew-aurora-blob.blob-b {
+  background: radial-gradient(circle, rgba(154, 206, 184, 0.22) 0%, rgba(154, 206, 184, 0) 68%);
+}
+html[data-appearance="dark"] .dew-aurora-blob {
+  opacity: 0.32;
+}
+html[data-appearance="dark"] .dew-aurora-blob.blob-a {
+  background: radial-gradient(circle, rgba(72, 152, 240, 0.34) 0%, rgba(72, 152, 240, 0) 68%);
+}
+html[data-appearance="dark"] .dew-aurora-blob.blob-b {
+  background: radial-gradient(circle, rgba(56, 186, 168, 0.24) 0%, rgba(56, 186, 168, 0) 68%);
+}
+
+#app-dew-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+#app-dew-fx-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 80;
+  pointer-events: none;
+}
+
+@keyframes auroraDriftA {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(6vw, 4vh, 0) scale(1.08); }
+}
+@keyframes auroraDriftB {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-5vw, 5vh, 0) scale(1.06); }
+}
+@keyframes auroraDriftC {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-4vw, -4vh, 0) scale(1.09); }
+}
+
+/* ---------- 2. Route Shimmer Bar ---------- */
+.route-progress-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 120;
+  pointer-events: none;
+  background: linear-gradient(90deg, #4b9be0 0%, #8ed0ff 55%, #5ec3a4 100%);
+  box-shadow: 0 0 10px rgba(75, 155, 224, 0.55);
+  transform-origin: left center;
+  animation: routeSweep 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes routeSweep {
+  0% { transform: scaleX(0.08); opacity: 1; }
+  70% { transform: scaleX(0.92); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+/* ---------- 3. Liquid Spring Sidebar Indicator & Brand Shimmer ---------- */
+.side-nav .nav-group {
+  position: relative;
+}
+.side-nav .nav-group > a {
+  position: relative;
+  z-index: 1;
+  transition: color 0.18s ease, background-color 0.18s ease;
+}
+.side-nav-indicator {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-radius: 10px;
+  background: var(--zy-tint, #edf6fe);
+  border: 1px solid var(--zy-tint-border, #b5d8f7);
+  box-shadow: inset 3px 0 0 var(--zy-primary, #4b9be0), 0 4px 12px rgba(75, 155, 224, 0.12);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: transform 0.34s cubic-bezier(0.34, 1.4, 0.64, 1), height 0.28s ease, opacity 0.2s ease;
+}
+html[data-appearance="dark"] .side-nav-indicator {
+  background: #1b324a;
+  border-color: #2f5578;
+  box-shadow: inset 3px 0 0 #6bb8ff, 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+html:not([data-motion="off"]) .sidebar .side-nav a.active {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+.brand-mark {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.22s ease;
+}
+.brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: -40% -60%;
+  background: linear-gradient(120deg, transparent 35%, rgba(255, 255, 255, 0.72) 50%, transparent 65%);
+  transform: translateX(-100%) rotate(12deg);
+  pointer-events: none;
+}
+.brand:hover .brand-mark {
+  transform: rotate(-6deg) scale(1.07);
+  box-shadow: 0 6px 16px rgba(75, 155, 224, 0.28);
+}
+.brand:hover .brand-mark::after {
+  transform: translateX(100%) rotate(12deg);
+  transition: transform 0.62s ease;
+}
+
+/* ---------- 4. Sidebar Footer SeventhDew Controls ---------- */
+.sidebar-dew-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 4px 0;
+}
+.dew-footer-pill {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #5b7690;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+.dew-footer-pill:hover {
+  background: var(--zy-tint, #edf6fe);
+  border-color: var(--zy-tint-border, #b5d8f7);
+  color: var(--zy-primary-deep, #2466a3);
+}
+html[data-appearance="dark"] .dew-footer-pill {
+  color: #8fb0cf;
+}
+html[data-appearance="dark"] .dew-footer-pill:hover {
+  background: #1c324a;
+  border-color: #2f587e;
+  color: #9dd4ff;
+}
+.dew-footer-pill.is-easter {
+  color: var(--zy-primary, #4b9be0);
+}
+
+/* ---------- 5. Tactile Buttons & Badge Pop ---------- */
+.btn:active:not(:disabled),
+.wb-button:active:not(:disabled),
+.row-action:active:not(:disabled),
+.appearance-switch > button:active,
+.dew-footer-pill:active,
+.bank-open-basket:active {
+  transform: scale(0.96);
+}
+
+.dew-badge-pop {
+  animation: dewBadgePop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+}
+@keyframes dewBadgePop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.18); }
+  72% { transform: scale(0.95); }
+  100% { transform: scale(1); }
+}
+
+.dew-fly-orb {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #7cc8ff 45%, #4b9be0 100%);
+  box-shadow: 0 0 14px rgba(75, 155, 224, 0.9), 0 0 26px rgba(137, 204, 255, 0.6);
+  pointer-events: none;
+  z-index: 250;
+  transform: translate(-50%, -50%);
+}
+
+/* ---------- 6. Floating Easter Egg Caption ---------- */
+.dew-easter-toast {
+  position: fixed;
+  left: 50%;
+  top: 14%;
+  transform: translateX(-50%);
+  z-index: 90;
+  pointer-events: none;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(110, 182, 245, 0.45);
+  color: #1f5c96;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 12px 32px rgba(56, 136, 206, 0.22);
+  backdrop-filter: blur(10px);
+  animation: easterToastIn 3.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+html[data-appearance="dark"] .dew-easter-toast {
+  background: rgba(20, 34, 52, 0.9);
+  border-color: rgba(116, 188, 248, 0.45);
+  color: #bce0ff;
+}
+@keyframes easterToastIn {
+  0% { opacity: 0; transform: translate(-50%, -12px) scale(0.92); }
+  14% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  82% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+}
+
+/* ---------- 7. Card Pointer Spotlight (lightweight radial sheen, zero blur) ---------- */
+.wb-overview > button,
+.model-profile-card,
+.question-card {
+  position: relative;
+}
+.wb-overview > button::after,
+.model-profile-card::after,
+.question-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(240px circle at var(--mx, -999px) var(--my, -999px), rgba(75, 155, 224, 0.11), transparent 65%);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+html[data-appearance="dark"] .wb-overview > button::after,
+html[data-appearance="dark"] .model-profile-card::after,
+html[data-appearance="dark"] .question-card::after {
+  background: radial-gradient(240px circle at var(--mx, -999px) var(--my, -999px), rgba(116, 192, 255, 0.15), transparent 65%);
+}
+html[data-appearance="paper"] .wb-overview > button::after,
+html[data-appearance="paper"] .model-profile-card::after,
+html[data-appearance="paper"] .question-card::after {
+  background: radial-gradient(240px circle at var(--mx, -999px) var(--my, -999px), rgba(188, 146, 86, 0.11), transparent 65%);
+}
+.wb-overview > button:hover::after,
+.model-profile-card:hover::after,
+.question-card:hover::after {
+  opacity: 1;
+}
+
+/* ---------- 8. Safe Entrance & Spring Modal/Popover Animations ---------- */
+.wb-overview > button {
+  animation: kpiRise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.wb-overview > button:nth-child(2) { animation-delay: 55ms; }
+.wb-overview > button:nth-child(3) { animation-delay: 110ms; }
+@keyframes kpiRise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.settings-modal,
+.variation-dialog,
+.post-exam-dialog {
+  animation: modalSpring 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes modalSpring {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.scope-settings,
+.wb-more-menu,
+.presenter-note-drawer {
+  animation: popReveal 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes popReveal {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.undo-toast {
+  animation: toastSlideUp 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes toastSlideUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------- 9. Classroom Presenter Motion ---------- */
+.presenter-card.slide-next {
+  animation: presenterSlideNext 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.presenter-card.slide-prev {
+  animation: presenterSlidePrev 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes presenterSlideNext {
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes presenterSlidePrev {
+  from { opacity: 0; transform: translateX(-28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.presenter-reveal,
+.presenter-analysis-step {
+  animation: stepLiftIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes stepLiftIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.presenter-laser-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 59, 48, 0.65);
+  animation: laserHalo 1.1s ease-out infinite;
+}
+@keyframes laserHalo {
+  0% { transform: scale(0.8); opacity: 0.9; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+/* ---------- 10. View Transition Circular Theme Reveal ---------- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 9999; }
+
+/* ---------- 11. Subtle / Off / Reduced Motion Modes ---------- */
+html[data-motion="subtle"] .dew-aurora-layer,
+html[data-motion="subtle"] #app-dew-canvas {
+  display: none !important;
+}
+
+html[data-motion="off"] .dew-aurora-layer,
+html[data-motion="off"] #app-dew-canvas,
+html[data-motion="off"] .route-progress-bar,
+html[data-motion="off"] .side-nav-indicator {
+  display: none !important;
+}
+html[data-motion="off"] .wb-overview > button,
+html[data-motion="off"] .settings-modal,
+html[data-motion="off"] .variation-dialog,
+html[data-motion="off"] .post-exam-dialog,
+html[data-motion="off"] .scope-settings,
+html[data-motion="off"] .wb-more-menu,
+html[data-motion="off"] .presenter-note-drawer,
+html[data-motion="off"] .presenter-card,
+html[data-motion="off"] .presenter-reveal,
+html[data-motion="off"] .presenter-analysis-step,
+html[data-motion="off"] .presenter-laser-dot::after,
+html[data-motion="off"] .undo-toast,
+html[data-motion="off"] .dew-badge-pop {
+  animation: none !important;
+  transition: none !important;
+}
+html[data-motion="off"] .wb-overview > button::after,
+html[data-motion="off"] .model-profile-card::after,
+html[data-motion="off"] .question-card::after {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dew-aurora-layer,
+  #app-dew-canvas,
+  .route-progress-bar {
+    display: none !important;
+  }
+  .wb-overview > button,
+  .settings-modal,
+  .variation-dialog,
+  .post-exam-dialog,
+  .scope-settings,
+  .wb-more-menu,
+  .presenter-note-drawer,
+  .presenter-card,
+  .presenter-reveal,
+  .presenter-analysis-step,
+  .presenter-laser-dot::after,
+  .undo-toast,
+  .dew-badge-pop {
+    animation: none !important;
+  }
+}
