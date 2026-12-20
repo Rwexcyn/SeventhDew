@@ -1,5 +1,6 @@
 (() => {
   const DATA = window.JIANTI_DEMO_DATA;
+  const FX = window.SeventhDewEffects;
   const state = {
     view: "bank",
     theme: "light",
@@ -75,11 +76,56 @@
     }[diff] || "diff-mid";
   }
 
-  function setTheme(theme) {
+  function applyThemeClasses(theme) {
     state.theme = theme;
     if (theme === "light") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", theme);
     $$(".theme-btn").forEach((b) => b.classList.toggle("active", b.dataset.theme === theme));
+    FX?.setTheme(theme);
+  }
+
+  function setTheme(theme, triggerEvent) {
+    if (
+      theme === state.theme ||
+      !FX?.isEnabled() ||
+      typeof document.startViewTransition !== "function" ||
+      !triggerEvent
+    ) {
+      applyThemeClasses(theme);
+      return;
+    }
+    const x = triggerEvent.clientX ?? window.innerWidth / 2;
+    const y = triggerEvent.clientY ?? window.innerHeight / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    );
+    const transition = document.startViewTransition(() => {
+      applyThemeClasses(theme);
+    });
+    transition.ready.then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${endRadius.toFixed(1)}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: 520,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          pseudoElement: "::view-transition-new(root)",
+        }
+      );
+    }).catch(() => {});
+  }
+
+  function updateFxButton() {
+    const btn = $("#btn-toggle-fx");
+    if (!btn || !FX) return;
+    const on = FX.isEnabled();
+    btn.textContent = on ? "✨ 动效开" : "✨ 动效关";
+    btn.classList.toggle("is-off", !on);
   }
 
   function updateNavCounts() {
@@ -89,7 +135,8 @@
     $("#nav-count-builder").textContent = state.basket.size;
   }
 
-  function render() {
+  function render(options = { animate: true }) {
+    const animate = options.animate !== false;
     updateNavCounts();
     $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === state.view));
     const main = $("#main-view");
@@ -97,6 +144,19 @@
     else if (state.view === "bank") main.innerHTML = renderBank();
     else if (state.view === "papers") main.innerHTML = renderPapers();
     else if (state.view === "builder") main.innerHTML = renderBuilder();
+
+    main.classList.remove("view-enter");
+    if (animate && (!FX || FX.isEnabled())) {
+      const staggerNodes = main.querySelectorAll(".q-card, .kpi-card, .data-table tbody tr.main-row");
+      staggerNodes.forEach((el, idx) => {
+        el.style.setProperty("--stagger-i", String(Math.min(idx, 8)));
+      });
+      void main.offsetWidth;
+      main.classList.add("view-enter");
+      FX?.animateNumbers(main);
+    }
+
+    FX?.attachCardSpotlights(main);
     bindViewEvents();
     typesetMath(main);
   }
@@ -202,17 +262,17 @@
       <div class="kpi-grid">
         <div class="kpi-card blue muted">
           <div class="kpi-label">处理中</div>
-          <div class="kpi-num-row"><span class="kpi-num">0</span><span class="kpi-unit">套试卷</span></div>
+          <div class="kpi-num-row"><span class="kpi-num" data-target="0">0</span><span class="kpi-unit">套试卷</span></div>
           <div class="kpi-desc">队列空闲 · 0 页待识别</div>
         </div>
         <div class="kpi-card amber">
           <div class="kpi-label">待审核</div>
-          <div class="kpi-num-row"><span class="kpi-num">${reviewingCount}</span><span class="kpi-unit">套试卷</span></div>
+          <div class="kpi-num-row"><span class="kpi-num" data-target="${reviewingCount}">${reviewingCount}</span><span class="kpi-unit">套试卷</span></div>
           <div class="kpi-desc">按套进入审核 · 支持差 ≤3 题收尾</div>
         </div>
         <div class="kpi-card mint">
           <div class="kpi-label">已入库</div>
-          <div class="kpi-num-row"><span class="kpi-num">${approvedCount}</span><span class="kpi-unit">套试卷</span></div>
+          <div class="kpi-num-row"><span class="kpi-num" data-target="${approvedCount}">${approvedCount}</span><span class="kpi-unit">套试卷</span></div>
           <div class="kpi-desc">套内题目已全部对齐入库</div>
         </div>
       </div>
@@ -627,7 +687,7 @@
     $("#var-modal").classList.add("open");
   }
 
-  function renderPresentation() {
+  function renderPresentation(dir) {
     const q = state.questions[state.presentIndex];
     if (!q) return;
     const overlay = $("#present-overlay");
@@ -635,6 +695,7 @@
     $("#present-progress").textContent = `第 ${state.presentIndex + 1} / ${state.questions.length} 题 · ${q.type} · ${q.difficulty} · #${q.knowledge}`;
     const body = $("#present-body");
     body.style.fontSize = `${state.presentFontSize}px`;
+    body.classList.remove("present-slide-next", "present-slide-prev");
     body.innerHTML = `
       <div class="present-stem">${renderRich(q.stem)}</div>
       ${q.hasFigure ? `<div style="margin:20px 0;">${DATA.pyramidSvg}</div>` : ""}
@@ -654,6 +715,10 @@
           : ""
       }
     `;
+    if (dir === "next" || dir === "prev") {
+      void body.offsetWidth;
+      body.classList.add(dir === "next" ? "present-slide-next" : "present-slide-prev");
+    }
     $("#btn-present-sol").textContent = state.presentShowSol ? "隐藏解析" : "显示答案解析";
     $("#btn-present-theme").textContent = state.presentDark ? "☀ 切回浅蓝白板" : "🌙 黑板护眼模式";
     typesetMath(body);
@@ -701,6 +766,12 @@
           });
           state.expandedSets.add("set-demo-new");
         }
+        const simRect = $("#sim-box")?.getBoundingClientRect();
+        FX?.triggerBurst(
+          simRect ? simRect.left + simRect.width / 2 : window.innerWidth / 2,
+          simRect ? simRect.top + simRect.height / 2 : window.innerHeight * 0.3,
+          30
+        );
         showToast("🎉 模拟套卷 19/19 题无损对齐完成，已全部入库！");
         render();
       }
@@ -726,8 +797,12 @@
     );
     $("#set-search")?.addEventListener("input", (e) => {
       state.setSearch = e.target.value;
-      render();
-      $("#set-search")?.focus();
+      render({ animate: false });
+      const inp = $("#set-search");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
     });
     $("#btn-sim-import")?.addEventListener("click", runImportSimulation);
     $("#btn-go-builder")?.addEventListener("click", () => {
@@ -763,7 +838,7 @@
     );
     $("#q-search")?.addEventListener("input", (e) => {
       state.qSearch = e.target.value;
-      render();
+      render({ animate: false });
       const inp = $("#q-search");
       if (inp) {
         inp.focus();
@@ -791,14 +866,17 @@
     $$("[data-toggle-basket]").forEach((btn) =>
       btn.addEventListener("click", () => {
         const id = btn.dataset.toggleBasket;
-        if (state.basket.has(id)) {
+        const fromRect = btn.getBoundingClientRect();
+        const adding = !state.basket.has(id);
+        if (!adding) {
           state.basket.delete(id);
           showToast("已从选题篮移出");
         } else {
           state.basket.add(id);
           showToast("已加入选题篮，可去「智能组卷」查看 A4 预览");
         }
-        render();
+        render({ animate: false });
+        if (adding) FX?.flyToTarget(fromRect, $("#nav-count-builder"));
       })
     );
     $$("[data-edit-q]").forEach((btn) => btn.addEventListener("click", () => openEditModal(btn.dataset.editQ)));
@@ -871,7 +949,40 @@
       render();
     })
   );
-  $$(".theme-btn").forEach((btn) => btn.addEventListener("click", () => setTheme(btn.dataset.theme)));
+  $$(".theme-btn").forEach((btn) => btn.addEventListener("click", (e) => setTheme(btn.dataset.theme, e)));
+
+  $("#btn-toggle-fx")?.addEventListener("click", () => {
+    if (!FX) return;
+    const next = !FX.isEnabled();
+    FX.setEnabled(next);
+    updateFxButton();
+    showToast(next ? "✨ SeventhDew 动态特效已开启" : "已关闭动态特效（极简省电模式）");
+  });
+
+  // SeventhDew 7-click brand logo & footer Easter egg
+  let brandClicks = 0;
+  let brandClickTimer = null;
+  function fireSeventhDew(el) {
+    const r = el?.getBoundingClientRect();
+    FX?.triggerSeventhDew(
+      r ? r.left + r.width / 2 : undefined,
+      r ? r.top + r.height / 2 : undefined
+    );
+    showToast("💧 第七滴露珠落下 · SeventhDew 专属微光已点亮 ✨");
+  }
+  $("#brand-logo")?.addEventListener("click", (e) => {
+    brandClicks += 1;
+    clearTimeout(brandClickTimer);
+    if (brandClicks >= 7) {
+      brandClicks = 0;
+      fireSeventhDew(e.currentTarget);
+    } else {
+      brandClickTimer = setTimeout(() => {
+        brandClicks = 0;
+      }, 3000);
+    }
+  });
+  $("#btn-seventh-dew")?.addEventListener("click", (e) => fireSeventhDew(e.currentTarget));
 
   // Modal close
   $$("[data-close-modal]").forEach((btn) =>
@@ -914,6 +1025,7 @@
       });
       state.expandedSolutions.add(newId);
       showToast("✨ 变式题已采用入库并置顶！");
+      FX?.triggerBurst(window.innerWidth * 0.5, window.innerHeight * 0.42, 28);
     }
     $("#var-modal").classList.remove("open");
     render();
@@ -944,6 +1056,7 @@
     $("#add-answer").value = "";
     $("#add-modal").classList.remove("open");
     showToast("✓ 已录单题并加入题库顶部！");
+    FX?.triggerBurst(window.innerWidth * 0.5, window.innerHeight * 0.42, 24);
     render();
   });
 
@@ -968,13 +1081,44 @@
   $("#btn-present-prev").addEventListener("click", () => {
     state.presentIndex = (state.presentIndex - 1 + state.questions.length) % state.questions.length;
     state.presentShowSol = false;
-    renderPresentation();
+    renderPresentation("prev");
   });
   $("#btn-present-next").addEventListener("click", () => {
     state.presentIndex = (state.presentIndex + 1) % state.questions.length;
     state.presentShowSol = false;
-    renderPresentation();
+    renderPresentation("next");
+  });
+  document.addEventListener("keydown", (e) => {
+    const overlay = $("#present-overlay");
+    if (!overlay || !overlay.classList.contains("open")) return;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      state.presentIndex = (state.presentIndex + 1) % state.questions.length;
+      state.presentShowSol = false;
+      renderPresentation("next");
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      state.presentIndex = (state.presentIndex - 1 + state.questions.length) % state.questions.length;
+      state.presentShowSol = false;
+      renderPresentation("prev");
+    } else if (e.key === " ") {
+      e.preventDefault();
+      state.presentShowSol = !state.presentShowSol;
+      renderPresentation();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      overlay.classList.remove("open");
+    }
   });
 
+  // Close modal when clicking backdrop
+  $$(".modal-backdrop").forEach((backdrop) =>
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) backdrop.classList.remove("open");
+    })
+  );
+
+  updateFxButton();
+  FX?.setTheme(state.theme);
   render();
 })();
