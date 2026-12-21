@@ -1,6 +1,6 @@
 (() => {
   const DATA = window.JIANTI_DEMO_DATA;
-  const FX = window.SeventhDewEffects;
+  const FX = window.DemoEffects;
   const state = {
     view: "bank",
     theme: "light",
@@ -956,33 +956,32 @@
     const next = !FX.isEnabled();
     FX.setEnabled(next);
     updateFxButton();
-    showToast(next ? "✨ SeventhDew 动态特效已开启" : "已关闭动态特效（极简省电模式）");
+    showToast(next ? "✨ 动态特效已开启" : "已关闭动态特效（极简省电模式）");
   });
 
-  // SeventhDew 7-click brand logo & footer Easter egg
+  // Hidden 7-click brand logo sparkle effect
   let brandClicks = 0;
   let brandClickTimer = null;
-  function fireSeventhDew(el) {
+  function fireSparkleCurve(el) {
     const r = el?.getBoundingClientRect();
-    FX?.triggerSeventhDew(
+    FX?.triggerSparkleCurve(
       r ? r.left + r.width / 2 : undefined,
       r ? r.top + r.height / 2 : undefined
     );
-    showToast("💧 第七滴露珠落下 · SeventhDew 专属微光已点亮 ✨");
+    showToast("✨ 微光特效已点亮");
   }
   $("#brand-logo")?.addEventListener("click", (e) => {
     brandClicks += 1;
     clearTimeout(brandClickTimer);
     if (brandClicks >= 7) {
       brandClicks = 0;
-      fireSeventhDew(e.currentTarget);
+      fireSparkleCurve(e.currentTarget);
     } else {
       brandClickTimer = setTimeout(() => {
         brandClicks = 0;
       }, 3000);
     }
   });
-  $("#btn-seventh-dew")?.addEventListener("click", (e) => fireSeventhDew(e.currentTarget));
 
   // Modal close
   $$("[data-close-modal]").forEach((btn) =>

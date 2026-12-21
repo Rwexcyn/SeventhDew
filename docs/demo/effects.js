@@ -1,5 +1,5 @@
 (() => {
-  const STORAGE_KEY = "seventhdew_effects";
+  const STORAGE_KEY = "jianti_demo_effects";
   const MATH_SYMBOLS = ["∫", "∑", "π", "Δ", "∞", "θ", "√", "∂", "∈", "∀", "λ", "φ"];
 
   const PALETTES = {
@@ -212,7 +212,7 @@
     ensureLoop();
   }
 
-  function triggerSeventhDew(originX, originY) {
+  function triggerSparkleCurve(originX, originY) {
     if (!state.enabled || !ctx) return;
     const cx = state.width * 0.5;
     const cy = state.height * 0.48;
@@ -456,7 +456,7 @@
       }
     }
 
-    // 5. SeventhDew signature particle curve Easter egg
+    // 5. Signature particle curve effect
     if (state.easterParticles.length > 0) {
       const elapsed = now - state.easterStart;
       for (let i = state.easterParticles.length - 1; i >= 0; i--) {
@@ -709,13 +709,13 @@
   seedAmbient();
   ensureLoop();
 
-  window.SeventhDewEffects = {
+  window.DemoEffects = {
     setTheme,
     setEnabled,
     isEnabled,
     triggerRipple,
     triggerBurst,
-    triggerSeventhDew,
+    triggerSparkleCurve,
     flyToTarget,
     animateNumbers,
     attachCardSpotlights,
