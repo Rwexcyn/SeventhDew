@@ -35,6 +35,9 @@ if (process.env.JIANTI_DESKTOP_COMPAT === "1") {
 
 let mainWindow = null;
 let splash = null;
+let splashLoaded = false;
+let pendingSplashState = null;
+let splashBuilding = false;
 let supervisor = null;
 let quitting = false;
 let windowReady = false; // 主窗口是否已经建立（防止启动阶段的零窗口触发退出）
@@ -176,6 +179,7 @@ function startBackend() {
     const text = chunk.toString("utf8").trimEnd();
     log(text);
     remember(text);
+    parseSupervisorStage(text);
   });
   relay(supervisor.stdout);
   relay(supervisor.stderr);
@@ -292,35 +296,104 @@ async function ensureProjectRoot() {
   return chooseProjectRoot();
 }
 
-function splashPage() {
+function flushSplashState() {
+  if (!splash || splash.isDestroyed() || !splashLoaded || !pendingSplashState) return;
+  const payload = pendingSplashState;
+  pendingSplashState = null;
+  splash.webContents
+    .executeJavaScript(`window.__setSplashState && window.__setSplashState(${JSON.stringify(payload)})`)
+    .catch(() => {});
+}
+
+function updateSplash(patch) {
+  if (!patch || typeof patch !== "object") return;
+  pendingSplashState = { ...(pendingSplashState || {}), ...patch };
+  flushSplashState();
+}
+
+function parseSupervisorStage(text) {
+  if (/正在清理/.test(text)) {
+    updateSplash({ progress: 28, stage: "正在清理残留进程…", detail: "释放上次占用的本地服务端口" });
+    return;
+  }
+  if (/building production frontend/i.test(text)) {
+    splashBuilding = true;
+    updateSplash({ progress: 42, stage: "检测到更新，正在构建界面…", detail: "首次或更新后构建需十几秒，请稍候" });
+    return;
+  }
+  if (/检测到另一个构建正在进行/.test(text)) {
+    splashBuilding = true;
+    updateSplash({ progress: 50, stage: "正在等待前端构建完成…", detail: "完成后将自动进入工作台" });
+    return;
+  }
+  if (/using existing frontend build/i.test(text)) {
+    splashBuilding = false;
+    updateSplash({ progress: 52, stage: "正在唤醒本地引擎…", detail: "前端构建已就绪，正在并行拉起服务" });
+    return;
+  }
+  if (/already running|\[local\] ready/i.test(text)) {
+    splashBuilding = false;
+    updateSplash({ progress: 92, stage: "本地服务已就绪", detail: "正在渲染工作台界面…" });
+  }
+}
+
+function fallbackSplashUrl() {
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <style>
   html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
-    display:flex;align-items:center;justify-content:center;background:#f5f8fb;color:#22303c;-webkit-user-select:none}
+    display:flex;align-items:center;justify-content:center;background:#edf5fc;color:#17324d;-webkit-user-select:none}
   .box{text-align:center}
-  .dot{width:10px;height:10px;border-radius:50%;background:#2f7ea8;display:inline-block;margin-right:8px;animation:p 1.2s ease-in-out infinite}
-  @keyframes p{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
-  h1{font-size:17px;font-weight:600;margin:0 0 10px}
-  p{font-size:12.5px;color:#5d6f7d;margin:0}
+  h1{font-size:18px;font-weight:600;margin:0 0 8px}
+  p{font-size:12.5px;color:#58728c;margin:0}
 </style></head><body><div class="box">
-  <h1><span class="dot"></span>正在启动拣题</h1>
-  <p id="tip">第一次启动需要构建前端，可能等十几秒</p>
+  <h1>正在启动拣题</h1>
+  <p>正在准备本地工作台…</p>
 </div></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
 function createSplash() {
+  const compat = process.env.JIANTI_DESKTOP_COMPAT === "1";
+  splashLoaded = false;
+  pendingSplashState = null;
+  splashBuilding = false;
   splash = new BrowserWindow({
-    width: 380,
-    height: 200,
+    width: compat ? 500 : 548,
+    height: compat ? 308 : 356,
     resizable: false,
     frame: false,
-    show: true,
+    show: false,
     alwaysOnTop: true,
-    backgroundColor: "#f5f8fb",
-    webPreferences: { contextIsolation: true },
+    skipTaskbar: false,
+    transparent: !compat,
+    hasShadow: compat,
+    backgroundColor: compat ? "#edf5fc" : "#00000000",
+    webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
-  splash.loadURL(splashPage());
+  const splashRef = splash;
+  splashRef.once("ready-to-show", () => {
+    if (splashRef && !splashRef.isDestroyed()) splashRef.show();
+  });
+  splashRef.webContents.once("did-finish-load", () => {
+    if (splash !== splashRef) return;
+    splashLoaded = true;
+    flushSplashState();
+  });
+  splashRef.on("closed", () => {
+    if (splash === splashRef) {
+      splash = null;
+      splashLoaded = false;
+      pendingSplashState = null;
+    }
+  });
+  const splashFile = path.join(__dirname, "splash.html");
+  if (existsSync(splashFile)) {
+    splashRef.loadFile(splashFile, compat ? { query: { compat: "1" } } : undefined).catch(() => {
+      if (!splashRef.isDestroyed()) splashRef.loadURL(fallbackSplashUrl());
+    });
+  } else {
+    splashRef.loadURL(fallbackSplashUrl());
+  }
 }
 
 function createMainWindow() {
@@ -337,10 +410,20 @@ function createMainWindow() {
   mainWindow.once("ready-to-show", () => {
     windowReady = true;
     bootLog = [];
-    // 主窗口先就位再关启动画面，否则中间会出现「零窗口」瞬间
-    if (splash) { splash.destroy(); splash = null; }
+    // 主窗口先就位再淡出销毁启动画面，否则中间会出现「零窗口」瞬间
+    updateSplash({ progress: 100, stage: "已就绪，欢迎回来", detail: "正在展开工作台…", ready: true });
     mainWindow.show();
     mainWindow.focus();
+    const closingSplash = splash;
+    splash = null;
+    splashLoaded = false;
+    pendingSplashState = null;
+    if (closingSplash && !closingSplash.isDestroyed()) {
+      try { closingSplash.setIgnoreMouseEvents(true); } catch {}
+      setTimeout(() => {
+        if (!closingSplash.isDestroyed()) closingSplash.destroy();
+      }, 220);
+    }
     log("main window shown");
   });
   mainWindow.loadURL(APP_URL);
@@ -395,13 +478,35 @@ function failureHint(output) {
 
 async function bootOnce() {
   if (!splash) createSplash();
+  updateSplash({ progress: 14, stage: "正在检查本地运行环境…", detail: "定位题库目录与运行服务" });
   const alreadyUp = await probeReady();
-  if (alreadyUp.ok) {
+  if (alreadyUp) {
     log("服务已在运行，跳过启动");
+    updateSplash({ progress: 90, stage: "服务已在运行", detail: "正在打开工作台窗口…" });
   } else {
+    updateSplash({ progress: 24, stage: "正在启动本地服务…", detail: "并行拉起题库 API、Web 与文档引擎" });
     startBackend();
   }
-  const ready = await waitReady(Date.now() + READY_TIMEOUT_MS);
+  const ready = await waitReady(Date.now() + READY_TIMEOUT_MS, (attempt) => {
+    const smoothProgress = Math.min(88, 24 + 64 * (1 - Math.exp(-attempt / 16)));
+    const patch = { progress: smoothProgress };
+    if (!alreadyUp && !splashBuilding) {
+      if (attempt === 10) {
+        patch.stage = "正在启动题库数据库与 API…";
+        patch.detail = "并行初始化本地 SQLite 与接口服务";
+      } else if (attempt === 25) {
+        patch.stage = "正在加载文档解析与工作台…";
+        patch.detail = "就绪后将自动展开主界面";
+      } else if (attempt === 55) {
+        patch.stage = "仍在准备本地服务，请稍候…";
+        patch.detail = "首次启动或系统繁忙时可能需要十几秒";
+      }
+    }
+    updateSplash(patch);
+  });
+  if (ready) {
+    updateSplash({ progress: 94, stage: "本地服务已就绪", detail: "正在渲染工作台界面…" });
+  }
   log("waitReady", { ready });
   return ready;
 }
@@ -437,7 +542,10 @@ async function boot() {
       return;
     }
 
-    if (splash) { splash.destroy(); splash = null; }
+    if (splash && !splash.isDestroyed()) { splash.destroy(); }
+    splash = null;
+    splashLoaded = false;
+    pendingSplashState = null;
     await stopBackend();
     const output = bootLog.slice(-12).join("\n");
     log("service not ready", { attempt, error: error?.message, output });

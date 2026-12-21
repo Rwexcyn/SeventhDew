@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拣题</title>
+<style>
+  :root {
+    --card-bg-1: rgba(248, 252, 255, 0.94);
+    --card-bg-2: rgba(235, 245, 254, 0.92);
+    --card-bg-3: rgba(224, 239, 252, 0.95);
+    --card-border: rgba(255, 255, 255, 0.88);
+    --card-outline: rgba(88, 163, 229, 0.22);
+    --card-shadow:
+      0 20px 44px -12px rgba(42, 108, 168, 0.24),
+      0 6px 16px -4px rgba(32, 74, 114, 0.12),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      inset 0 -1px 0 rgba(120, 178, 228, 0.18);
+    --aurora-1: rgba(125, 198, 252, 0.38);
+    --aurora-2: rgba(145, 214, 248, 0.26);
+    --aurora-3: rgba(249, 224, 160, 0.22);
+    --ink: #17324d;
+    --title-from: #153454;
+    --title-to: #2d73b0;
+    --muted: #58728c;
+    --subtle: #6e88a1;
+    --pill-bg: rgba(255, 255, 255, 0.62);
+    --pill-border: rgba(98, 164, 224, 0.24);
+    --pill-ink: #365a7b;
+    --track-bg: rgba(65, 130, 190, 0.14);
+    --progress-from: #6fb5ee;
+    --progress-mid: #4d9ce2;
+    --progress-to: #7cc4fa;
+    --dot-color: #3f93df;
+    --dot-ring: rgba(63, 147, 223, 0.26);
+    --halo: rgba(111, 181, 238, 0.32);
+    --ring-a: rgba(96, 172, 238, 0.85);
+    --ring-b: rgba(250, 224, 152, 0.72);
+    --orb-rgb: 112, 184, 244;
+    --glyph-rgb: 72, 136, 196;
+    --wire-rgb: 78, 148, 214;
+    --preview-bg: radial-gradient(circle at 20% 20%, #e7eef6 0%, #d9e3ee 100%);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --card-bg-1: rgba(12, 22, 38, 0.94);
+      --card-bg-2: rgba(18, 35, 59, 0.92);
+      --card-bg-3: rgba(12, 23, 41, 0.96);
+      --card-border: rgba(164, 212, 255, 0.22);
+      --card-outline: rgba(92, 168, 238, 0.26);
+      --card-shadow:
+        0 24px 52px -12px rgba(2, 8, 18, 0.72),
+        0 8px 20px -4px rgba(8, 34, 64, 0.48),
+        inset 0 1px 0 rgba(190, 226, 255, 0.24),
+        inset 0 -1px 0 rgba(70, 138, 206, 0.16);
+      --aurora-1: rgba(66, 156, 238, 0.24);
+      --aurora-2: rgba(56, 194, 218, 0.18);
+      --aurora-3: rgba(226, 186, 108, 0.12);
+      --ink: #eef6ff;
+      --title-from: #f4f9ff;
+      --title-to: #9ed1ff;
+      --muted: #92b1ce;
+      --subtle: #7e9dbb;
+      --pill-bg: rgba(132, 188, 240, 0.10);
+      --pill-border: rgba(140, 198, 250, 0.22);
+      --pill-ink: #b9d7f2;
+      --track-bg: rgba(154, 204, 250, 0.16);
+      --progress-from: #5caef2;
+      --progress-mid: #7bc7ff;
+      --progress-to: #52d1d9;
+      --dot-color: #7cc4ff;
+      --dot-ring: rgba(124, 196, 255, 0.28);
+      --halo: rgba(84, 168, 242, 0.30);
+      --ring-a: rgba(122, 198, 255, 0.85);
+      --ring-b: rgba(244, 208, 128, 0.62);
+      --orb-rgb: 118, 190, 252;
+      --glyph-rgb: 158, 208, 252;
+      --wire-rgb: 132, 198, 252;
+      --preview-bg: radial-gradient(circle at 20% 20%, #1a2230 0%, #0d121a 100%);
+    }
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Browser preview backdrop only (Electron splash window is 548x356) */
+  @media (min-width: 600px) {
+    body {
+      background: var(--preview-bg);
+    }
+  }
+
+  html.compat,
+  html.compat body {
+    background: #edf5fc;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    html.compat,
+    html.compat body {
+      background: #0d1a2c;
+    }
+  }
+
+  .splash-card {
+    position: relative;
+    width: 500px;
+    height: 308px;
+    border-radius: 26px;
+    overflow: hidden;
+    background: linear-gradient(148deg, var(--card-bg-1) 0%, var(--card-bg-2) 52%, var(--card-bg-3) 100%);
+    border: 1px solid var(--card-border);
+    outline: 1px solid var(--card-outline);
+    outline-offset: -1px;
+    box-shadow: var(--card-shadow);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 28px 34px 22px;
+    -webkit-app-region: drag;
+    animation: cardEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity, transform;
+  }
+
+  html.compat .splash-card {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    border: none;
+  }
+
+  .splash-card.is-leaving {
+    opacity: 0;
+    transform: translateY(-6px) scale(1.018);
+  }
+
+  @keyframes cardEnter {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  /* Ambient aurora glow layers */
+  .aurora {
+    position: absolute;
+    inset: -30%;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(ellipse 46% 40% at 24% 26%, var(--aurora-1) 0%, transparent 72%),
+      radial-gradient(ellipse 42% 38% at 78% 72%, var(--aurora-2) 0%, transparent 70%),
+      radial-gradient(ellipse 32% 30% at 80% 18%, var(--aurora-3) 0%, transparent 68%);
+    animation: auroraDrift 9s ease-in-out infinite alternate;
+  }
+
+  @keyframes auroraDrift {
+    0% { transform: translate3d(-2%, -1%, 0) scale(1); }
+    100% { transform: translate3d(2%, 2%, 0) scale(1.05); }
+  }
+
+  #bg-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  /* Subtle top glass highlight */
+  .glass-sheen {
+    position: absolute;
+    top: 0;
+    left: 24px;
+    right: 24px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.72), transparent);
+    opacity: 0.75;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .glass-sheen {
+      background: linear-gradient(90deg, transparent, rgba(180, 224, 255, 0.42), transparent);
+    }
+  }
+
+  .hero {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    margin-top: 2px;
+  }
+
+  .logo-stage {
+    position: relative;
+    width: 84px;
+    height: 84px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 12px;
+    animation: logoPop 0.55s cubic-bezier(0.2, 1.15, 0.35, 1) 0.04s both;
+  }
+
+  @keyframes logoPop {
+    from {
+      opacity: 0;
+      transform: scale(0.86);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  .logo-halo {
+    position: absolute;
+    inset: -6px;
+    border-radius: 28px;
+    background: radial-gradient(circle, var(--halo) 0%, transparent 70%);
+    filter: blur(8px);
+    animation: haloPulse 3.2s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  @keyframes haloPulse {
+    0%, 100% { opacity: 0.55; transform: scale(0.95); }
+    50% { opacity: 0.95; transform: scale(1.06); }
+  }
+
+  .logo-ring-wrap {
+    position: absolute;
+    inset: 2px;
+    border-radius: 22px;
+    padding: 1.5px;
+    overflow: hidden;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .logo-ring-spin {
+    position: absolute;
+    inset: -50%;
+    background: conic-gradient(from 0deg, transparent 0deg, var(--ring-a) 75deg, transparent 150deg, var(--ring-b) 240deg, transparent 310deg);
+    animation: spinSlow 4.8s linear infinite;
+  }
+
+  @keyframes spinSlow {
+    to { transform: rotate(360deg); }
+  }
+
+  .logo-svg {
+    position: relative;
+    width: 68px;
+    height: 68px;
+    filter: drop-shadow(0 8px 18px rgba(62, 138, 212, 0.28));
+  }
+
+  .star-twinkle {
+    transform-origin: 43px 22px;
+    animation: starTwinkle 2.6s ease-in-out infinite;
+  }
+
+  @keyframes starTwinkle {
+    0%, 100% { opacity: 0.9; transform: scale(0.94); }
+    50% { opacity: 1; transform: scale(1.12); }
+  }
+
+  .brand-title {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.18;
+    letter-spacing: 0.08em;
+    padding-left: 0.08em;
+    background: linear-gradient(120deg, var(--title-from) 10%, var(--title-to) 95%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .brand-subtitle {
+    margin: 5px 0 0;
+    font-size: 12.5px;
+    font-weight: 450;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+
+  .feature-pills {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .pill {
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1;
+    padding: 4.5px 9.5px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    border: 1px solid var(--pill-border);
+    color: var(--pill-ink);
+    letter-spacing: 0.03em;
+  }
+
+  /* Bottom boot progress region */
+  .boot-panel {
+    position: relative;
+    z-index: 3;
+    width: 100%;
+    padding-top: 6px;
+  }
+
+  .status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+
+  .stage-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .status-dot {
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--dot-color);
+    box-shadow: 0 0 0 0 var(--dot-ring);
+    animation: dotPulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes dotPulse {
+    0%, 100% { box-shadow: 0 0 0 0 var(--dot-ring); opacity: 0.9; }
+    50% { box-shadow: 0 0 0 5px transparent; opacity: 1; }
+  }
+
+  #stage-text {
+    font-size: 12.5px;
+    font-weight: 550;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: opacity 0.2s ease;
+  }
+
+  #progress-meta {
+    flex: 0 0 auto;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+  }
+
+  .progress-track {
+    position: relative;
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--track-bg);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    position: relative;
+    height: 100%;
+    width: 12%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--progress-from), var(--progress-mid), var(--progress-to));
+    transition: width 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+    overflow: hidden;
+  }
+
+  .progress-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.62) 50%, transparent 100%);
+    transform: translateX(-100%);
+    animation: barShimmer 1.55s ease-in-out infinite;
+  }
+
+  @keyframes barShimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(180%); }
+  }
+
+  .detail-row {
+    margin-top: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--subtle);
+    min-height: 15px;
+  }
+
+  #detail-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: opacity 0.2s ease;
+  }
+
+  .text-swap {
+    opacity: 0.15;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .aurora,
+    .logo-halo,
+    .logo-ring-spin,
+    .star-twinkle,
+    .status-dot,
+    .progress-fill::after,
+    .splash-card,
+    .logo-stage {
+      animation: none !important;
+    }
+    .progress-fill {
+      transition: none;
+    }
+  }
+</style>
+<script>
+  if (new URLSearchParams(location.search).get("compat") === "1") {
+    document.documentElement.classList.add("compat");
+  }
+</script>
+</head>
+<body>
+  <main class="splash-card" id="splash-card" role="status" aria-live="polite">
+    <div class="aurora" aria-hidden="true"></div>
+    <canvas id="bg-canvas" aria-hidden="true"></canvas>
+    <div class="glass-sheen" aria-hidden="true"></div>
+
+    <section class="hero">
+      <div class="logo-stage">
+        <div class="logo-halo"></div>
+        <div class="logo-ring-wrap"><div class="logo-ring-spin"></div></div>
+        <svg class="logo-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="jt-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#8cc8f5"/>
+              <stop offset="100%" stop-color="#58a3e5"/>
+            </linearGradient>
+            <linearGradient id="jt-star" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#fae4a8"/>
+              <stop offset="100%" stop-color="#dba445"/>
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#jt-bg)"/>
+          <rect x="14" y="15" width="31" height="36" rx="4.5" fill="#f1f6fb" opacity="0.95" transform="rotate(-8 29 33)"/>
+          <rect x="18" y="13" width="32" height="38" rx="4.5" fill="#fcfaf5" transform="rotate(5 34 32)"/>
+          <g transform="rotate(5 34 32)">
+            <path d="M25.5 31 L30.5 21 L35.5 31 Z" fill="none" stroke="#6aa9e0" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M30 33 A8 8 0 0 1 38 25" fill="none" stroke="#6aa9e0" stroke-width="2" stroke-linecap="round"/>
+            <line x1="23.5" y1="38" x2="42.5" y2="38" stroke="#a6c4df" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="23.5" y1="43" x2="36.5" y2="43" stroke="#a6c4df" stroke-width="2.4" stroke-linecap="round"/>
+            <path class="star-twinkle" d="M43 17.5 L44.4 20.6 L47.5 22 L44.4 23.4 L43 26.5 L41.6 23.4 L38.5 22 L41.6 20.6 Z" fill="url(#jt-star)"/>
+          </g>
+        </svg>
+      </div>
+      <h1 class="brand-title">拣题</h1>
+      <p class="brand-subtitle">本地优先的教师智能题库工作台</p>
+      <div class="feature-pills" aria-hidden="true">
+        <span class="pill">智能识题</span>
+        <span class="pill">动态画板</span>
+        <span class="pill">本地隐私</span>
+      </div>
+    </section>
+
+    <section class="boot-panel">
+      <div class="status-row">
+        <div class="stage-wrap">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="stage-text">正在准备本地工作台…</span>
+        </div>
+        <span id="progress-meta">12% · 0.0s</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="detail-row">
+        <span id="detail-text">正在检查运行环境与服务状态</span>
+      </div>
+    </section>
+  </main>
+
+<script>
+(() => {
+  const card = document.getElementById("splash-card");
+  const stageEl = document.getElementById("stage-text");
+  const detailEl = document.getElementById("detail-text");
+  const metaEl = document.getElementById("progress-meta");
+  const fillEl = document.getElementById("progress-fill");
+  const canvas = document.getElementById("bg-canvas");
+  const ctx = canvas.getContext("2d");
+
+  const startMs = performance.now();
+  let currentProgress = 12;
+  let lastStage = stageEl.textContent;
+  let lastDetail = detailEl.textContent;
+  let rafId = 0;
+
+  function formatMeta() {
+    const elapsed = Math.max(0, (performance.now() - startMs) / 1000).toFixed(1);
+    metaEl.textContent = `${Math.round(currentProgress)}% · ${elapsed}s`;
+  }
+
+  function swapText(el, text) {
+    el.classList.add("text-swap");
+    window.setTimeout(() => {
+      el.textContent = text;
+      el.classList.remove("text-swap");
+    }, 90);
+  }
+
+  window.__setSplashState = function (patch) {
+    if (!patch || typeof patch !== "object") return;
+    if (patch.reset === true) {
+      currentProgress = 0;
+    }
+    if (typeof patch.progress === "number" && Number.isFinite(patch.progress)) {
+      const clamped = Math.max(0, Math.min(100, patch.progress));
+      currentProgress = patch.reset === true ? clamped : Math.max(currentProgress, clamped);
+      fillEl.style.width = `${currentProgress}%`;
+    }
+    if (typeof patch.stage === "string" && patch.stage && patch.stage !== lastStage) {
+      lastStage = patch.stage;
+      swapText(stageEl, patch.stage);
+    }
+    if (typeof patch.detail === "string" && patch.detail && patch.detail !== lastDetail) {
+      lastDetail = patch.detail;
+      swapText(detailEl, patch.detail);
+    }
+    formatMeta();
+    if (patch.ready === true) {
+      card.classList.add("is-leaving");
+    }
+  };
+
+  const elapsedTimer = window.setInterval(formatMeta, 500);
+
+  // ---------- Lightweight ambient canvas ----------
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+  let width = 500;
+  let height = 308;
+
+  function readVar(name, fallback) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  }
+
+  function resizeCanvas() {
+    const rect = card.getBoundingClientRect();
+    width = Math.max(1, Math.round(rect.width));
+    height = Math.max(1, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  const ORB_COUNT = 12;
+  const orbs = Array.from({ length: ORB_COUNT }, (_, i) => ({
+    x: ((i * 83 + 37) % 100) / 100,
+    y: ((i * 61 + 19) % 100) / 100,
+    r: 10 + (i % 5) * 6.5,
+    vx: ((i % 2 === 0 ? 1 : -1) * (0.008 + (i % 4) * 0.003)),
+    vy: ((i % 3 === 0 ? -1 : 1) * (0.006 + (i % 3) * 0.003)),
+    phase: i * 0.72,
+    alpha: 0.09 + (i % 4) * 0.032,
+  }));
+
+  const SYMBOLS = ["∫", "∑", "π", "∂", "∞", "Δ", "√", "θ", "λ", "∀"];
+  const glyphs = SYMBOLS.map((char, i) => ({
+    char,
+    x: 0.07 + ((i * 0.094 + (i % 2) * 0.025) % 0.88),
+    y: 0.14 + ((i * 0.27) % 0.78),
+    size: 13 + (i % 3) * 3.5,
+    speed: 0.018 + (i % 4) * 0.005,
+    phase: i * 1.15,
+    baseAlpha: 0.075 + (i % 3) * 0.028,
+  }));
+
+  const octaVertices = [
+    [0, 1, 0],
+    [0, -1, 0],
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ];
+  const octaEdges = [
+    [0, 2], [0, 3], [0, 4], [0, 5],
+    [1, 2], [1, 3], [1, 4], [1, 5],
+    [2, 4], [4, 3], [3, 5], [5, 2],
+  ];
+
+  function drawFrame(timeSec) {
+    ctx.clearRect(0, 0, width, height);
+    const orbRgb = readVar("--orb-rgb", "112, 184, 244");
+    const glyphRgb = readVar("--glyph-rgb", "72, 136, 196");
+    const wireRgb = readVar("--wire-rgb", "78, 148, 214");
+    const isDark = darkQuery.matches;
+
+    // 1. Translucent refractive bokeh orbs with crescent highlight
+    for (const orb of orbs) {
+      const ox = ((orb.x + orb.vx * timeSec) % 1.2 + 1.2) % 1.2 - 0.1;
+      const oy = ((orb.y + orb.vy * timeSec) % 1.2 + 1.2) % 1.2 - 0.1;
+      const cx = ox * width;
+      const cy = oy * height + Math.sin(timeSec * 0.7 + orb.phase) * 5;
+      const alpha = orb.alpha * (isDark ? 1.12 : 1);
+
+      const grad = ctx.createRadialGradient(
+        cx - orb.r * 0.3,
+        cy - orb.r * 0.3,
+        orb.r * 0.08,
+        cx,
+        cy,
+        orb.r
+      );
+      grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.45, alpha * 2.1)})`);
+      grad.addColorStop(0.55, `rgba(${orbRgb}, ${alpha})`);
+      grad.addColorStop(1, `rgba(${orbRgb}, 0)`);
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, orb.r, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Delicate crescent rim highlight
+      ctx.beginPath();
+      ctx.arc(cx, cy, orb.r * 0.84, Math.PI * 1.12, Math.PI * 1.66);
+      ctx.strokeStyle = isDark
+        ? `rgba(218, 240, 255, ${alpha * 1.2})`
+        : `rgba(255, 255, 255, ${alpha * 2.6})`;
+      ctx.lineWidth = 1.1;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+
+    // 2. Drifting math glyphs
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const g of glyphs) {
+      const progress = (g.y - timeSec * g.speed) % 1;
+      const ny = progress < 0 ? progress + 1 : progress;
+      const fade = Math.sin(ny * Math.PI);
+      const gx = g.x * width + Math.sin(timeSec * 0.65 + g.phase) * 6;
+      const gy = ny * height;
+      ctx.font = `500 ${g.size}px "STIX Two Math", "Cambria Math", "Times New Roman", serif`;
+      ctx.fillStyle = `rgba(${glyphRgb}, ${(g.baseAlpha * fade * (isDark ? 1.25 : 1)).toFixed(3)})`;
+      ctx.fillText(g.char, gx, gy);
+    }
+
+    // 3. Subtle 3D rotating wireframe octahedron in upper-right corner
+    const ox = width - 66;
+    const oy = 62;
+    const radius = 31;
+    const rotY = timeSec * 0.42;
+    const rotX = 0.52 + Math.sin(timeSec * 0.3) * 0.14;
+    const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+    const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+
+    const projected = octaVertices.map(([x, y, z]) => {
+      const x1 = x * cosY - z * sinY;
+      const z1 = x * sinY + z * cosY;
+      const y2 = y * cosX - z1 * sinX;
+      const z2 = y * sinX + z1 * cosX;
+      const p = 3.2 / (3.2 - z2 * 0.72);
+      return [ox + x1 * radius * p, oy + y2 * radius * p, z2];
+    });
+
+    ctx.lineCap = "round";
+    for (const [a, b] of octaEdges) {
+      const pa = projected[a];
+      const pb = projected[b];
+      const depth = (pa[2] + pb[2]) * 0.5;
+      const front = Math.max(0.28, Math.min(1, (depth + 1) * 0.5));
+      ctx.beginPath();
+      ctx.moveTo(pa[0], pa[1]);
+      ctx.lineTo(pb[0], pb[1]);
+      ctx.strokeStyle = `rgba(${wireRgb}, ${((isDark ? 0.24 : 0.19) * front).toFixed(3)})`;
+      ctx.lineWidth = front > 0.6 ? 1.15 : 0.75;
+      ctx.stroke();
+    }
+
+    for (const p of projected) {
+      const front = Math.max(0.3, Math.min(1, (p[2] + 1) * 0.5));
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], front > 0.6 ? 1.8 : 1.2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${wireRgb}, ${((isDark ? 0.36 : 0.28) * front).toFixed(3)})`;
+      ctx.fill();
+    }
+  }
+
+  resizeCanvas();
+  window.addEventListener("resize", () => {
+    resizeCanvas();
+    if (reducedMotion) drawFrame(0.8);
+  });
+
+  if (darkQuery.addEventListener) {
+    darkQuery.addEventListener("change", () => {
+      if (reducedMotion) drawFrame(0.8);
+    });
+  }
+
+  if (reducedMotion) {
+    drawFrame(0.8);
+  } else {
+    const loop = (now) => {
+      drawFrame((now - startMs) / 1000);
+      rafId = window.requestAnimationFrame(loop);
+    };
+    rafId = window.requestAnimationFrame(loop);
+  }
+
+  window.addEventListener("beforeunload", () => {
+    window.clearInterval(elapsedTimer);
+    if (rafId) window.cancelAnimationFrame(rafId);
+  });
+})();
+</script>
+</body>
+</html>

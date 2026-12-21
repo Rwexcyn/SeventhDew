@@ -6,6 +6,7 @@ directories:
   buildResources: build
 files:
   - main.js
+  - splash.html
   - package.json
 mac:
   category: public.app-category.education
