@@ -1,6 +1,7 @@
 (() => {
   const DATA = window.JIANTI_DEMO_DATA;
   const FX = window.DemoEffects;
+  const FEATURES = window.DemoFeatures;
   const state = {
     view: "bank",
     theme: "light",
@@ -24,8 +25,29 @@
     presentShowSol: false,
     presentFontSize: 22,
     presentDark: false,
+    presentList: null,
     editingId: null,
     variationTargetId: null,
+    starMapSelected: "函数与导数",
+    starMapFilter: "all",
+    mathLabModule: "function",
+    factoryTopicId: "deriv",
+    factoryPreviewTab: "teacher",
+    factoryPptDark: false,
+    factorySlideIdx: 0,
+    backups: [
+      {
+        id: "snap-init",
+        note: "演示题库初始快照",
+        target: "local",
+        createdAt: "刚刚",
+        hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        verified: true,
+        questions: structuredClone(DATA.questions),
+        paperSets: structuredClone(DATA.paperSets),
+        basket: ["q2", "q5", "q9", "q10"],
+      },
+    ],
   };
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -133,21 +155,55 @@
     $("#nav-count-bank").textContent = state.questions.length;
     $("#nav-count-papers").textContent = state.paperSets.length + state.savedPapers.length;
     $("#nav-count-builder").textContent = state.basket.size;
+    const bk = $("#nav-count-backups");
+    if (bk) bk.textContent = state.backups.length;
+  }
+
+  function activePresentList() {
+    return Array.isArray(state.presentList) && state.presentList.length ? state.presentList : state.questions;
+  }
+
+  function openPresentationForQuestions(list, startIndex = 0) {
+    state.presentList = list && list.length ? list : null;
+    state.presentIndex = Math.max(0, startIndex);
+    state.presentShowSol = false;
+    $("#present-overlay").classList.add("open");
+    renderPresentation();
+  }
+
+  function getFeatureCtx() {
+    return {
+      state,
+      esc,
+      renderRich,
+      typesetMath,
+      showToast,
+      render,
+      setTheme,
+      openPresentationForQuestions,
+      FX,
+    };
   }
 
   function render(options = { animate: true }) {
     const animate = options.animate !== false;
+    FEATURES?.cleanupActiveView();
     updateNavCounts();
     $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === state.view));
     const main = $("#main-view");
+    const fCtx = getFeatureCtx();
     if (state.view === "workbench") main.innerHTML = renderWorkbench();
     else if (state.view === "bank") main.innerHTML = renderBank();
+    else if (state.view === "starmap" && FEATURES) main.innerHTML = FEATURES.renderStarMap(fCtx);
+    else if (state.view === "factory" && FEATURES) main.innerHTML = FEATURES.renderFactory(fCtx);
+    else if (state.view === "mathlab" && FEATURES) main.innerHTML = FEATURES.renderMathLab(fCtx);
     else if (state.view === "papers") main.innerHTML = renderPapers();
     else if (state.view === "builder") main.innerHTML = renderBuilder();
+    else if (state.view === "backups" && FEATURES) main.innerHTML = FEATURES.renderBackups(fCtx);
 
     main.classList.remove("view-enter");
     if (animate && (!FX || FX.isEnabled())) {
-      const staggerNodes = main.querySelectorAll(".q-card, .kpi-card, .data-table tbody tr.main-row");
+      const staggerNodes = main.querySelectorAll(".q-card, .kpi-card, .data-table tbody tr.main-row, .tf-topic-card, .bk-stat-card");
       staggerNodes.forEach((el, idx) => {
         el.style.setProperty("--stagger-i", String(Math.min(idx, 8)));
       });
@@ -157,7 +213,11 @@
     }
 
     FX?.attachCardSpotlights(main);
-    bindViewEvents();
+    if (state.view === "starmap" && FEATURES) FEATURES.mountStarMap(fCtx);
+    else if (state.view === "factory" && FEATURES) FEATURES.mountFactory(fCtx);
+    else if (state.view === "mathlab" && FEATURES) FEATURES.mountMathLab(fCtx);
+    else if (state.view === "backups" && FEATURES) FEATURES.mountBackups(fCtx);
+    else bindViewEvents();
     typesetMath(main);
   }
 
@@ -688,11 +748,12 @@
   }
 
   function renderPresentation(dir) {
-    const q = state.questions[state.presentIndex];
+    const list = activePresentList();
+    const q = list[state.presentIndex];
     if (!q) return;
     const overlay = $("#present-overlay");
     overlay.classList.toggle("board-dark", state.presentDark);
-    $("#present-progress").textContent = `第 ${state.presentIndex + 1} / ${state.questions.length} 题 · ${q.type} · ${q.difficulty} · #${q.knowledge}`;
+    $("#present-progress").textContent = `第 ${state.presentIndex + 1} / ${list.length} 题 · ${q.type} · ${q.difficulty} · #${q.knowledge}`;
     const body = $("#present-body");
     body.style.fontSize = `${state.presentFontSize}px`;
     body.classList.remove("present-slide-next", "present-slide-prev");
@@ -884,10 +945,7 @@
     $$("[data-present-q]").forEach((btn) =>
       btn.addEventListener("click", () => {
         const idx = state.questions.findIndex((q) => q.id === btn.dataset.presentQ);
-        state.presentIndex = Math.max(0, idx);
-        state.presentShowSol = false;
-        $("#present-overlay").classList.add("open");
-        renderPresentation();
+        openPresentationForQuestions(null, Math.max(0, idx));
       })
     );
     $("#btn-open-basket")?.addEventListener("click", () => {
@@ -1060,7 +1118,19 @@
   });
 
   // Presentation bindings
-  $("#btn-present-close").addEventListener("click", () => $("#present-overlay").classList.remove("open"));
+  $("#btn-present-close").addEventListener("click", () => {
+    state.presentList = null;
+    $("#present-overlay").classList.remove("open");
+  });
+  $("#btn-present-mathlab")?.addEventListener("click", () => {
+    const list = activePresentList();
+    const q = list[state.presentIndex];
+    state.mathLabModule = FEATURES?.inferMathLabFromQuestion(q) || "function";
+    state.presentList = null;
+    $("#present-overlay").classList.remove("open");
+    state.view = "mathlab";
+    render();
+  });
   $("#btn-present-sol").addEventListener("click", () => {
     state.presentShowSol = !state.presentShowSol;
     renderPresentation();
@@ -1078,26 +1148,29 @@
     renderPresentation();
   });
   $("#btn-present-prev").addEventListener("click", () => {
-    state.presentIndex = (state.presentIndex - 1 + state.questions.length) % state.questions.length;
+    const len = activePresentList().length;
+    state.presentIndex = (state.presentIndex - 1 + len) % len;
     state.presentShowSol = false;
     renderPresentation("prev");
   });
   $("#btn-present-next").addEventListener("click", () => {
-    state.presentIndex = (state.presentIndex + 1) % state.questions.length;
+    const len = activePresentList().length;
+    state.presentIndex = (state.presentIndex + 1) % len;
     state.presentShowSol = false;
     renderPresentation("next");
   });
   document.addEventListener("keydown", (e) => {
     const overlay = $("#present-overlay");
     if (!overlay || !overlay.classList.contains("open")) return;
+    const len = activePresentList().length;
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      state.presentIndex = (state.presentIndex + 1) % state.questions.length;
+      state.presentIndex = (state.presentIndex + 1) % len;
       state.presentShowSol = false;
       renderPresentation("next");
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      state.presentIndex = (state.presentIndex - 1 + state.questions.length) % state.questions.length;
+      state.presentIndex = (state.presentIndex - 1 + len) % len;
       state.presentShowSol = false;
       renderPresentation("prev");
     } else if (e.key === " ") {
@@ -1106,6 +1179,7 @@
       renderPresentation();
     } else if (e.key === "Escape") {
       e.preventDefault();
+      state.presentList = null;
       overlay.classList.remove("open");
     }
   });
@@ -1116,6 +1190,17 @@
       if (e.target === backdrop) backdrop.classList.remove("open");
     })
   );
+
+  // Initialize command palette, laser pointer, and seed initial snapshot SHA-256
+  FEATURES?.initCommandPalette(getFeatureCtx());
+  FEATURES?.initPresenterLaser();
+  if (FEATURES?.computeSha256 && state.backups[0]) {
+    FEATURES.computeSha256(JSON.stringify({
+      questions: state.backups[0].questions,
+      paperSets: state.backups[0].paperSets,
+      basket: state.backups[0].basket,
+    })).then((h) => { state.backups[0].hash = h; });
+  }
 
   updateFxButton();
   FX?.setTheme(state.theme);
