@@ -78,25 +78,30 @@ function hydrateWrongRows(rows: RawWrongRow[]): WrongQuestion[] {
 
 export async function getSelfMarkedQuestions(
   ownerId: string,
-  options: { scope?: EducationScope; group?: string; limit?: number } = {},
+  options: { scope?: EducationScope; group?: string; tag?: string; limit?: number } = {},
 ): Promise<WrongQuestion[]> {
   await ensureDatabase();
   const sqlite = getSqlite();
   const filter = documentScopeSql(options.scope);
   const limit = Math.max(1, Math.min(500, Math.floor(options.limit ?? 200)));
   const group = options.group?.trim();
+  const tag = options.tag?.trim();
   const groupSql = group === "__ungrouped__"
     ? " AND TRIM(COALESCE(q.wrong_group, '')) = ''"
     : group
       ? " AND COALESCE(q.wrong_group, '') = ?"
       : "";
-  const params = group && group !== "__ungrouped__"
-    ? [ownerId, ...filter.params, group, limit]
-    : [ownerId, ...filter.params, limit];
+  const tagSql = tag
+    ? " AND EXISTS (SELECT 1 FROM question_tags qt JOIN tags t ON t.id = qt.tag_id WHERE qt.question_id = q.id AND t.name = ?)"
+    : "";
+  const params: unknown[] = [ownerId, ...filter.params];
+  if (group && group !== "__ungrouped__") params.push(group);
+  if (tag) params.push(tag);
+  params.push(limit);
   const rows = sqlite.prepare(
     `SELECT ${plainSelect}
        FROM questions q JOIN documents d ON d.id = q.document_id
-      WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}${groupSql}
+      WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}${groupSql}${tagSql}
       ORDER BY NULLIF(q.updated_at, '') DESC, d.created_at DESC, q.page_number
       LIMIT ?`,
   ).all(...params) as RawWrongRow[];
@@ -105,12 +110,19 @@ export async function getSelfMarkedQuestions(
 
 export async function getStudentWrongQuestions(
   ownerId: string,
-  options: { scope?: EducationScope; limit?: number } = {},
+  options: { scope?: EducationScope; tag?: string; limit?: number } = {},
 ): Promise<WrongQuestion[]> {
   await ensureDatabase();
   const sqlite = getSqlite();
   const filter = documentScopeSql(options.scope);
   const limit = Math.max(1, Math.min(500, Math.floor(options.limit ?? 200)));
+  const tag = options.tag?.trim();
+  const tagSql = tag
+    ? " AND EXISTS (SELECT 1 FROM question_tags qt JOIN tags t ON t.id = qt.tag_id WHERE qt.question_id = q.id AND t.name = ?)"
+    : "";
+  const params: unknown[] = [ownerId, ...filter.params];
+  if (tag) params.push(tag);
+  params.push(limit);
   const rows = sqlite.prepare(
     `SELECT ${plainSelect},
        SUM(CASE WHEN ss.score < ai.max_score THEN 1 ELSE 0 END) AS wrongCount,
@@ -121,12 +133,12 @@ export async function getStudentWrongQuestions(
        JOIN assignment_items ai ON ai.assignment_id = a.id AND ai.question_id = ss.question_id
        JOIN questions q ON q.id = ss.question_id
        JOIN documents d ON d.id = q.document_id
-      WHERE a.owner_id = ? AND s.status = 'graded'${filter.sql}
+      WHERE a.owner_id = ? AND s.status = 'graded'${filter.sql}${tagSql}
       GROUP BY q.id
       HAVING SUM(CASE WHEN ss.score < ai.max_score THEN 1 ELSE 0 END) > 0
       ORDER BY wrongCount DESC, attemptCount DESC
       LIMIT ?`,
-  ).all(ownerId, ...filter.params, limit) as RawWrongRow[];
+  ).all(...params) as RawWrongRow[];
   return hydrateWrongRows(rows);
 }
 

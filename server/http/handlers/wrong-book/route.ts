@@ -16,14 +16,15 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const mode = url.searchParams.get("mode") === "student" ? "student" : "self";
   const group = url.searchParams.get("group") ?? undefined;
+  const tag = url.searchParams.get("tag") ?? undefined;
   const scope = requestEducationScope(request);
   const limit = Number(url.searchParams.get("limit")) || undefined;
   try {
     const ownerId = requestOwner(request);
     const [questions, stats, groups] = await Promise.all([
       mode === "student"
-        ? getStudentWrongQuestions(ownerId, { scope, limit })
-        : getSelfMarkedQuestions(ownerId, { scope, group, limit }),
+        ? getStudentWrongQuestions(ownerId, { scope, tag, limit })
+        : getSelfMarkedQuestions(ownerId, { scope, group, tag, limit }),
       getWrongBookStats(ownerId, scope),
       getWrongBookGroups(ownerId, scope),
     ]);

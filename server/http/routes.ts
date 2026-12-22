@@ -77,4 +77,10 @@ export const routes = [
   { path: "/api/teaching-skills", methods: ["GET", "POST"], load: () => import("./handlers/teaching-skills/route") },
   { path: "/api/variation-runs/[runId]/accept", methods: ["POST"], load: () => import("./handlers/variation-runs/[runId]/accept/route") },
   { path: "/api/variation-runs/[runId]", methods: ["DELETE"], load: () => import("./handlers/variation-runs/[runId]/route") },
+  { path: "/api/knowledge-map", methods: ["GET"], load: () => import("./handlers/knowledge-map/route") },
+  { path: "/api/topic-factory/candidates", methods: ["GET"], load: () => import("./handlers/topic-factory/candidates/route") },
+  { path: "/api/topic-factory/export", methods: ["POST"], load: () => import("./handlers/topic-factory/export/route") },
+  { path: "/api/backups/verify", methods: ["POST"], load: () => import("./handlers/backups/verify/route") },
+  { path: "/api/backups/restore", methods: ["POST"], load: () => import("./handlers/backups/restore/route") },
+  { path: "/api/backups", methods: ["GET", "POST", "DELETE"], load: () => import("./handlers/backups/route") },
 ];

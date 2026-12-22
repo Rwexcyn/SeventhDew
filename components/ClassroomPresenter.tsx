@@ -101,7 +101,7 @@ export function ClassroomPresenter({
   const canvasSizeRef = useRef({ width: 1, height: 1 });
   const strokesByIndexRef = useRef<Record<number, InkStroke[]>>({});
   const indexRef = useRef(index);
-  indexRef.current = index;
+  useEffect(() => { indexRef.current = index; }, [index]);
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const recordedRef = useRef(false);
 
@@ -720,6 +720,8 @@ export function ClassroomPresenter({
                 forcedTheme={boardTheme}
                 initialModule={inferred.module}
                 initialSubPreset={inferred.subPreset}
+                questionId={current.id}
+                questionLabel={current.number ? `第 ${current.number} 题` : undefined}
                 onClose={() => setMathLabOpen(false)}
               />
             </aside>

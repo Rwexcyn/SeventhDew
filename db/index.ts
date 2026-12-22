@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
@@ -12,6 +12,18 @@ type AppDatabase = ReturnType<typeof createDrizzle>;
 declare global {
   var __JIANTI_SQLITE__: Database.Database | undefined;
   var __JIANTI_DRIZZLE__: AppDatabase | undefined;
+  var __JIANTI_SQLITE_INODE__: string | undefined;
+  var __JIANTI_SQLITE_PATH__: string | undefined;
+  var __JIANTI_SQLITE_CHECKED_AT__: number | undefined;
+}
+
+function readDbInode(databasePath: string): string | undefined {
+  try {
+    const info = statSync(databasePath);
+    return `${info.dev}:${info.ino}`;
+  } catch {
+    return undefined;
+  }
 }
 
 export function dataDirectory() {
@@ -22,6 +34,16 @@ export function dataDirectory() {
 
 export function getSqlite() {
   assertSqliteProvider();
+  if (globalThis.__JIANTI_SQLITE__ && globalThis.__JIANTI_SQLITE_PATH__) {
+    const now = Date.now();
+    if (now - (globalThis.__JIANTI_SQLITE_CHECKED_AT__ ?? 0) >= 200) {
+      globalThis.__JIANTI_SQLITE_CHECKED_AT__ = now;
+      const currentInode = readDbInode(globalThis.__JIANTI_SQLITE_PATH__);
+      if (currentInode && globalThis.__JIANTI_SQLITE_INODE__ && currentInode !== globalThis.__JIANTI_SQLITE_INODE__) {
+        resetSqliteConnection();
+      }
+    }
+  }
   if (!globalThis.__JIANTI_SQLITE__) {
     const directory = dataDirectory();
     mkdirSync(directory, { recursive: true });
@@ -36,6 +58,9 @@ export function getSqlite() {
     sqlite.exec("PRAGMA mmap_size = 268435456");
     sqlite.exec("PRAGMA journal_size_limit = 67108864");
     globalThis.__JIANTI_SQLITE__ = sqlite;
+    globalThis.__JIANTI_SQLITE_PATH__ = databasePath;
+    globalThis.__JIANTI_SQLITE_INODE__ = readDbInode(databasePath);
+    globalThis.__JIANTI_SQLITE_CHECKED_AT__ = Date.now();
   }
   return globalThis.__JIANTI_SQLITE__;
 }
@@ -110,4 +135,21 @@ export function getDb() {
 export function sqliteTransaction<T>(action: (sqlite: Database.Database) => T) {
   const sqlite = getSqlite();
   return sqlite.transaction(() => action(sqlite)).immediate();
+}
+
+/**
+ * 关闭并重置全局 SQLite / Drizzle 实例（仅用于备份还原后无缝重新打开新库）。
+ */
+export function resetSqliteConnection() {
+  const existing = globalThis.__JIANTI_SQLITE__;
+  if (existing) {
+    try {
+      existing.close();
+    } catch {}
+  }
+  globalThis.__JIANTI_SQLITE__ = undefined;
+  globalThis.__JIANTI_DRIZZLE__ = undefined;
+  globalThis.__JIANTI_SQLITE_INODE__ = undefined;
+  globalThis.__JIANTI_SQLITE_PATH__ = undefined;
+  globalThis.__JIANTI_SQLITE_CHECKED_AT__ = undefined;
 }

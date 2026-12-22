@@ -991,3 +991,7 @@ function initialize() {
 export async function ensureDatabase() {
   if (!initialized) initialize();
 }
+
+export function resetDatabaseBootstrap() {
+  initialized = false;
+}

@@ -368,6 +368,7 @@ function friendlyDocName(name: string) {
 export function QuestionBank({
   ownerId,
   requestedDocumentId,
+  requestedTag,
   initialQuestions,
   initialPagination,
   stats,
@@ -380,6 +381,7 @@ export function QuestionBank({
 }: {
   ownerId: string;
   requestedDocumentId?: string;
+  requestedTag?: string;
   initialQuestions: QuestionWithSource[];
   initialPagination: Pagination;
   stats: BankStats;
@@ -418,8 +420,12 @@ export function QuestionBank({
   const [selectedQuestions, setSelectedQuestions] = useState<QuestionWithSource[]>([]);
   const [basketOpen, setBasketOpen] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, true>>({});
-  const [activeTag, setActiveTag] = useState("全部");
-  const [bankTags, setBankTags] = useState(availableTags);
+  const [activeTag, setActiveTag] = useState(requestedTag?.trim() || "全部");
+  const [bankTags, setBankTags] = useState(() =>
+    requestedTag?.trim() && !availableTags.includes(requestedTag.trim())
+      ? [requestedTag.trim(), ...availableTags]
+      : availableTags
+  );
   const [bankTagCounts, setBankTagCounts] = useState<Record<string, number>>(tagCounts ?? {});
   const [source, setSource] = useState(requestedDocumentId ?? "全部");
   const [page, setPage] = useState(1);

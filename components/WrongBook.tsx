@@ -55,11 +55,12 @@ type Payload = {
 
 const DEFAULT_PRESETS = ["培优拔高", "临界生提分", "基础过关"];
 
-export function WrongBook() {
+export function WrongBook({ initialTag }: { initialTag?: string } = {}) {
   const router = useRouter();
   const { subject, stage } = useEducationScope();
   const [mode, setMode] = useState<"self" | "student">("self");
   const [activeGroup, setActiveGroup] = useState("");
+  const [activeTag, setActiveTag] = useState(initialTag?.trim() ?? "");
   const [customGroupInput, setCustomGroupInput] = useState("");
   const [customGroups, setCustomGroups] = useState<string[]>([]);
   const [data, setData] = useState<Payload | null>(null);
@@ -70,12 +71,13 @@ export function WrongBook() {
   const [busyExport, setBusyExport] = useState<"" | "handout-student" | "handout-teacher" | "pptx" | "remedial">("");
   const [presenterOpen, setPresenterOpen] = useState<number | null>(null);
 
-  const load = useCallback(async (nextMode: "self" | "student", group = activeGroup) => {
+  const load = useCallback(async (nextMode: "self" | "student", group = activeGroup, tag = activeTag) => {
     setLoading(true);
     setError("");
     try {
       const params = new URLSearchParams({ mode: nextMode, subject, stage });
       if (nextMode === "self" && group) params.set("group", group);
+      if (tag) params.set("tag", tag);
       const response = await fetch(`/api/wrong-book?${params}`, { cache: "no-store" });
       const payload = await response.json().catch(() => null);
       if (!response.ok) throw new Error(payload?.error || `请求失败（${response.status}）`);
@@ -86,9 +88,12 @@ export function WrongBook() {
     } finally {
       setLoading(false);
     }
-  }, [activeGroup, subject, stage]);
+  }, [activeGroup, activeTag, subject, stage]);
 
-  useEffect(() => { void load(mode, activeGroup); }, [load, mode, activeGroup]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void load(mode, activeGroup, activeTag); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load, mode, activeGroup, activeTag]);
 
   const allGroupNames = useMemo(() => {
     const serverNames = (data?.groups ?? []).map((g) => g.name);
@@ -311,6 +316,16 @@ export function WrongBook() {
           <button type="button" className="btn btn-small" disabled={!customGroupInput.trim()} onClick={addCustomGroup}>
             <Plus size={13} /> 添加分组
           </button>
+        </div>
+      </div>
+    )}
+
+    {activeTag && (
+      <div className="wrong-tag-filter-banner" role="status">
+        <span><Sparkles size={14} /> 已按知识星图考点筛选：<strong>#{activeTag}</strong></span>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <Link href="/knowledge-map" className="boost-pill">返回知识星图</Link>
+          <button type="button" className="boost-pill" onClick={() => setActiveTag("")}>清除考点筛选</button>
         </div>
       </div>
     )}

@@ -17,9 +17,13 @@ import {BarChart3,
   ClipboardCheck,
   Layers,
   Moon,
+  Search,
   Settings2,
+  ShieldCheck,
+  Sparkles,
   Menu,
   Sun,
+  WandSparkles,
   X,
   SlidersHorizontal,
   Users, Tag } from "lucide-react";
@@ -53,13 +57,16 @@ export function useTeacherMode() { return useContext(TeacherModeContext); }
 const navigation = [
   { href: "/", label: "工作台", icon: House },
   { href: "/bank", label: "题库", icon: LibraryBig },
-  { href: "/duplicates", label: "题库查重", icon: Layers },
+  { href: "/knowledge-map", label: "知识星图", icon: Sparkles },
+  { href: "/topic-factory", label: "讲义工厂", icon: WandSparkles },
+  { href: "/math-lab", label: "动态画板", icon: Compass },
   { href: "/wrong-book", label: "错题本", icon: BookMarked },
   { href: "/papers/new", label: "组卷", icon: FilePlus2 },
   { href: "/papers", label: "试卷库", icon: FolderOpen },
-  { href: "/math-lab", label: "动态画板", icon: Compass },
+  { href: "/duplicates", label: "题库查重", icon: Layers },
   { href: "/classes", label: "班级学生", icon: Users, schoolOnly: true },
   { href: "/assignments", label: "作业批改", icon: ClipboardCheck, schoolOnly: true },
+  { href: "/settings/backups", label: "备份时光机", icon: ShieldCheck },
   { href: "/settings/skills", label: "识题规则", icon: BookOpen },
   { href: "/settings/models", label: "模型配置", icon: SlidersHorizontal },
   { href: "/settings/usage", label: "模型用量", icon: BarChart3 },
@@ -93,6 +100,9 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
   const [modeError, setModeError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
+  const [cmdIndex, setCmdIndex] = useState(0);
   const appearance = useSyncExternalStore<AppearanceMode>(subscribeAppearance, readAppearance, () => "light");
   const motionMode = useSyncExternalStore<MotionMode>(subscribeMotionMode, readMotionMode, () => "full");
   const { subject, stage } = initialScope;
@@ -141,9 +151,25 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
         triggerSeventhDew(true);
       }
     };
+    // Global Cmd+K / Ctrl+K command palette + Escape closes modals
+    const onGlobalKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCmdOpen((open) => !open);
+        setCmdQuery("");
+        setCmdIndex(0);
+        return;
+      }
+      if (event.key === "Escape") {
+        setCmdOpen(false);
+        setSettingsOpen(false);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onGlobalKey);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onGlobalKey);
       if (brandTimerRef.current) window.clearTimeout(brandTimerRef.current);
       if (dewTimerRef.current) window.clearTimeout(dewTimerRef.current);
     };
@@ -363,6 +389,16 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
           <button type="button" className="shell-menu-toggle" aria-label={mobileNavOpen ? "收起导航" : "展开导航"} aria-expanded={mobileNavOpen} aria-controls="shell-navigation" onClick={() => setMobileNavOpen(value => !value)}>{mobileNavOpen ? <X size={20} /> : <Menu size={20} />}</button>
           </div>
           <div className="shell-navigation" id="shell-navigation">
+          <button
+            type="button"
+            className="cmd-trigger-pill"
+            onClick={() => { setCmdOpen(true); setCmdQuery(""); setCmdIndex(0); }}
+            title="快速跳转任意页面或切换主题 (⌘K)"
+          >
+            <Search size={13} />
+            <span>快速跳转…</span>
+            <kbd>⌘K</kbd>
+          </button>
           <div ref={switcherRef} className={`education-switcher${scopeOpen ? " open" : ""}`} aria-label="教学范围">
             <button
               type="button"
@@ -526,6 +562,69 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
         </aside>
         <main className="app-main" ref={mainRef} key={`${stage}:${subject}`} aria-busy={scopeChanging}>{scopeChanging ? <p role="status">正在切换教学范围…</p> : children}</main>
       </div>
+      {cmdOpen && (() => {
+        const navItems = navigation
+          .filter((item) => !item.schoolOnly || mode === "school")
+          .map((item) => ({
+            id: `nav:${item.href}`,
+            label: item.label,
+            hint: item.href.startsWith("/settings/") ? "设置" : "页面",
+            icon: item.icon,
+            run: () => { router.push(item.href); setCmdOpen(false); setMobileNavOpen(false); },
+          }));
+        const quickActions = [
+          { id: "theme:light", label: "切换到清透白主题", hint: "外观", icon: Sun, run: () => { applyAppearance("light"); setCmdOpen(false); } },
+          { id: "theme:paper", label: "切换到暖纸护眼主题", hint: "外观", icon: BookOpen, run: () => { applyAppearance("paper"); setCmdOpen(false); } },
+          { id: "theme:dark", label: "切换到深色夜间主题", hint: "外观", icon: Moon, run: () => { applyAppearance("dark"); setCmdOpen(false); } },
+        ];
+        const q = cmdQuery.trim().toLowerCase();
+        const filtered = [...navItems, ...quickActions].filter(
+          (item) => !q || item.label.toLowerCase().includes(q) || item.hint.toLowerCase().includes(q) || item.id.toLowerCase().includes(q),
+        );
+        const safeIdx = Math.min(cmdIndex, Math.max(0, filtered.length - 1));
+        return (
+          <div className="cmd-backdrop" onClick={() => setCmdOpen(false)}>
+            <div className="cmd-dialog" role="dialog" aria-modal="true" aria-label="快速跳转指令面板" onClick={(e) => e.stopPropagation()}>
+              <div className="cmd-input-row">
+                <Search size={16} />
+                <input
+                  value={cmdQuery}
+                  onChange={(e) => { setCmdQuery(e.target.value); setCmdIndex(0); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") { e.preventDefault(); setCmdIndex((i) => Math.min(filtered.length - 1, i + 1)); }
+                    if (e.key === "ArrowUp") { e.preventDefault(); setCmdIndex((i) => Math.max(0, i - 1)); }
+                    if (e.key === "Enter" && filtered[safeIdx]) { e.preventDefault(); filtered[safeIdx].run(); }
+                  }}
+                  placeholder="输入页面名称（如 星图、讲义、画板、备份、错题本）或主题…"
+                  autoFocus
+                />
+                <kbd>ESC</kbd>
+              </div>
+              <div className="cmd-list" role="listbox">
+                {filtered.length === 0 ? (
+                  <div className="cmd-empty">未找到匹配指令</div>
+                ) : filtered.map((item, idx) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === safeIdx}
+                      className={`cmd-item${idx === safeIdx ? " active" : ""}`}
+                      onMouseEnter={() => setCmdIndex(idx)}
+                      onClick={item.run}
+                    >
+                      <span className="cmd-item-left"><Icon size={15} /> {item.label}</span>
+                      <span className="cmd-item-hint">{item.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </EducationScopeContext.Provider></TeacherModeContext.Provider>
   );
 }

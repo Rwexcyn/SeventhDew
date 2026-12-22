@@ -4,14 +4,15 @@ import { headers } from "next/headers";
 
 export const metadata = { title: "我的题库 · 拣题" };
 
-export default async function BankPage({ searchParams }: { searchParams: Promise<{ documentId?: string }> }) {
+export default async function BankPage({ searchParams }: { searchParams: Promise<{ documentId?: string; tag?: string }> }) {
   const query = await searchParams;
   const requestHeaders = await headers();
   const ownerId = requestHeaders.get("oai-authenticated-user-id") ?? "local-demo";
   const data = await getBankData(ownerId);
-  return <QuestionBank key={query.documentId ?? "all"}
+  return <QuestionBank key={`${query.documentId ?? "all"}::${query.tag ?? "all"}`}
     ownerId={ownerId}
     requestedDocumentId={query.documentId}
+    requestedTag={query.tag}
     initialQuestions={data.questions}
     initialPagination={data.pagination}
     stats={data.stats}

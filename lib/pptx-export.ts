@@ -28,6 +28,11 @@ export type PptxRenderedBlocks = {
   analysisImage?: PptxImage;
 };
 
+export type PptxGuideSection = {
+  title: string;
+  items: string[];
+};
+
 export type PptxExportInput = {
   title: string;
   subtitle?: string;
@@ -38,6 +43,10 @@ export type PptxExportInput = {
   images: Map<string, PptxImage>;
   /** 可选：按 question.id 索引的高清 KaTeX 公式渲染图块 */
   renderedBlocks?: Map<string, PptxRenderedBlocks>;
+  /** 可选：专题导学框架（核心知识 / 思路拆解 / 易错提醒），有内容时自动生成独立导学页 */
+  guideSections?: PptxGuideSection[];
+  /** 可选：自定义每题展示标签（如 "例 1" / "变式 1-1"） */
+  questionLabels?: Map<string, string>;
 };
 
 export type PptxExportResult = {
@@ -308,9 +317,57 @@ export function buildPaperPptx(input: PptxExportInput): PptxExportResult {
   ];
   slides.push({ shapes: coverShapes, rels: [], notes: `课件：${input.title}\n共 ${input.questions.length} 题` });
 
+  // 可选 Slide 2: 微专题导学页（核心知识 · 思路拆解 · 高频易错提醒）
+  const activeGuideSections = (input.guideSections ?? [])
+    .map((sec) => ({ title: sec.title.trim(), items: sec.items.map((i) => i.trim()).filter(Boolean) }))
+    .filter((sec) => sec.title && sec.items.length > 0)
+    .slice(0, 3);
+  if (activeGuideSections.length > 0) {
+    const shapes: string[] = [];
+    let shapeId = 2;
+    shapes.push(rectShapeXml(shapeId++, "GuideHeader", 0, 0, SLIDE_W, Math.round(0.9 * INCH), pal.cardBg, pal.border));
+    shapes.push(rectShapeXml(shapeId++, "GuidePill", Math.round(0.55 * INCH), Math.round(0.18 * INCH), Math.round(2.1 * INCH), Math.round(0.52 * INCH), pal.accent, undefined, true));
+    shapes.push(textBoxXml(shapeId++, "GuidePillText", Math.round(0.55 * INCH), Math.round(0.22 * INCH), Math.round(2.1 * INCH), Math.round(0.45 * INCH), [
+      { text: "专题导学框架", sizePt: 17, color: "FFFFFF", bold: true, align: "ctr" },
+    ]));
+    shapes.push(textBoxXml(shapeId++, "GuideTitle", Math.round(2.85 * INCH), Math.round(0.24 * INCH), Math.round(8.8 * INCH), Math.round(0.45 * INCH), [
+      { text: input.title || "高考数学微专题", sizePt: 16, color: pal.titleText, bold: true },
+    ]));
+
+    const colCount = activeGuideSections.length;
+    const gap = Math.round(0.28 * INCH);
+    const marginX = Math.round(0.55 * INCH);
+    const totalW = SLIDE_W - marginX * 2 - gap * (colCount - 1);
+    const colW = Math.round(totalW / colCount);
+    const cardY = Math.round(1.18 * INCH);
+    const cardH = Math.round(5.72 * INCH);
+
+    activeGuideSections.forEach((sec, sIdx) => {
+      const cx = marginX + sIdx * (colW + gap);
+      const isPitfall = /易错|陷阱|警示/.test(sec.title);
+      const headBg = isPitfall ? pal.answerAccent : pal.accentSoft;
+      const headColor = isPitfall ? (theme === "chalkboard" ? "172B24" : "FFFFFF") : pal.accent;
+      shapes.push(rectShapeXml(shapeId++, `GuideCard${sIdx}`, cx, cardY, colW, cardH, pal.cardBg, pal.border, true));
+      shapes.push(rectShapeXml(shapeId++, `GuideSecHead${sIdx}`, cx + Math.round(0.18 * INCH), cardY + Math.round(0.2 * INCH), colW - Math.round(0.36 * INCH), Math.round(0.5 * INCH), headBg, undefined, true));
+      shapes.push(textBoxXml(shapeId++, `GuideSecTitle${sIdx}`, cx + Math.round(0.24 * INCH), cardY + Math.round(0.24 * INCH), colW - Math.round(0.48 * INCH), Math.round(0.42 * INCH), [
+        { text: sec.title, sizePt: 15, color: headColor, bold: true },
+      ]));
+      const bodyParas = sec.items.slice(0, 6).map((item) => ({
+        text: readableMathFallback(item),
+        sizePt: colCount >= 3 ? 13.5 : 15.5,
+        color: pal.bodyText,
+      }));
+      shapes.push(textBoxXml(shapeId++, `GuideSecBody${sIdx}`, cx + Math.round(0.2 * INCH), cardY + Math.round(0.84 * INCH), colW - Math.round(0.4 * INCH), cardH - Math.round(1.04 * INCH), bodyParas));
+    });
+
+    const guideNotes = activeGuideSections.map((s) => `【${s.title}】\n${s.items.join("\n")}`).join("\n\n");
+    slides.push({ shapes, rels: [], notes: guideNotes });
+  }
+
   // 逐题生成题目页 + 解析页
   input.questions.forEach((question, qIndex) => {
     const num = qIndex + 1;
+    const badgeLabel = input.questionLabels?.get(question.id)?.trim() || `例 ${num}`;
     const typeLabel = typeLabels[question.type as QuestionType] ?? question.type;
     const diffLabel = question.difficulty ? difficultyLabels[question.difficulty] : "";
     const metaLine = [typeLabel, diffLabel, ...question.tags.slice(0, 3).map((t) => `#${t}`)].filter(Boolean).join("   ·   ");
@@ -321,7 +378,7 @@ export function buildPaperPptx(input: PptxExportInput): PptxExportResult {
     const aImg = aAsset ? input.images.get(aAsset.id) : undefined;
 
     const noteLines = [
-      `【例 ${num}】${metaLine}`,
+      `【${badgeLabel}】${metaLine}`,
       question.teacherNote?.trim() ? `【教学私房批注】${question.teacherNote.trim()}` : "",
       question.answer?.trim() ? `【参考答案】${readableMathFallback(question.answer)}` : "",
     ].filter(Boolean).join("\n\n");
@@ -331,12 +388,15 @@ export function buildPaperPptx(input: PptxExportInput): PptxExportResult {
       const shapes: string[] = [];
       const rels: SlideDraft["rels"] = [];
       let shapeId = 2;
+      const pillW = badgeLabel.length > 4 ? Math.round(1.85 * INCH) : Math.round(1.35 * INCH);
+      const pillBg = badgeLabel.startsWith("变式") ? pal.answerAccent : pal.accent;
+      const pillTextColor = badgeLabel.startsWith("变式") && theme === "chalkboard" ? "172B24" : "FFFFFF";
       shapes.push(rectShapeXml(shapeId++, "HeaderBar", 0, 0, SLIDE_W, Math.round(0.9 * INCH), pal.cardBg, pal.border));
-      shapes.push(rectShapeXml(shapeId++, "NumPill", Math.round(0.55 * INCH), Math.round(0.18 * INCH), Math.round(1.35 * INCH), Math.round(0.52 * INCH), pal.accent, undefined, true));
-      shapes.push(textBoxXml(shapeId++, "NumText", Math.round(0.55 * INCH), Math.round(0.22 * INCH), Math.round(1.35 * INCH), Math.round(0.45 * INCH), [
-        { text: `例 ${num}`, sizePt: 18, color: "FFFFFF", bold: true, align: "ctr" },
+      shapes.push(rectShapeXml(shapeId++, "NumPill", Math.round(0.55 * INCH), Math.round(0.18 * INCH), pillW, Math.round(0.52 * INCH), pillBg, undefined, true));
+      shapes.push(textBoxXml(shapeId++, "NumText", Math.round(0.55 * INCH), Math.round(0.22 * INCH), pillW, Math.round(0.45 * INCH), [
+        { text: badgeLabel, sizePt: 17, color: pillTextColor, bold: true, align: "ctr" },
       ]));
-      shapes.push(textBoxXml(shapeId++, "MetaText", Math.round(2.1 * INCH), Math.round(0.24 * INCH), Math.round(8.2 * INCH), Math.round(0.45 * INCH), [
+      shapes.push(textBoxXml(shapeId++, "MetaText", Math.round(0.75 * INCH) + pillW, Math.round(0.24 * INCH), Math.round(7.8 * INCH), Math.round(0.45 * INCH), [
         { text: metaLine, sizePt: 15, color: pal.mutedText, bold: true },
       ]));
       shapes.push(textBoxXml(shapeId++, "CounterText", SLIDE_W - Math.round(2.1 * INCH), Math.round(0.24 * INCH), Math.round(1.55 * INCH), Math.round(0.45 * INCH), [
@@ -396,12 +456,13 @@ export function buildPaperPptx(input: PptxExportInput): PptxExportResult {
       const shapes: string[] = [];
       const rels: SlideDraft["rels"] = [];
       let shapeId = 2;
+      const ansPillW = badgeLabel.length > 4 ? Math.round(2.45 * INCH) : Math.round(1.95 * INCH);
       shapes.push(rectShapeXml(shapeId++, "HeaderBar", 0, 0, SLIDE_W, Math.round(0.85 * INCH), pal.cardBg, pal.border));
-      shapes.push(rectShapeXml(shapeId++, "AnsPill", Math.round(0.55 * INCH), Math.round(0.16 * INCH), Math.round(1.95 * INCH), Math.round(0.5 * INCH), pal.answerAccent, undefined, true));
-      shapes.push(textBoxXml(shapeId++, "AnsBadge", Math.round(0.55 * INCH), Math.round(0.2 * INCH), Math.round(1.95 * INCH), Math.round(0.44 * INCH), [
-        { text: `例 ${num} · 解析`, sizePt: 17, color: theme === "chalkboard" ? "172B24" : "FFFFFF", bold: true, align: "ctr" },
+      shapes.push(rectShapeXml(shapeId++, "AnsPill", Math.round(0.55 * INCH), Math.round(0.16 * INCH), ansPillW, Math.round(0.5 * INCH), pal.answerAccent, undefined, true));
+      shapes.push(textBoxXml(shapeId++, "AnsBadge", Math.round(0.55 * INCH), Math.round(0.2 * INCH), ansPillW, Math.round(0.44 * INCH), [
+        { text: `${badgeLabel} · 解析`, sizePt: 16, color: theme === "chalkboard" ? "172B24" : "FFFFFF", bold: true, align: "ctr" },
       ]));
-      shapes.push(textBoxXml(shapeId++, "MetaText", Math.round(2.7 * INCH), Math.round(0.22 * INCH), Math.round(8.0 * INCH), Math.round(0.44 * INCH), [
+      shapes.push(textBoxXml(shapeId++, "MetaText", Math.round(0.75 * INCH) + ansPillW, Math.round(0.22 * INCH), Math.round(7.5 * INCH), Math.round(0.44 * INCH), [
         { text: metaLine, sizePt: 14, color: pal.mutedText },
       ]));
 
