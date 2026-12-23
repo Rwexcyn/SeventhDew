@@ -83,4 +83,8 @@ export const routes = [
   { path: "/api/backups/verify", methods: ["POST"], load: () => import("./handlers/backups/verify/route") },
   { path: "/api/backups/restore", methods: ["POST"], load: () => import("./handlers/backups/restore/route") },
   { path: "/api/backups", methods: ["GET", "POST", "DELETE"], load: () => import("./handlers/backups/route") },
+  { path: "/api/question-studio/context", methods: ["GET"], load: () => import("./handlers/question-studio/context/route") },
+  { path: "/api/question-studio/generate", methods: ["POST"], load: () => import("./handlers/question-studio/generate/route") },
+  { path: "/api/question-studio/figure", methods: ["POST"], load: () => import("./handlers/question-studio/figure/route") },
+  { path: "/api/question-studio/adopt", methods: ["POST"], load: () => import("./handlers/question-studio/adopt/route") },
 ];

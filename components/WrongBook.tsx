@@ -269,7 +269,11 @@ export function WrongBook({ initialTag }: { initialTag?: string } = {}) {
           支持按「培优拔高 / 临界生提分 / 基础过关」或学生个人姓名建档，一键导出 A4 专属巩固单、PPT 讲评课件或自动配齐同型过关卷。
         </p>
       </div>
-      <div className={styles.tabs} role="tablist" aria-label="错题来源">
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Link href="/question-studio?mode=weakness" className="boost-btn primary sm">
+          <Sparkles size={13} /> AI 原创巩固题
+        </Link>
+        <div className={styles.tabs} role="tablist" aria-label="错题来源">
         {([{ key: "self", label: "分层 / 个人错题" }, { key: "student", label: "批改自动汇总" }] as const).map(item => (
           <button
             key={item.key}
@@ -280,6 +284,7 @@ export function WrongBook({ initialTag }: { initialTag?: string } = {}) {
             onClick={() => setMode(item.key)}
           >{item.label}</button>
         ))}
+        </div>
       </div>
     </header>
 

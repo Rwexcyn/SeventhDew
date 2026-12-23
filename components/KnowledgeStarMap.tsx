@@ -10,6 +10,7 @@ import {
   LoaderCircle,
   Maximize2,
   Minus,
+  PenTool,
   Plus,
   RefreshCcw,
   Search,
@@ -630,6 +631,9 @@ export function KnowledgeStarMap() {
                 </Link>
                 <Link href={`/topic-factory?tag=${encodeURIComponent(selectedStar.name)}`} className="boost-btn subtle">
                   <WandSparkles size={15} /> 一键生成微专题讲义
+                </Link>
+                <Link href={`/question-studio?mode=blueprint&tag=${encodeURIComponent(selectedStar.name)}`} className="boost-btn subtle">
+                  <PenTool size={15} /> 针对此考点原创出题
                 </Link>
                 {(() => {
                   const lab = inferMathLabModule("", [selectedStar.name, selectedStar.constellationLabel]);
