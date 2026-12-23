@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { WorkbenchSets } from "../components/WorkbenchSets";
 import { getWorkbenchSets } from "../lib/backend-data";
 
-export const metadata = { title: "工作台 · 拣题" };
+export const metadata = { title: "工作台 · 柒墨" };
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ import?: string }> }) {
   const query = await searchParams;

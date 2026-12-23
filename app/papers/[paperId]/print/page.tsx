@@ -4,7 +4,7 @@ import { getPaperPrintDataForToken } from "../../../../lib/backend-data";
 import { normalizePaperSettings } from "../../../../lib/paper-templates";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "试卷 PDF · 拣题", robots: { index: false, follow: false } };
+export const metadata = { title: "试卷 PDF · 柒墨", robots: { index: false, follow: false } };
 
 export default async function PaperPrintPage({
   params,

@@ -5,7 +5,7 @@ import { getPaperTemplates } from "../../../lib/backend-data";
 import { normalizePaperSettings } from "../../../lib/paper-templates";
 import { getApprovedQuestions, getPaperData } from "../../../lib/backend-data";
 
-export const metadata = { title: "编辑试卷 · 拣题" };
+export const metadata = { title: "编辑试卷 · 柒墨" };
 
 export default async function EditPaperPage({ params }: { params: Promise<{ paperId: string }> }) {
   const { paperId } = await params;

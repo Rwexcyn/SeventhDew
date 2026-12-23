@@ -1,6 +1,6 @@
 import { WrongBook } from "../../components/WrongBook";
 
-export const metadata = { title: "错题本 · 拣题" };
+export const metadata = { title: "错题本 · 柒墨" };
 
 export default async function WrongBookPage({
   searchParams,

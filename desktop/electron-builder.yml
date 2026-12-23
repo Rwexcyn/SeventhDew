@@ -1,6 +1,6 @@
 appId: cn.local.teacherdb
-productName: 拣题
-copyright: 拣题 · TeacherDB
+productName: 柒墨
+copyright: 柒墨 · TeacherDB
 directories:
   output: dist
   buildResources: build
@@ -16,6 +16,6 @@ mac:
       arch: arm64
   identity: null
   extendInfo:
-    CFBundleDisplayName: 拣题
-    NSHumanReadableCopyright: 拣题 · TeacherDB
+    CFBundleDisplayName: 柒墨
+    NSHumanReadableCopyright: 柒墨 · TeacherDB
     LSMinimumSystemVersion: "11.0"

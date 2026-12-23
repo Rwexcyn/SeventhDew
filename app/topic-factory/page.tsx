@@ -1,7 +1,7 @@
 import { TopicFactory } from "../../components/TopicFactory";
 
 export const metadata = {
-  title: "微专题讲义工厂 · 拣题",
+  title: "微专题讲义工厂 · 柒墨",
 };
 
 export default async function TopicFactoryPage({

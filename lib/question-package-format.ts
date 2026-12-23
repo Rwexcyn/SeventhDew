@@ -224,7 +224,7 @@ export function readQuestionPackage(bytes: Uint8Array) {
   try {
     unpacked = gunzipSync(bytes, { maxOutputLength: MAX_UNPACKED_BYTES });
   } catch {
-    throw new Error("无法解压共享包，请确认文件由拣题导出且未损坏");
+    throw new Error("无法解压共享包，请确认文件由柒墨导出且未损坏");
   }
   let raw: unknown;
   try { raw = JSON.parse(unpacked.toString("utf8")) as unknown; }

@@ -1,6 +1,6 @@
 import { BackupTimeMachine } from "../../../components/BackupTimeMachine";
 
-export const metadata = { title: "一键备份时光机 · 拣题" };
+export const metadata = { title: "一键备份时光机 · 柒墨" };
 export const dynamic = "force-dynamic";
 
 export default function BackupsSettingsPage() {

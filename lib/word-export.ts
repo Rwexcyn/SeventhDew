@@ -475,7 +475,7 @@ export async function buildPaperDocx(input: WordExportInput): Promise<WordExport
     : [{ properties: { page }, footers, children: [...header, ...body] }];
 
   const document = new Document({
-    creator: "拣题",
+    creator: "柒墨",
     title: input.title,
     styles: { default: { document: {
       run: { font: bodyFont, size: halfPoints(style.bodySize) },

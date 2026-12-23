@@ -2,7 +2,7 @@ import { MathLabBoard } from "../../components/MathLabBoard";
 import type { MathLabModule } from "../../lib/math-lab";
 
 export const metadata = {
-  title: "动态数学画板 · 拣题",
+  title: "动态数学画板 · 柒墨",
 };
 
 const VALID_MODULES = new Set<MathLabModule>([

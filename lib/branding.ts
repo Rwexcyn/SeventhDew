@@ -3,7 +3,7 @@ import { now } from "./server";
 
 /** 品牌区默认文案（用户未自定义时使用）。 */
 export const DEFAULT_BRAND = {
-  title: "拣题",
+  title: "柒墨",
   subtitle: "教师智能工作台",
   footnote: "从原卷到题库",
 };

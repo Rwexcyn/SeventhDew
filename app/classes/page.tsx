@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { ClassManager } from "../../components/ClassManager";
 import { getTeacherMode, getTeachingClass, listTeachingClasses } from "../../lib/backend-data";
 
-export const metadata = { title: "班级学生 · 拣题" };
+export const metadata = { title: "班级学生 · 柒墨" };
 
 export default async function ClassesPage() {
   const requestHeaders = await headers();

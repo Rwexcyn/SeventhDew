@@ -1140,7 +1140,7 @@ export function QuestionBank({
           <input ref={importInput} type="file" accept=".jianti" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importPackage(file); }} />
           <button type="button" className="btn" disabled={importing} onClick={() => importInput.current?.click()}>{importing ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />} 导入共享包</button>
           <details className="export-menu"><summary className="btn"><Download size={15} /> 导出 <ChevronDown size={13} /></summary><div>
-            <a href={`/api/exports/questions${exportIds}format=package`}><PackageOpen size={13} /> 拣题共享包</a>
+            <a href={`/api/exports/questions${exportIds}format=package`}><PackageOpen size={13} /> 柒墨共享包</a>
             <a href={`/api/exports/questions${exportIds}format=markdown`}>Markdown</a>
             <a href={`/api/exports/questions${exportIds}format=json`}>JSON</a>
             <small>{selected.length ? `仅导出已选 ${selected.length} 道题` : "导出当前教学范围内的全部题目"}</small>

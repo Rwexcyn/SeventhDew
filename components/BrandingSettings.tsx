@@ -55,7 +55,7 @@ export function BrandingSettings({ initial }: { initial: Branding }) {
         <h2>品牌文案</h2>
         <p>自定义左上角标题、副标题，以及左下角的签名文字。改动会立即反映在侧边栏。</p>
       </header>
-      {field("title", "左上角标题", "默认「拣题」", "拣题", 24)}
+      {field("title", "左上角标题", "默认「柒墨」", "柒墨", 24)}
       {field("subtitle", "标题下方副标题", "默认「教师智能工作台」", "教师智能工作台", 32)}
       {field("footnote", "左下角签名", "默认「从原卷到题库」", "从原卷到题库", 48)}
       <div className="brand-actions">

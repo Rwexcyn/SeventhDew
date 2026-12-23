@@ -3,7 +3,7 @@ import { getReviewData } from "../../../lib/backend-data";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
-export const metadata = { title: "人工审核 · 拣题" };
+export const metadata = { title: "人工审核 · 柒墨" };
 
 export default async function ReviewPage({ params, searchParams }: { params: Promise<{ documentId: string }>; searchParams: Promise<{ question?: string }> }) {
   const { documentId } = await params;

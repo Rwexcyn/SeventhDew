@@ -4,7 +4,7 @@ import { AssignmentCreator } from "../../../components/AssignmentCreator";
 import { getPaperLibrary } from "../../../lib/backend-data";
 import { getTeacherMode, listTeachingClasses } from "../../../lib/backend-data";
 
-export const metadata = { title: "布置作业 · 拣题" };
+export const metadata = { title: "布置作业 · 柒墨" };
 
 export default async function NewAssignmentPage({ searchParams }: { searchParams: Promise<{ paper?: string }> }) {
   const query = await searchParams;

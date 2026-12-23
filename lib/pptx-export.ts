@@ -303,7 +303,7 @@ export function buildPaperPptx(input: PptxExportInput): PptxExportResult {
     rectShapeXml(3, "CoverCard", Math.round(0.9 * INCH), Math.round(1.15 * INCH), SLIDE_W - Math.round(1.8 * INCH), Math.round(5.15 * INCH), pal.cardBg, pal.border, true),
     rectShapeXml(4, "BadgeBg", Math.round(1.4 * INCH), Math.round(1.7 * INCH), Math.round(2.5 * INCH), Math.round(0.48 * INCH), pal.accentSoft, undefined, true),
     textBoxXml(5, "BadgeText", Math.round(1.4 * INCH), Math.round(1.74 * INCH), Math.round(2.5 * INCH), Math.round(0.42 * INCH), [
-      { text: "课堂讲题课件 · 拣题", sizePt: 14, color: pal.accent, bold: true, align: "ctr" },
+      { text: "课堂讲题课件 · 柒墨", sizePt: 14, color: pal.accent, bold: true, align: "ctr" },
     ]),
     textBoxXml(6, "CoverTitle", Math.round(1.4 * INCH), Math.round(2.45 * INCH), SLIDE_W - Math.round(2.8 * INCH), Math.round(1.4 * INCH), [
       { text: input.title || "高中数学课堂讲评", sizePt: 34, color: pal.titleText, bold: true },

@@ -517,7 +517,7 @@ export function MathLabBoard({
                 : tvMode === "unit_circle" ? `单位圆与三角函数线 (θ = ${fmt((unitAngle * 180) / Math.PI, 0)}°)` : `平面向量：a·b = ${fmt(vecMetrics.dot, 2)}`;
     ctx.fillText(insertCaption.trim() || defaultLabel, Math.round(16 * dpr), src.height + padFooter / 2);
     ctx.textAlign = "right";
-    ctx.fillText("拣题 · 动态画板", out.width - Math.round(16 * dpr), src.height + padFooter / 2);
+    ctx.fillText("柒墨 · 动态画板", out.width - Math.round(16 * dpr), src.height + padFooter / 2);
     return { dataUrl: out.toDataURL("image/png"), caption: insertCaption.trim() || defaultLabel };
   };
 

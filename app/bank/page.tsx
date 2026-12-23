@@ -2,7 +2,7 @@ import { QuestionBank } from "../../components/QuestionBank";
 import { getBankData } from "../../lib/backend-data";
 import { headers } from "next/headers";
 
-export const metadata = { title: "我的题库 · 拣题" };
+export const metadata = { title: "我的题库 · 柒墨" };
 
 export default async function BankPage({ searchParams }: { searchParams: Promise<{ documentId?: string; tag?: string }> }) {
   const query = await searchParams;

@@ -5,7 +5,7 @@ import { getUploadedPaperData } from "../../../../lib/backend-data";
 import { defaultPaperStyle, normalizePaperSettings, type PaperSection } from "../../../../lib/paper-templates";
 import { PaperPrintable } from "../../../../components/PaperPrintable";
 
-export const metadata = { title: "试卷阅读 · 拣题" };
+export const metadata = { title: "试卷阅读 · 柒墨" };
 
 export default async function UploadedPaperPage({ params, searchParams }: {
   params: Promise<{ documentId: string }>;

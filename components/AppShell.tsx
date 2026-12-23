@@ -386,7 +386,7 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
           <div className="shell-brand-row">
           <Link href="/" className="brand" onClick={handleBrandClick}>
             <span className="brand-mark"><BookOpen size={21} strokeWidth={2.2} /></span>
-            <span><strong>{branding?.title || "拣题"}</strong><small>{branding?.subtitle || "教师智能工作台"}</small></span>
+            <span><strong>{branding?.title || "柒墨"}</strong><small>{branding?.subtitle || "教师智能工作台"}</small></span>
           </Link>
           <button type="button" className="shell-menu-toggle" aria-label={mobileNavOpen ? "收起导航" : "展开导航"} aria-expanded={mobileNavOpen} aria-controls="shell-navigation" onClick={() => setMobileNavOpen(value => !value)}>{mobileNavOpen ? <X size={20} /> : <Menu size={20} />}</button>
           </div>

@@ -1,7 +1,7 @@
 import { QuestionStudio } from "../../components/QuestionStudio";
 
 export const metadata = {
-  title: "AI 原创命题工坊 · 拣题",
+  title: "AI 原创命题工坊 · 柒墨",
 };
 
 export default async function QuestionStudioPage({

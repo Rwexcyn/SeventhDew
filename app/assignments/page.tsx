@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { AssignmentList } from "../../components/AssignmentList";
 import { getTeacherMode, listAssignments } from "../../lib/backend-data";
 
-export const metadata = { title: "作业批改 · 拣题" };
+export const metadata = { title: "作业批改 · 柒墨" };
 
 export default async function AssignmentsPage() {
   const requestHeaders = await headers();

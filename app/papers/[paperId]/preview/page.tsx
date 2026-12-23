@@ -5,7 +5,7 @@ import { getPaperData } from "../../../../lib/backend-data";
 import { normalizePaperSettings } from "../../../../lib/paper-templates";
 import { PaperPrintable } from "../../../../components/PaperPrintable";
 
-export const metadata = { title: "预览试卷 · 拣题" };
+export const metadata = { title: "预览试卷 · 柒墨" };
 export default async function PaperPreview({ params, searchParams }: { params: Promise<{ paperId: string }>; searchParams: Promise<{ answers?: string }> }) {
   const { paperId } = await params;
   const query = await searchParams;

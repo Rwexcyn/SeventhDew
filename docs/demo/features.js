@@ -1511,7 +1511,7 @@
                 }
               </div>
               <div class="tf-slide-foot">
-                <span>拣题 · 微专题课堂演示</span>
+                <span>柒墨 · 微专题课堂演示</span>
                 <span>第 ${sIdx + 1} / ${slides.length} 页</span>
               </div>
             </div>

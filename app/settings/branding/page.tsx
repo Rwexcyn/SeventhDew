@@ -3,7 +3,7 @@ import { ensureDatabase } from "../../../db/bootstrap";
 import { getBranding } from "../../../lib/branding";
 import { BrandingSettings } from "../../../components/BrandingSettings";
 
-export const metadata = { title: "品牌文案 · 拣题" };
+export const metadata = { title: "品牌文案 · 柒墨" };
 export const dynamic = "force-dynamic";
 
 export default async function BrandingPage() {

@@ -1,4 +1,4 @@
-// 拣题 · 桌面壳（Electron）
+// 柒墨 · 桌面壳（Electron）
 // 职责只有三件事：托管后端进程、启动时等待服务就绪、用独立窗口打开界面。
 // 刻意不把 Next.js/NestJS 塞进 Electron 内核，避免 better-sqlite3 / sharp 的 Electron ABI 重编译问题。
 
@@ -9,7 +9,7 @@ const path = require("node:path");
 const os = require("node:os");
 const http = require("node:http");
 
-const APP_NAME = "拣题";
+const APP_NAME = "柒墨";
 const WEB_PORT = Number(process.env.JIANTI_WEB_PORT || 3050);
 const APP_URL = `http://127.0.0.1:${WEB_PORT}`;
 const READY_TIMEOUT_MS = 240_000;
@@ -346,7 +346,7 @@ function fallbackSplashUrl() {
   h1{font-size:18px;font-weight:600;margin:0 0 8px}
   p{font-size:12.5px;color:#58728c;margin:0}
 </style></head><body><div class="box">
-  <h1>正在启动拣题</h1>
+  <h1>正在启动柒墨</h1>
   <p>正在准备本地工作台…</p>
 </div></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
