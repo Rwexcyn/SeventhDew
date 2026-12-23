@@ -33,7 +33,7 @@ import {BarChart3,
   Users, Tag } from "lucide-react";
 import { educationStages, subjects, type EducationStage } from "../lib/education-taxonomy";
 import type { TeacherMode } from "../lib/school-workflow";
-import { MOTION_MODES, nextMotionMode, readMotionMode, setMotionMode, subscribeMotionMode, triggerSeventhDew, type MotionMode } from "../lib/motion-fx";
+import { MOTION_MODES, readMotionMode, setMotionMode, subscribeMotionMode, triggerSeventhDew, type MotionMode } from "../lib/motion-fx";
 import {
   VISUAL_STYLES,
   readSidebarCollapsed,
@@ -674,45 +674,52 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
               </>
             );
           })()}
-          <div className="sidebar-footer-controls">
-            <div className="visual-style-switch" role="group" aria-label="界面风格切换">
-              <button
-                type="button"
-                className={visualStyle === "minimal" ? "active" : ""}
-                aria-pressed={visualStyle === "minimal"}
-                title="简约风格：纯净平面、低干扰、专注阅读"
-                onClick={(e) => changeVisualStyle("minimal", e)}
-              >
-                <Minus size={13} />
-                <span>简约</span>
-              </button>
-              <button
-                type="button"
-                className={visualStyle === "vivid" ? "active" : ""}
-                aria-pressed={visualStyle === "vivid"}
-                title="炫彩风格：晨露光晕、磨砂层次、灵动微光"
-                onClick={(e) => changeVisualStyle("vivid", e)}
-              >
-                <Sparkles size={13} />
-                <span>炫彩</span>
-              </button>
-            </div>
+          <div className="sidebar-control-bar" role="group" aria-label="界面风格与护眼主题">
             <button
               type="button"
-              className="visual-style-compact-btn"
-              title={`当前：${visualStyle === "vivid" ? "炫彩风格" : "简约风格"}（点击切换）`}
-              aria-label="切换简约或炫彩风格"
+              className={`visual-style-toggle${visualStyle === "vivid" ? " is-vivid" : ""}`}
+              aria-pressed={visualStyle === "vivid"}
+              aria-label={visualStyle === "vivid" ? "当前：炫彩风格，点击切换为简约" : "当前：简约风格，点击切换为炫彩"}
+              title={visualStyle === "vivid" ? "当前：炫彩风格（点击切换为简约）" : "当前：简约风格（点击切换为炫彩）"}
               onClick={(e) => changeVisualStyle(visualStyle === "vivid" ? "minimal" : "vivid", e)}
             >
-              {visualStyle === "vivid" ? <Sparkles size={15} /> : <Minus size={15} />}
+              {visualStyle === "vivid" ? <Sparkles size={13} /> : <Minus size={13} />}
+              <span>{visualStyle === "vivid" ? "炫彩" : "简约"}</span>
             </button>
-            <div className="appearance-switch" role="group" aria-label="界面护眼主题">
-              <button type="button" className={appearance === "light" ? "active" : ""} aria-pressed={appearance === "light"} title="清透白" onClick={(e) => changeAppearance("light", e)}><Sun size={13} /><span>清透</span></button>
-              <button type="button" className={appearance === "paper" ? "active" : ""} aria-pressed={appearance === "paper"} title="暖纸护眼模式" onClick={(e) => changeAppearance("paper", e)}><BookOpen size={13} /><span>护眼</span></button>
-              <button type="button" className={appearance === "dark" ? "active" : ""} aria-pressed={appearance === "dark"} title="深色夜间模式" onClick={(e) => changeAppearance("dark", e)}><Moon size={13} /><span>夜间</span></button>
+            <div className="appearance-icons" role="group" aria-label="界面护眼主题">
+              <button
+                type="button"
+                className={appearance === "light" ? "active" : ""}
+                aria-pressed={appearance === "light"}
+                aria-label="清透白"
+                title="清透白"
+                onClick={(e) => changeAppearance("light", e)}
+              >
+                <Sun size={14} />
+              </button>
+              <button
+                type="button"
+                className={appearance === "paper" ? "active" : ""}
+                aria-pressed={appearance === "paper"}
+                aria-label="暖纸护眼模式"
+                title="暖纸护眼模式"
+                onClick={(e) => changeAppearance("paper", e)}
+              >
+                <BookOpen size={14} />
+              </button>
+              <button
+                type="button"
+                className={appearance === "dark" ? "active" : ""}
+                aria-pressed={appearance === "dark"}
+                aria-label="深色夜间模式"
+                title="深色夜间模式"
+                onClick={(e) => changeAppearance("dark", e)}
+              >
+                <Moon size={14} />
+              </button>
             </div>
           </div>
-          <div className="sidebar-dew-row">
+          <div className="sidebar-bottom-meta">
             <button
               type="button"
               className="dew-drop-btn"
@@ -729,17 +736,9 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
                 />
               </svg>
             </button>
-            <button
-              type="button"
-              className="dew-footer-pill"
-              title="切换动效模式（炫彩 / 轻柔 / 关闭）"
-              onClick={() => setMotionMode(nextMotionMode(motionMode))}
-            >
-              {MOTION_MODES.find((m) => m.value === motionMode)?.shortLabel ?? "✨ 炫彩"}
-            </button>
-          </div>
-          <div className="sidebar-footnote">
-            {mode === "school" ? "出题 · 批改 · 教学分析" : (branding?.footnote || "从原卷到题库")}
+            <div className="sidebar-footnote">
+              {mode === "school" ? "出题 · 批改 · 教学分析" : (branding?.footnote || "从原卷到题库")}
+            </div>
           </div>
           </div>
         </aside>
