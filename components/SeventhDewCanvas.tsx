@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { MotionMode } from "../lib/motion-fx";
+import type { VisualStyle } from "../lib/visual-style";
 
 type Appearance = "light" | "paper" | "dark";
 
@@ -268,15 +269,18 @@ function popTargetBadge(el: Element | null) {
 export function SeventhDewCanvas({
   appearance,
   motionMode,
+  visualStyle = "vivid",
 }: {
   appearance: Appearance;
   motionMode: MotionMode;
+  visualStyle?: VisualStyle;
 }) {
   const [mounted, setMounted] = useState(false);
   const ambientRef = useRef<HTMLCanvasElement | null>(null);
   const fxRef = useRef<HTMLCanvasElement | null>(null);
   const appearanceRef = useRef<Appearance>(appearance);
   const motionRef = useRef<MotionMode>(motionMode);
+  const visualStyleRef = useRef<VisualStyle>(visualStyle);
 
   useEffect(() => {
     setMounted(true);
@@ -290,9 +294,13 @@ export function SeventhDewCanvas({
     motionRef.current = motionMode;
   }, [motionMode]);
 
+  useEffect(() => {
+    visualStyleRef.current = visualStyle;
+  }, [visualStyle]);
+
   // 1. Ambient Canvas (dew orbs + 3D wireframe polyhedra + math glyphs + dark constellations & shooting stars)
   useEffect(() => {
-    if (!mounted || motionMode !== "full") return;
+    if (!mounted || motionMode !== "full" || visualStyle !== "vivid") return;
     const canvas = ambientRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -580,7 +588,7 @@ export function SeventhDewCanvas({
       window.removeEventListener("pointerleave", onPointerLeave);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [mounted, motionMode]);
+  }, [mounted, motionMode, visualStyle]);
 
   // 2. On-demand Interactive Overlay FX Canvas (ripples, pointer trail, celebration, 4-phase SeventhDew Easter egg, fly-to-basket)
   useEffect(() => {
@@ -953,13 +961,13 @@ export function SeventhDewCanvas({
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (motionRef.current !== "full") return;
+      if (motionRef.current !== "full" || visualStyleRef.current !== "vivid") return;
       if (document.querySelector(".presenter-overlay")) return;
       spawnRipple(e.clientX, e.clientY, 1, false);
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (motionRef.current !== "full") return;
+      if (motionRef.current !== "full" || visualStyleRef.current !== "vivid") return;
       if (document.querySelector(".presenter-overlay")) return;
       const now = performance.now();
       if (now - lastTrailAt < 45) return;
@@ -1063,14 +1071,14 @@ export function SeventhDewCanvas({
 
   return (
     <>
-      {motionMode === "full" && (
+      {motionMode === "full" && visualStyle === "vivid" && (
         <div className="dew-aurora-layer" aria-hidden="true">
           <div className="dew-aurora-blob blob-a" />
           <div className="dew-aurora-blob blob-b" />
           <div className="dew-aurora-blob blob-c" />
         </div>
       )}
-      {motionMode === "full" && (
+      {motionMode === "full" && visualStyle === "vivid" && (
         <canvas id="app-dew-canvas" ref={ambientRef} aria-hidden="true" />
       )}
       <canvas id="app-dew-fx-canvas" ref={fxRef} aria-hidden="true" />

@@ -17,6 +17,9 @@ import {BarChart3,
   ClipboardCheck,
   Layers,
   Moon,
+  Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenTool,
   Search,
   Settings2,
@@ -31,6 +34,16 @@ import {BarChart3,
 import { educationStages, subjects, type EducationStage } from "../lib/education-taxonomy";
 import type { TeacherMode } from "../lib/school-workflow";
 import { MOTION_MODES, nextMotionMode, readMotionMode, setMotionMode, subscribeMotionMode, triggerSeventhDew, type MotionMode } from "../lib/motion-fx";
+import {
+  VISUAL_STYLES,
+  readSidebarCollapsed,
+  readVisualStyle,
+  setSidebarCollapsed,
+  setVisualStyle,
+  subscribeSidebarCollapsed,
+  subscribeVisualStyle,
+  type VisualStyle,
+} from "../lib/visual-style";
 import { SeventhDewCanvas } from "./SeventhDewCanvas";
 
 type EducationScopeValue = {
@@ -55,24 +68,38 @@ type TeacherModeValue = { mode: TeacherMode; setMode: (mode: TeacherMode) => Pro
 const TeacherModeContext = createContext<TeacherModeValue>({ mode: "personal", setMode: async () => undefined, changing: false });
 export function useTeacherMode() { return useContext(TeacherModeContext); }
 
-const navigation = [
-  { href: "/", label: "工作台", icon: House },
-  { href: "/bank", label: "题库", icon: LibraryBig },
-  { href: "/knowledge-map", label: "知识星图", icon: Sparkles },
-  { href: "/question-studio", label: "原创命题", icon: PenTool },
-  { href: "/topic-factory", label: "讲义工厂", icon: WandSparkles },
-  { href: "/math-lab", label: "动态画板", icon: Compass },
-  { href: "/wrong-book", label: "错题本", icon: BookMarked },
-  { href: "/papers/new", label: "组卷", icon: FilePlus2 },
-  { href: "/papers", label: "试卷库", icon: FolderOpen },
-  { href: "/duplicates", label: "题库查重", icon: Layers },
-  { href: "/classes", label: "班级学生", icon: Users, schoolOnly: true },
-  { href: "/assignments", label: "作业批改", icon: ClipboardCheck, schoolOnly: true },
-  { href: "/settings/backups", label: "备份时光机", icon: ShieldCheck },
-  { href: "/settings/skills", label: "识题规则", icon: BookOpen },
-  { href: "/settings/models", label: "模型配置", icon: SlidersHorizontal },
-  { href: "/settings/usage", label: "模型用量", icon: BarChart3 },
-  { href: "/settings/branding", label: "品牌文案", icon: Tag },
+type NavGroupId = "daily" | "studio" | "papers" | "settings";
+
+const NAV_GROUPS: ReadonlyArray<{ id: Exclude<NavGroupId, "settings">; label: string }> = [
+  { id: "daily", label: "日常备课" },
+  { id: "studio", label: "AI 教研工坊" },
+  { id: "papers", label: "试卷与整理" },
+];
+
+const navigation: Array<{
+  href: string;
+  label: string;
+  icon: typeof House;
+  group: NavGroupId;
+  schoolOnly?: boolean;
+}> = [
+  { href: "/", label: "工作台", icon: House, group: "daily" },
+  { href: "/bank", label: "题库", icon: LibraryBig, group: "daily" },
+  { href: "/wrong-book", label: "错题本", icon: BookMarked, group: "daily" },
+  { href: "/question-studio", label: "原创命题", icon: PenTool, group: "studio" },
+  { href: "/topic-factory", label: "讲义工厂", icon: WandSparkles, group: "studio" },
+  { href: "/knowledge-map", label: "知识星图", icon: Sparkles, group: "studio" },
+  { href: "/math-lab", label: "动态画板", icon: Compass, group: "studio" },
+  { href: "/papers/new", label: "组卷", icon: FilePlus2, group: "papers" },
+  { href: "/papers", label: "试卷库", icon: FolderOpen, group: "papers" },
+  { href: "/duplicates", label: "题库查重", icon: Layers, group: "papers" },
+  { href: "/classes", label: "班级学生", icon: Users, group: "papers", schoolOnly: true },
+  { href: "/assignments", label: "作业批改", icon: ClipboardCheck, group: "papers", schoolOnly: true },
+  { href: "/settings/backups", label: "备份时光机", icon: ShieldCheck, group: "settings" },
+  { href: "/settings/skills", label: "识题规则", icon: BookOpen, group: "settings" },
+  { href: "/settings/models", label: "模型配置", icon: SlidersHorizontal, group: "settings" },
+  { href: "/settings/usage", label: "模型用量", icon: BarChart3, group: "settings" },
+  { href: "/settings/branding", label: "品牌文案", icon: Tag, group: "settings" },
 ];
 
 const APPEARANCE_KEY = "jianti-appearance";
@@ -107,8 +134,10 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
   const [cmdIndex, setCmdIndex] = useState(0);
   const appearance = useSyncExternalStore<AppearanceMode>(subscribeAppearance, readAppearance, () => "light");
   const motionMode = useSyncExternalStore<MotionMode>(subscribeMotionMode, readMotionMode, () => "full");
+  const visualStyle = useSyncExternalStore<VisualStyle>(subscribeVisualStyle, readVisualStyle, () => "vivid");
+  const sidebarCollapsed = useSyncExternalStore<boolean>(subscribeSidebarCollapsed, readSidebarCollapsed, () => false);
   const { subject, stage } = initialScope;
-  const navGroupRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const brandClicksRef = useRef(0);
@@ -123,6 +152,14 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
   useEffect(() => {
     document.documentElement.dataset.motion = motionMode;
   }, [motionMode]);
+
+  useEffect(() => {
+    document.documentElement.dataset.visualStyle = visualStyle;
+  }, [visualStyle]);
+
+  useEffect(() => {
+    document.documentElement.dataset.sidebar = sidebarCollapsed ? "collapsed" : "expanded";
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     console.debug(
@@ -153,13 +190,18 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
         triggerSeventhDew(true);
       }
     };
-    // Global Cmd+K / Ctrl+K command palette + Escape closes modals
+    // Global Cmd+K / Ctrl+K command palette + Cmd+\ sidebar toggle + Escape closes modals
     const onGlobalKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setCmdOpen((open) => !open);
         setCmdQuery("");
         setCmdIndex(0);
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+        event.preventDefault();
+        setSidebarCollapsed(!readSidebarCollapsed());
         return;
       }
       if (event.key === "Escape") {
@@ -177,26 +219,37 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
     };
   }, []);
 
-  // Liquid spring-gliding sidebar active indicator
+  // Liquid spring-gliding sidebar active indicator across all groups
   useLayoutEffect(() => {
-    const group = navGroupRef.current;
+    const nav = navRef.current;
     const pill = indicatorRef.current;
-    if (!group || !pill) return;
+    if (!nav || !pill) return;
     const sync = () => {
-      const activeLink = group.querySelector<HTMLAnchorElement>("a.active");
+      const activeLink = nav.querySelector<HTMLAnchorElement>("a.active");
       if (!activeLink) {
         pill.style.opacity = "0";
         return;
       }
+      const navRect = nav.getBoundingClientRect();
+      const linkRect = activeLink.getBoundingClientRect();
+      const top = linkRect.top - navRect.top + nav.scrollTop;
       pill.style.opacity = "1";
-      pill.style.height = `${activeLink.offsetHeight}px`;
-      pill.style.transform = `translate3d(0, ${activeLink.offsetTop}px, 0)`;
+      pill.style.left = `${activeLink.offsetLeft}px`;
+      pill.style.width = `${linkRect.width}px`;
+      pill.style.height = `${linkRect.height}px`;
+      pill.style.transform = `translate3d(0, ${top.toFixed(1)}px, 0)`;
     };
     sync();
+    const raf = window.requestAnimationFrame(sync);
+    const timer = window.setTimeout(sync, 260);
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
-    ro?.observe(group);
-    return () => ro?.disconnect();
-  }, [pathname, mode, motionMode]);
+    ro?.observe(nav);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+      ro?.disconnect();
+    };
+  }, [pathname, mode, motionMode, visualStyle, sidebarCollapsed]);
 
   // Delegated card pointer spotlight (lightweight radial sheen)
   useEffect(() => {
@@ -267,6 +320,37 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
           },
           {
             duration: 520,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          }
+        );
+      })
+      .catch(() => {});
+  }
+
+  function changeVisualStyle(next: VisualStyle, event?: ReactMouseEvent<HTMLButtonElement>) {
+    const docWithVT = document as Document & {
+      startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+    };
+    if (next === visualStyle || motionMode === "off" || typeof docWithVT.startViewTransition !== "function" || !event) {
+      setVisualStyle(next);
+      return;
+    }
+    const x = event.clientX || window.innerWidth / 2;
+    const y = event.clientY || window.innerHeight / 2;
+    const endRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = docWithVT.startViewTransition(() => setVisualStyle(next));
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius.toFixed(1)}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 480,
             easing: "cubic-bezier(0.22, 1, 0.36, 1)",
             pseudoElement: "::view-transition-new(root)",
           }
@@ -379,15 +463,42 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
 
   return (
     <TeacherModeContext.Provider value={modeValue}><EducationScopeContext.Provider value={scope}>
-      <SeventhDewCanvas appearance={appearance} motionMode={motionMode} />
-      {motionMode !== "off" && <div key={pathname} className="route-progress-bar" aria-hidden="true" />}
-      <div className="app-frame shell-ui">
+      <SeventhDewCanvas appearance={appearance} motionMode={motionMode} visualStyle={visualStyle} />
+      {motionMode !== "off" && visualStyle === "vivid" && <div key={pathname} className="route-progress-bar" aria-hidden="true" />}
+      <div className={`app-frame shell-ui${sidebarCollapsed ? " is-collapsed" : ""}`}>
         <aside className={`sidebar${mobileNavOpen ? " mobile-open" : ""}`}>
           <div className="shell-brand-row">
-          <Link href="/" className="brand" onClick={handleBrandClick}>
-            <span className="brand-mark"><BookOpen size={21} strokeWidth={2.2} /></span>
-            <span><strong>{branding?.title || "柒墨"}</strong><small>{branding?.subtitle || "教师智能工作台"}</small></span>
+          <Link href="/" className="brand" onClick={handleBrandClick} title={branding?.title || "柒墨"}>
+            <span className="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+                <path
+                  d="M14 3.2C14 3.2 6.8 11.4 6.8 16.5C6.8 20.6 10.02 23.8 14 23.8C17.98 23.8 21.2 20.6 21.2 16.5C21.2 11.4 14 3.2 14 3.2Z"
+                  fill="currentColor"
+                  fillOpacity="0.16"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M14 8.2L14 19.6M10.4 13.4C11.9 12.2 13.6 11.5 16.9 10.8"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+                <circle cx="17.2" cy="17.2" r="1.4" fill="currentColor" fillOpacity="0.82" />
+              </svg>
+            </span>
+            <span className="brand-copy"><strong>{branding?.title || "柒墨"}</strong><small>{branding?.subtitle || "教师智能工作台"}</small></span>
           </Link>
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+            title={sidebarCollapsed ? "展开侧边栏 (⌘\\)" : "收起侧边栏 (⌘\\)"}
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
           <button type="button" className="shell-menu-toggle" aria-label={mobileNavOpen ? "收起导航" : "展开导航"} aria-expanded={mobileNavOpen} aria-controls="shell-navigation" onClick={() => setMobileNavOpen(value => !value)}>{mobileNavOpen ? <X size={20} /> : <Menu size={20} />}</button>
           </div>
           <div className="shell-navigation" id="shell-navigation">
@@ -398,7 +509,7 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
             title="快速跳转任意页面或切换主题 (⌘K)"
           >
             <Search size={13} />
-            <span>快速跳转…</span>
+            <span className="cmd-trigger-label">快速跳转…</span>
             <kbd>⌘K</kbd>
           </button>
           <div ref={switcherRef} className={`education-switcher${scopeOpen ? " open" : ""}`} aria-label="教学范围">
@@ -407,6 +518,7 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
               className="scope-trigger"
               aria-expanded={scopeOpen}
               aria-controls="education-scope-settings"
+              title={`${educationStages.find((item) => item.value === stage)?.label} · ${subject}`}
               onClick={() => { setScopeOpen((value) => !value); setSubjectOpen(false); }}
             >
               <span><small>教学范围</small><strong>{educationStages.find((item) => item.value === stage)?.label} · {subject}</strong></span>
@@ -462,29 +574,48 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
             </div>
           )}
           {modeError && <p className="shell-mode-error" role="alert">{modeError}</p>}
-          <nav className="side-nav" aria-label="主导航">
-            {[{ label: "教学工作", settings: false }].map(group => <div className="nav-group" key={group.label} ref={navGroupRef}>
-            <span className="nav-kicker">{group.label}</span>
+          <nav className="side-nav" aria-label="主导航" ref={navRef}>
             <span className="side-nav-indicator" ref={indicatorRef} aria-hidden="true" />
-            {navigation.filter((item) => (!item.schoolOnly || mode === "school") && item.href.startsWith("/settings/") === group.settings).map(({ href, label, icon: Icon }) => {
-              const active = href === "/"
-                ? pathname === "/" || pathname.startsWith("/review")
-                : href === "/papers/new"
-                  ? pathname === href
-                  : href === "/papers"
-                    // 试卷库只认 /papers 和 /papers/<单个id>；/papers/new 归组卷入口，避免同时高亮
-                    ? pathname === "/papers" || (/^\/papers\/(?!new$|sets$)[^/]+$/.test(pathname))
-                    : pathname.startsWith(href);
-              return <Link key={href} href={href} className={active ? "active" : ""} aria-current={active ? "page" : undefined} onClick={() => setMobileNavOpen(false)}><i><Icon size={18} /></i><span>{label}</span></Link>;
+            {NAV_GROUPS.map((group) => {
+              const items = navigation.filter(
+                (item) => item.group === group.id && (!item.schoolOnly || mode === "school")
+              );
+              if (!items.length) return null;
+              return (
+                <div className="nav-group" key={group.id} data-group={group.id}>
+                  <span className="nav-kicker">{group.label}</span>
+                  {items.map(({ href, label, icon: Icon }) => {
+                    const active = href === "/"
+                      ? pathname === "/" || pathname.startsWith("/review")
+                      : href === "/papers/new"
+                        ? pathname === href
+                        : href === "/papers"
+                          ? pathname === "/papers" || (/^\/papers\/(?!new$|sets$)[^/]+$/.test(pathname))
+                          : pathname.startsWith(href);
+                    return (
+                      <Link
+                        key={href}
+                        href={href}
+                        title={label}
+                        className={active ? "active" : ""}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => setMobileNavOpen(false)}
+                      >
+                        <i><Icon size={17} /></i>
+                        <span>{label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              );
             })}
-            </div>)}
           </nav>
           {(() => {
             const settingsItems = navigation.filter((item) => item.href.startsWith("/settings/") && (!item.schoolOnly || mode === "school"));
             const settingsActive = settingsItems.some((item) => pathname.startsWith(item.href));
             return (
               <>
-                <button type="button" className={`side-settings-btn${settingsActive ? " active" : ""}`} aria-label="设置与用量" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>
+                <button type="button" className={`side-settings-btn${settingsActive ? " active" : ""}`} title="设置与用量" aria-label="设置与用量" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>
                   <i><Settings2 size={17} /></i>
                   <span>设置与用量</span>
                 </button>
@@ -511,6 +642,23 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
                         </div>
                       </div>
                       <div className="settings-modal-mode">
+                        <span>界面风格</span>
+                        <div className="settings-mode-pills" role="group" aria-label="切换界面风格">
+                          {VISUAL_STYLES.map((item) => (
+                            <button
+                              key={item.value}
+                              type="button"
+                              className={visualStyle === item.value ? "active" : ""}
+                              aria-pressed={visualStyle === item.value}
+                              title={item.description}
+                              onClick={(e) => changeVisualStyle(item.value, e)}
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="settings-modal-mode">
                         <span>界面动效</span>
                         <div className="settings-mode-pills" role="group" aria-label="切换界面动效">
                           {MOTION_MODES.map((item) => (
@@ -526,10 +674,43 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
               </>
             );
           })()}
-          <div className="appearance-switch" role="group" aria-label="界面护眼主题">
-            <button type="button" className={appearance === "light" ? "active" : ""} aria-pressed={appearance === "light"} title="清透白" onClick={(e) => changeAppearance("light", e)}><Sun size={13} /><span>清透</span></button>
-            <button type="button" className={appearance === "paper" ? "active" : ""} aria-pressed={appearance === "paper"} title="暖纸护眼模式" onClick={(e) => changeAppearance("paper", e)}><BookOpen size={13} /><span>护眼</span></button>
-            <button type="button" className={appearance === "dark" ? "active" : ""} aria-pressed={appearance === "dark"} title="深色夜间模式" onClick={(e) => changeAppearance("dark", e)}><Moon size={13} /><span>夜间</span></button>
+          <div className="sidebar-footer-controls">
+            <div className="visual-style-switch" role="group" aria-label="界面风格切换">
+              <button
+                type="button"
+                className={visualStyle === "minimal" ? "active" : ""}
+                aria-pressed={visualStyle === "minimal"}
+                title="简约风格：纯净平面、低干扰、专注阅读"
+                onClick={(e) => changeVisualStyle("minimal", e)}
+              >
+                <Minus size={13} />
+                <span>简约</span>
+              </button>
+              <button
+                type="button"
+                className={visualStyle === "vivid" ? "active" : ""}
+                aria-pressed={visualStyle === "vivid"}
+                title="炫彩风格：晨露光晕、磨砂层次、灵动微光"
+                onClick={(e) => changeVisualStyle("vivid", e)}
+              >
+                <Sparkles size={13} />
+                <span>炫彩</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              className="visual-style-compact-btn"
+              title={`当前：${visualStyle === "vivid" ? "炫彩风格" : "简约风格"}（点击切换）`}
+              aria-label="切换简约或炫彩风格"
+              onClick={(e) => changeVisualStyle(visualStyle === "vivid" ? "minimal" : "vivid", e)}
+            >
+              {visualStyle === "vivid" ? <Sparkles size={15} /> : <Minus size={15} />}
+            </button>
+            <div className="appearance-switch" role="group" aria-label="界面护眼主题">
+              <button type="button" className={appearance === "light" ? "active" : ""} aria-pressed={appearance === "light"} title="清透白" onClick={(e) => changeAppearance("light", e)}><Sun size={13} /><span>清透</span></button>
+              <button type="button" className={appearance === "paper" ? "active" : ""} aria-pressed={appearance === "paper"} title="暖纸护眼模式" onClick={(e) => changeAppearance("paper", e)}><BookOpen size={13} /><span>护眼</span></button>
+              <button type="button" className={appearance === "dark" ? "active" : ""} aria-pressed={appearance === "dark"} title="深色夜间模式" onClick={(e) => changeAppearance("dark", e)}><Moon size={13} /><span>夜间</span></button>
+            </div>
           </div>
           <div className="sidebar-dew-row">
             <button
@@ -575,6 +756,9 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
             run: () => { router.push(item.href); setCmdOpen(false); setMobileNavOpen(false); },
           }));
         const quickActions = [
+          { id: "style:minimal", label: "切换到简约风格", hint: "风格", icon: Minus, run: () => { setVisualStyle("minimal"); setCmdOpen(false); } },
+          { id: "style:vivid", label: "切换到炫彩风格", hint: "风格", icon: Sparkles, run: () => { setVisualStyle("vivid"); setCmdOpen(false); } },
+          { id: "sidebar:toggle", label: sidebarCollapsed ? "展开侧边栏" : "收起侧边栏", hint: "布局", icon: sidebarCollapsed ? PanelLeftOpen : PanelLeftClose, run: () => { setSidebarCollapsed(!sidebarCollapsed); setCmdOpen(false); } },
           { id: "theme:light", label: "切换到清透白主题", hint: "外观", icon: Sun, run: () => { applyAppearance("light"); setCmdOpen(false); } },
           { id: "theme:paper", label: "切换到暖纸护眼主题", hint: "外观", icon: BookOpen, run: () => { applyAppearance("paper"); setCmdOpen(false); } },
           { id: "theme:dark", label: "切换到深色夜间主题", hint: "外观", icon: Moon, run: () => { applyAppearance("dark"); setCmdOpen(false); } },

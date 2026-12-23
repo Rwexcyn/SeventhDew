@@ -18,6 +18,7 @@ import "./ui-refresh.css";
 import "./math-lab.css";
 import "./boost-features.css";
 import "./motion-fx.css";
+import "./qimo-v2.css";
 import { UndoDeleteProvider } from "../components/UndoDelete";
 
 export const metadata: Metadata = {
@@ -48,7 +49,14 @@ export default async function RootLayout({
   const branding = getBranding(ownerId);
   const initialScope = resolveInitialEducationScope(ownerId, requestHeaders.get("cookie"));
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var d=document.documentElement.dataset,l=localStorage;var a=l.getItem("jianti-appearance");d.appearance=(a==="paper"||a==="dark")?a:"light";var v=l.getItem("qimo-visual-style");d.visualStyle=(v==="minimal"||v==="vivid")?v:"vivid";var m=l.getItem("jianti-motion-mode");d.motion=(m==="full"||m==="subtle"||m==="off")?m:(matchMedia("(prefers-reduced-motion: reduce)").matches?"off":"full");d.sidebar=l.getItem("qimo-sidebar-collapsed")==="1"?"collapsed":"expanded";}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body><RuntimeDiagnostics /><UndoDeleteProvider><AppShell initialMode={initialMode} initialScope={initialScope} branding={branding}>{children}</AppShell></UndoDeleteProvider></body>
     </html>
   );

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Ellipsis, FilePlus2, FileStack, FileText, LoaderCircle, RefreshCw, ScanText, Search, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, Check, ChevronRight, Compass, Ellipsis, FilePlus2, FileStack, FileText, LoaderCircle, PenTool, RefreshCw, ScanText, Search, Sparkles, Trash2, TriangleAlert, WandSparkles } from "lucide-react";
 import { gradeMismatch } from "../lib/grade-from-filename";
 import type { WorkbenchSetRecord } from "../lib/workbench-sets";
 import { AutomaticAiReviewToggle } from "./AutomaticAiReviewToggle";
@@ -125,13 +125,20 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
 
   return <div className="workbench workbench-sets">
     <header className="wb-header">
-      <div><h1>工作台</h1><p>按套识别：套内所有文档出题后，按内容一一对齐</p></div>
+      <div className="wb-header-copy">
+        <h1>工作台</h1>
+        <p>按套识别：套内所有文档出题后，按内容一一对齐</p>
+      </div>
       <div className="wb-header-actions">
-        <AutomaticAiReviewToggle />
-        <Link className="wb-button wb-quiet" href="/bank"><FileStack size={16} />打开题库</Link>
-        <Link className="wb-button" href="/papers/new"><FilePlus2 size={16} />出一份周测</Link>
-        {nextReview?.primaryDocumentId && <Link className="wb-button" href={`/review/${nextReview.primaryDocumentId}`}><ScanText size={16} />继续审核</Link>}
-        <UploadWorkbench open={importDialogOpen} onOpenChange={setImportDialogOpen} />
+        <div className="wb-header-toggle-slot">
+          <AutomaticAiReviewToggle />
+        </div>
+        <div className="wb-header-cta-group">
+          <Link className="wb-button wb-quiet" href="/bank"><FileStack size={15} />打开题库</Link>
+          <Link className="wb-button" href="/papers/new"><FilePlus2 size={15} />出一份周测</Link>
+          {nextReview?.primaryDocumentId && <Link className="wb-button" href={`/review/${nextReview.primaryDocumentId}`}><ScanText size={15} />继续审核</Link>}
+          <UploadWorkbench open={importDialogOpen} onOpenChange={setImportDialogOpen} />
+        </div>
       </div>
     </header>
 
@@ -140,11 +147,51 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
         ["preprocessing", "处理中", counts.preprocessing, `${processingPages} 页待识别`],
         ["pending_review", "待审核", counts.pending_review, "按套进入审核"],
         ["reviewed", "已入库", counts.reviewed, "套内题目已全部入库"],
-      ] as const).map(([id, label, value, hint]) => <button type="button" key={id} data-tone={id} data-zero={value === 0 ? "true" : undefined} onClick={() => setGroup(id)} aria-label={`${label} ${value} 套，查看对应套`}>
+      ] as const).map(([id, label, value, hint]) => <button type="button" key={id} data-tone={id} data-zero={value === 0 ? "true" : undefined} data-active={group === id ? "true" : undefined} onClick={() => setGroup(id)} aria-label={`${label} ${value} 套，查看对应套`}>
         <span className="wb-metric-label">{label}{id === "preprocessing" ? <LoaderCircle size={16} /> : id === "pending_review" ? <ScanText size={16} /> : <Check size={16} />}</span>
         <span className="wb-metric-value">{value.toLocaleString("zh-CN")}<small>套试卷</small></span>
-        <span className="wb-metric-speed"><span>{hint}</span></span>
+        <span className="wb-metric-speed">
+          <span>{hint}</span>
+          {id === "pending_review" && counts.almost_done > 0 && (
+            <span
+              className="wb-kpi-chip"
+              role="button"
+              tabIndex={0}
+              onClick={(e) => {
+                e.stopPropagation();
+                setGroup("almost_done");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setGroup("almost_done");
+                }
+              }}
+            >
+              含 {counts.almost_done} 套差≤3题可收尾
+            </span>
+          )}
+        </span>
       </button>)}
+    </section>
+
+    <section className="wb-quick-dock" aria-label="高频教研直达">
+      {([
+        { href: "/question-studio", title: "AI 原创命题", desc: "蓝图原创 · 盲解校验", tone: "sky", Icon: PenTool },
+        { href: "/knowledge-map", title: "知识星图", desc: "题库分布 · 薄弱定位", tone: "indigo", Icon: Sparkles },
+        { href: "/topic-factory", title: "讲义工厂", desc: "微专题学案与 PPT", tone: "emerald", Icon: WandSparkles },
+        { href: "/math-lab", title: "动态画板", desc: "几何轨迹 · 3D 截面", tone: "amber", Icon: Compass },
+      ] as const).map(({ href, title, desc, tone, Icon }) => (
+        <Link key={href} href={href} className={`wb-dock-card tone-${tone}`}>
+          <span className="wb-dock-icon" aria-hidden="true"><Icon size={18} strokeWidth={2} /></span>
+          <span className="wb-dock-copy">
+            <strong>{title}</strong>
+            <small>{desc}</small>
+          </span>
+          <ArrowUpRight size={15} className="wb-dock-arrow" aria-hidden="true" />
+        </Link>
+      ))}
     </section>
 
     <section className="wb-library" aria-labelledby="sets-heading">

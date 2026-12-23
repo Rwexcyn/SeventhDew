@@ -234,16 +234,18 @@ const QuestionCardItem = memo(function QuestionCardItem({
           {!isVariationQuestion(question) && !question.needsHumanReview
             ? <button type="button" className="row-action" title="生成变式" aria-label="生成变式" onClick={() => onVariation(question)}><WandSparkles size={14} /><span>变式</span></button>
             : question.needsHumanReview && <span className="source-removed">待复核</span>}
-          <button type="button" className="row-action expand-action" onClick={() => onToggleExpanded(question.id)} aria-expanded={expanded} aria-label={expanded ? "收起答案解析" : "查看答案解析"} title={expanded ? "收起答案解析" : "查看选项、答案与解析"}>
-            <ChevronDown size={14} /><span>{expanded ? "收起" : "展开"}</span>
-          </button>
           {question.source.origin === "original" && !question.source.sourceRemoved
             ? <Link className="row-action" title="对照原卷编辑" aria-label="编辑" href={"/review/" + question.source.documentId + "?question=" + encodeURIComponent(question.id)}><Pencil size={13} /><span>编辑</span></Link>
             : <button type="button" className="row-action" title="编辑题目" aria-label="编辑" onClick={() => onEdit(question)}><Pencil size={13} /><span>编辑</span></button>}
         </div>
-        <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basketReady} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={(e) => onToggleBasket(question, inBasket, e.currentTarget.getBoundingClientRect())}>
-          {inBasket ? <Check size={15} /> : <Plus size={15} />}<span>{inBasket ? "已选" : "选题"}</span>
-        </button>
+        <div className="question-primary-actions">
+          <button type="button" className="row-action expand-action" onClick={() => onToggleExpanded(question.id)} aria-expanded={expanded} aria-label={expanded ? "收起答案解析" : "查看答案解析"} title={expanded ? "收起答案解析" : "查看选项、答案与解析"}>
+            <ChevronDown size={14} /><span>{expanded ? "收起" : "展开"}</span>
+          </button>
+          <button type="button" className={"row-action question-add-to-basket" + (inBasket ? " in-basket" : "")} disabled={!basketReady} aria-label={inBasket ? "移出选题篮" : "加入选题篮"} title={inBasket ? "移出选题篮" : "加入选题篮"} aria-pressed={inBasket} onClick={(e) => onToggleBasket(question, inBasket, e.currentTarget.getBoundingClientRect())}>
+            {inBasket ? <Check size={15} /> : <Plus size={15} />}<span>{inBasket ? "已选" : "选题"}</span>
+          </button>
+        </div>
       </div>
       {(expanded || viewMode === "tiles") && <div className="question-details">
         {question.assets.some((asset) => asset.role === "question" && asset.url) && <div className="bank-question-assets">
@@ -1134,37 +1136,40 @@ export function QuestionBank({
           <span className="bank-scope-label">{stageLabel(stage)} · {subject}</span>
           <span className="bank-count-summary"><strong>{bankStats.approved}</strong> 道已入库{bankStats.withAssets > 0 && " · " + bankStats.withAssets + " 道含图"}</span>
         </div>
+        <input ref={importInput} type="file" accept=".jianti" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importPackage(file); }} />
         <div className="bank-header-actions">
+          <button type="button" className={`btn resource-folder-toggle${foldersOpen ? " active" : ""}`} aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}>
+            <Folder size={15} /> 文件夹
+          </button>
+          <details className="export-menu bank-io-menu">
+            <summary className="btn"><SlidersHorizontal size={14} /> 导入/导出 <ChevronDown size={13} /></summary>
+            <div>
+              <Link href="/?import=1"><Upload size={13} /> 导入试卷</Link>
+              <button type="button" className="export-menu-btn" disabled={importing} onClick={() => importInput.current?.click()}>
+                {importing ? <LoaderCircle size={13} className="spin" /> : <PackageOpen size={13} />} 导入共享包
+              </button>
+              <hr className="export-menu-sep" />
+              <a href={`/api/exports/questions${exportIds}format=package`}><PackageOpen size={13} /> 导出柒墨共享包</a>
+              <a href={`/api/exports/questions${exportIds}format=markdown`}><Download size={13} /> 导出 Markdown</a>
+              <a href={`/api/exports/questions${exportIds}format=json`}><Download size={13} /> 导出 JSON</a>
+              <small>{selected.length ? `仅导出已选 ${selected.length} 道题` : "导出当前教学范围内的全部题目"}</small>
+            </div>
+          </details>
           <button type="button" className="btn btn-primary" onClick={() => setQuickAddOpen(true)}><ClipboardPaste size={15} /> 随手录单题</button>
-          <Link className="btn" href="/?import=1">导入试卷</Link>
-          <input ref={importInput} type="file" accept=".jianti" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importPackage(file); }} />
-          <button type="button" className="btn" disabled={importing} onClick={() => importInput.current?.click()}>{importing ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />} 导入共享包</button>
-          <details className="export-menu"><summary className="btn"><Download size={15} /> 导出 <ChevronDown size={13} /></summary><div>
-            <a href={`/api/exports/questions${exportIds}format=package`}><PackageOpen size={13} /> 柒墨共享包</a>
-            <a href={`/api/exports/questions${exportIds}format=markdown`}>Markdown</a>
-            <a href={`/api/exports/questions${exportIds}format=json`}>JSON</a>
-            <small>{selected.length ? `仅导出已选 ${selected.length} 道题` : "导出当前教学范围内的全部题目"}</small>
-          </div></details>
-        </div>
-      </header>
-
-      <div className="bank-tabbar bank-tabbar-clean">
-        <div className="bank-tabbar-left">
-          <button type="button" className={`resource-folder-toggle${foldersOpen ? " active" : ""}`} aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><Folder size={15} /> 文件夹管理</button>
           {(selected.length > 0 || basket.items.length > 0) && (
             <button
               type="button"
               className="btn bank-present-trigger"
               onClick={() => openPresenter(selected.length ? selected : basket.items, selected.length ? `已选 ${selected.length} 题 · 课堂讲评` : `选题篮 ${basket.items.length} 题 · 课堂讲评`)}
             >
-              <Presentation size={15} /> 投屏讲题 ({selected.length || basket.items.length})
+              <Presentation size={15} /> 投屏 ({selected.length || basket.items.length})
             </button>
           )}
+          <button type="button" className="bank-open-basket" aria-label={"打开选题篮，" + basket.items.length + " 道题"} aria-expanded={basketOpen} onClick={() => setBasketOpen(true)}>
+            <ShoppingBasket size={16} /><span>选题篮</span><b>{basket.items.length}</b>
+          </button>
         </div>
-        <button type="button" className="bank-open-basket" aria-label={"打开选题篮，" + basket.items.length + " 道题"} aria-expanded={basketOpen} onClick={() => setBasketOpen(true)}>
-          <ShoppingBasket size={16} />选题篮 <b>{basket.items.length}</b>
-        </button>
-      </div>
+      </header>
       {(notice || operationError) && <div className={`bank-notice ${operationError ? "error" : "success"}`}><span>{operationError || notice}</span><button type="button" onClick={() => { setNotice(""); setOperationError(""); }}><X size={13} /></button></div>}
 
       <div className="bank-explorer card with-knowledge">
