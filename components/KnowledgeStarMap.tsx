@@ -5,8 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BookMarked,
+  BookOpen,
   Compass,
-  GitBranch,
   LibraryBig,
   LoaderCircle,
   Maximize2,
@@ -98,7 +98,7 @@ export function KnowledgeStarMap() {
     const timer = window.setTimeout(() => {
       const sp = new URLSearchParams(window.location.search);
       const lessonParam = sp.get("lesson");
-      if (sp.get("view") === "mindmap" || lessonParam) {
+      if (sp.get("view") === "mindmap" || sp.get("view") === "outline" || lessonParam) {
         setViewMode("mindmap");
         if (lessonParam) setInitialLessonId(lessonParam);
       }
@@ -513,12 +513,12 @@ export function KnowledgeStarMap() {
       <header className="boost-header">
         <div className="boost-title-group">
           <div className="boost-kicker">
-            {viewMode === "mindmap" ? <><GitBranch size={13} /> 新课板书导图 · {stageLabel(stage)}{subject}</> : <><Sparkles size={13} /> 交互式知识星图 · {stageLabel(stage)}{subject}</>}
+            {viewMode === "mindmap" ? <><BookOpen size={13} /> 翻书式新课目录 · {stageLabel(stage)}{subject}</> : <><Sparkles size={13} /> 交互式知识星图 · {stageLabel(stage)}{subject}</>}
           </div>
-          <h1>{stageLabel(stage)}{subject}{viewMode === "mindmap" ? "新课思维导图" : "知识星图"}</h1>
+          <h1>{stageLabel(stage)}{subject}{viewMode === "mindmap" ? "新课目录讲义" : "知识星图"}</h1>
           <p>
             {viewMode === "mindmap"
-              ? "按「前置旧知 → 核心概念 → 性质定理 → 题型方法 → 易错警示」梳理一节新课，内置示范例题并可一键从题库配题、逐层演示与投屏讲解。"
+              ? "像翻书目录一样一级一级展开知识脉络，精讲核心公式、配套示范例题讲清怎么用，并一键从题库配题投屏。"
               : "题库里每录入一道带标签好题，对应星体就更亮一分；含错题的考点外圈会亮起玫瑰警示环，点哪颗星直达题库、错题本与讲义工厂。"}
           </p>
         </div>
@@ -541,7 +541,7 @@ export function KnowledgeStarMap() {
               className={viewMode === "mindmap" ? "active" : ""}
               onClick={() => switchView("mindmap")}
             >
-              <GitBranch size={14} /> 新课导图
+              <BookOpen size={14} /> 新课目录
             </button>
           </div>
           {viewMode === "starmap" && (

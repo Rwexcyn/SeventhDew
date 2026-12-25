@@ -7,6 +7,7 @@ import {
   collectLessonPresenterQuestions,
   computeRevealSequence,
   findNodeById,
+  groupLessonsByBook,
   layoutMindmapTree,
   parseLessonMindmapJson,
   removeNodeFromTree,
@@ -135,4 +136,20 @@ test("parseLessonMindmapJson parses fenced JSON safely and rejects malformed inp
 
   assert.throws(() => parseLessonMindmapJson("not json at all", "测试", "高一"));
   assert.throws(() => parseLessonMindmapJson("{\"title\":\"empty\"}", "测试", "高一"));
+});
+
+test("groupLessonsByBook groups built-ins by textbook volume and puts AI lessons first", () => {
+  const aiLesson = {
+    ...BUILTIN_LESSON_MINDMAPS[0],
+    id: "ai-sample-1",
+    title: "AI 定制函数",
+    chapter: "新课定制",
+    source: "ai",
+  };
+  const groups = groupLessonsByBook([...BUILTIN_LESSON_MINDMAPS, aiLesson]);
+  assert.equal(groups[0].book, "AI 定制新课");
+  assert.equal(groups[0].lessons.length, 1);
+  assert.ok(groups.some((g) => g.book === "必修第一册" && g.lessons.length === 4));
+  const totalCount = groups.reduce((sum, g) => sum + g.lessons.length, 0);
+  assert.equal(totalCount, BUILTIN_LESSON_MINDMAPS.length + 1);
 });

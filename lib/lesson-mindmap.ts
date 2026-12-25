@@ -393,6 +393,46 @@ export function collectAllNodes(root: MindmapNode): MindmapNode[] {
   return list;
 }
 
+const BOOK_ORDER = [
+  "AI 定制新课",
+  "必修第一册",
+  "必修第二册",
+  "选择性必修一",
+  "选择性必修二",
+  "选择性必修三",
+];
+
+export type BookLessonGroup = {
+  book: string;
+  lessons: LessonMindmap[];
+};
+
+export function extractBookName(lesson: LessonMindmap): string {
+  if (lesson.source === "ai") return "AI 定制新课";
+  const part = lesson.chapter.split("·")[0]?.trim();
+  return part || "其他新课";
+}
+
+export function groupLessonsByBook(lessons: LessonMindmap[]): BookLessonGroup[] {
+  const map = new Map<string, LessonMindmap[]>();
+  for (const lesson of lessons) {
+    const book = extractBookName(lesson);
+    const list = map.get(book);
+    if (list) list.push(lesson);
+    else map.set(book, [lesson]);
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => {
+      const ia = BOOK_ORDER.indexOf(a);
+      const ib = BOOK_ORDER.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b, "zh-CN");
+    })
+    .map(([book, groupLessons]) => ({ book, lessons: groupLessons }));
+}
+
 export type PresenterCompatibleQuestion = {
   id: string;
   number?: string;

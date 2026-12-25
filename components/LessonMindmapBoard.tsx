@@ -4,6 +4,9 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
+  BookOpen,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -13,21 +16,19 @@ import {
   LoaderCircle,
   Maximize2,
   Minimize2,
-  Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
+  PenTool,
   Pin,
   PinOff,
-  Play,
   Plus,
   Presentation,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
   X,
-  PenTool,
-  Check,
-  BookOpen,
-  RotateCcw,
 } from "lucide-react";
 import {
   BUILTIN_LESSON_MINDMAPS,
@@ -36,8 +37,9 @@ import {
   collectLessonPresenterQuestions,
   computeRevealSequence,
   exampleToPresenterQuestion,
+  extractBookName,
   findNodeById,
-  layoutMindmapTree,
+  groupLessonsByBook,
   removeNodeFromTree,
   updateNodeInTree,
   type LessonMindmap,
@@ -84,7 +86,7 @@ function persistSavedState(state: SavedState) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Ignore storage quota failures
+    // Ignore storage quota errors
   }
 }
 
@@ -101,27 +103,38 @@ type ApiQuestionRow = {
   source?: { documentName?: string };
 };
 
+function countLessonExamples(lesson: LessonMindmap): number {
+  return collectLessonPresenterQuestions(lesson).length;
+}
+
+function chapterShort(chapter: string): string {
+  const parts = chapter.split("·").map((s) => s.trim());
+  return parts.length > 1 ? parts.slice(1).join(" · ") : chapter;
+}
+
 export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: string | null }) {
   const { subject, stage } = useEducationScope();
-  const [savedState, setSavedState] = useState<SavedState>({ aiLessons: [], overrides: {} });
-  const [activeLessonId, setActiveLessonId] = useState<string>(
+  const initialLesson =
     initialLessonId && BUILTIN_LESSON_MINDMAPS.some((l) => l.id === initialLessonId)
-      ? initialLessonId
-      : BUILTIN_LESSON_MINDMAPS[0].id,
-  );
-  const [lessonSearch, setLessonSearch] = useState("");
-  const [selectedNodeId, setSelectedNodeId] = useState<string>(BUILTIN_LESSON_MINDMAPS[0].root.id);
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
-  const [presentMode, setPresentMode] = useState(false);
-  const [revealStep, setRevealStep] = useState(1);
-  const [expandedExamples, setExpandedExamples] = useState<Set<string>>(() => new Set());
-  const [isFullscreen, setIsFullscreen] = useState(false);
+      ? BUILTIN_LESSON_MINDMAPS.find((l) => l.id === initialLessonId)!
+      : BUILTIN_LESSON_MINDMAPS[0];
 
-  // Camera state for pan & zoom
-  const [cam, setCam] = useState({ x: 40, y: 240, zoom: 0.92 });
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const workspaceRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<null | { startX: number; startY: number; camX: number; camY: number }>(null);
+  const [savedState, setSavedState] = useState<SavedState>({ aiLessons: [], overrides: {} });
+  const [activeLessonId, setActiveLessonId] = useState<string>(initialLesson.id);
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(initialLesson.root.id);
+  const [tocQuery, setTocQuery] = useState("");
+  const [tocHidden, setTocHidden] = useState(false);
+
+  // Progressive disclosure state for textbook tree (Book -> Lesson -> Section)
+  const [openBooks, setOpenBooks] = useState<Set<string>>(() => new Set([extractBookName(initialLesson), "AI 定制新课"]));
+  const [openLessons, setOpenLessons] = useState<Set<string>>(() => new Set([initialLesson.id]));
+  const [openSubNodes, setOpenSubNodes] = useState<Set<string>>(() => new Set());
+
+  // Right reading pane state
+  const [expandedExamples, setExpandedExamples] = useState<Set<string>>(() => new Set());
+  const [expandedChildCards, setExpandedChildCards] = useState<Set<string>>(() => new Set());
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const shellRef = useRef<HTMLDivElement | null>(null);
 
   // AI generation modal
   const [aiOpen, setAiOpen] = useState(false);
@@ -131,7 +144,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState("");
 
-  // Node edit / add child / add example forms
+  // Inline editors
   const [editingNode, setEditingNode] = useState(false);
   const [editDraft, setEditDraft] = useState({ label: "", summary: "", formula: "", teachingCue: "" });
   const [addingChild, setAddingChild] = useState(false);
@@ -144,7 +157,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   const [addingExample, setAddingExample] = useState(false);
   const [exampleDraft, setExampleDraft] = useState({ title: "", stem: "", answer: "", usageTip: "", analysis: "" });
 
-  // Live SQLite bank matches
+  // Live SQLite question bank recommendations
   const [bankMatches, setBankMatches] = useState<ApiQuestionRow[]>([]);
   const [bankLoading, setBankLoading] = useState(false);
   const [bankNotice, setBankNotice] = useState("");
@@ -158,10 +171,15 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       const loaded = loadSavedState();
       setSavedState(loaded);
       if (initialLessonId) {
-        const exists =
-          BUILTIN_LESSON_MINDMAPS.some((l) => l.id === initialLessonId) ||
-          loaded.aiLessons.some((l) => l.id === initialLessonId);
-        if (exists) setActiveLessonId(initialLessonId);
+        const match =
+          loaded.aiLessons.find((l) => l.id === initialLessonId) ??
+          BUILTIN_LESSON_MINDMAPS.find((l) => l.id === initialLessonId);
+        if (match) {
+          setActiveLessonId(match.id);
+          setSelectedNodeId(match.root.id);
+          setOpenBooks((prev) => new Set([...prev, extractBookName(match)]));
+          setOpenLessons((prev) => new Set([...prev, match.id]));
+        }
       }
     }, 0);
     return () => window.clearTimeout(timer);
@@ -174,96 +192,37 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   }, [savedState]);
 
   const filteredLessons = useMemo(() => {
-    const q = lessonSearch.trim().toLowerCase();
+    const q = tocQuery.trim().toLowerCase();
     if (!q) return allLessons;
-    return allLessons.filter(
-      (l) =>
-        l.title.toLowerCase().includes(q) ||
-        l.chapter.toLowerCase().includes(q) ||
-        l.grade.toLowerCase().includes(q),
-    );
-  }, [allLessons, lessonSearch]);
+    return allLessons.filter((l) => {
+      if (l.title.toLowerCase().includes(q) || l.chapter.toLowerCase().includes(q) || l.grade.toLowerCase().includes(q)) {
+        return true;
+      }
+      return computeRevealSequence(l.root).some((nid) => {
+        const n = findNodeById(l.root, nid);
+        return n ? n.label.toLowerCase().includes(q) || n.summary.toLowerCase().includes(q) : false;
+      });
+    });
+  }, [allLessons, tocQuery]);
+
+  const bookGroups = useMemo(() => groupLessonsByBook(filteredLessons), [filteredLessons]);
 
   const activeLesson = useMemo(
     () => allLessons.find((l) => l.id === activeLessonId) ?? allLessons[0],
     [allLessons, activeLessonId],
   );
 
-  const revealSequence = useMemo(
-    () => computeRevealSequence(activeLesson.root),
-    [activeLesson.root],
-  );
+  // Ordered sequence of nodes in the active lesson for book-style Previous / Next flipping
+  const pageSequence = useMemo(() => {
+    const ids = computeRevealSequence(activeLesson.root);
+    return ids.map((id) => findNodeById(activeLesson.root, id)).filter((n): n is MindmapNode => Boolean(n));
+  }, [activeLesson.root]);
 
-  const revealedIdSet = useMemo(() => {
-    if (!presentMode) return null;
-    const count = Math.min(Math.max(1, revealStep), revealSequence.length);
-    return new Set(revealSequence.slice(0, count));
-  }, [presentMode, revealStep, revealSequence]);
-
-  const layout = useMemo(
-    () => layoutMindmapTree(activeLesson.root, { collapsedIds, revealedIds: revealedIdSet }),
-    [activeLesson.root, collapsedIds, revealedIdSet],
-  );
-
-  const selectedNode = useMemo(
-    () => findNodeById(activeLesson.root, selectedNodeId) ?? activeLesson.root,
-    [activeLesson.root, selectedNodeId],
-  );
-
-  const fitCamera = useCallback((targetLayout = layout) => {
-    const stageEl = stageRef.current;
-    if (!stageEl || !targetLayout.nodes.length) return;
-    const rect = stageEl.getBoundingClientRect();
-    const padX = 56;
-    const padY = 56;
-    const availW = Math.max(240, rect.width - padX * 2);
-    const availH = Math.max(240, rect.height - padY * 2);
-    const zoom = Math.max(0.52, Math.min(1.06, Math.min(availW / targetLayout.bounds.width, availH / targetLayout.bounds.height)));
-    const centerX = (targetLayout.bounds.minX + targetLayout.bounds.maxX) / 2;
-    const centerY = (targetLayout.bounds.minY + targetLayout.bounds.maxY) / 2;
-    setCam({
-      zoom: Number(zoom.toFixed(3)),
-      x: rect.width / 2 - centerX * zoom,
-      y: rect.height / 2 - centerY * zoom,
-    });
-  }, [layout]);
-
-  // Auto-fit when switching lessons
-  const fitLessonIdRef = useRef<string>("");
-  useEffect(() => {
-    if (fitLessonIdRef.current === activeLesson.id) return;
-    fitLessonIdRef.current = activeLesson.id;
-    const timer = window.setTimeout(() => {
-      const full = layoutMindmapTree(activeLesson.root);
-      fitCamera(full);
-    }, 30);
-    return () => window.clearTimeout(timer);
-  }, [activeLesson.id, activeLesson.root, fitCamera]);
-
-  // Non-passive wheel zoom on canvas stage
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement | null)?.closest(".lm-hud")) return;
-      e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.1 : 0.91;
-      setCam((prev) => {
-        const nextZoom = Math.max(0.45, Math.min(1.85, Number((prev.zoom * factor).toFixed(3))));
-        const ratio = nextZoom / prev.zoom;
-        return {
-          zoom: nextZoom,
-          x: px - (px - prev.x) * ratio,
-          y: py - (py - prev.y) * ratio,
-        };
-      });
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  const currentPageIndex = Math.max(0, pageSequence.findIndex((n) => n.id === selectedNodeId));
+  const selectedNode = pageSequence[currentPageIndex] ?? activeLesson.root;
+  const prevNode = currentPageIndex > 0 ? pageSequence[currentPageIndex - 1] : null;
+  const nextNode = currentPageIndex < pageSequence.length - 1 ? pageSequence[currentPageIndex + 1] : null;
+  const isRootView = selectedNode.id === activeLesson.root.id;
 
   // Track fullscreen changes
   useEffect(() => {
@@ -272,34 +231,58 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  const stepReveal = useCallback((delta: number) => {
-    setRevealStep((prev) => {
-      const next = Math.min(revealSequence.length, Math.max(1, prev + delta));
-      const newId = revealSequence[next - 1];
-      if (newId) setSelectedNodeId(newId);
-      return next;
-    });
-  }, [revealSequence]);
-
-  // Keyboard shortcuts during step-by-step blackboard reveal mode
+  // Keyboard Alt+Left / Alt+Right for flipping sections
   useEffect(() => {
-    if (!presentMode || presenter) return;
+    if (presenter) return;
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key === "ArrowRight" || e.key === " ") {
+      if (e.altKey && e.key === "ArrowRight" && nextNode) {
         e.preventDefault();
-        stepReveal(1);
-      } else if (e.key === "ArrowLeft") {
+        setSelectedNodeId(nextNode.id);
+      } else if (e.altKey && e.key === "ArrowLeft" && prevNode) {
         e.preventDefault();
-        stepReveal(-1);
+        setSelectedNodeId(prevNode.id);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [presentMode, presenter, stepReveal]);
+  }, [presenter, nextNode, prevNode]);
 
-  // Save lesson mutation helper
+  const toggleSetItem = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, key: string) => {
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const openLesson = (lesson: LessonMindmap) => {
+    const book = extractBookName(lesson);
+    setActiveLessonId(lesson.id);
+    setSelectedNodeId(lesson.root.id);
+    setOpenBooks((prev) => new Set([...prev, book]));
+    setOpenLessons((prev) => {
+      const next = new Set(prev);
+      next.add(lesson.id);
+      return next;
+    });
+    setEditingNode(false);
+    setAddingChild(false);
+    setAddingExample(false);
+  };
+
+  const selectSection = (lesson: LessonMindmap, nodeId: string) => {
+    setActiveLessonId(lesson.id);
+    setSelectedNodeId(nodeId);
+    setOpenBooks((prev) => new Set([...prev, extractBookName(lesson)]));
+    setOpenLessons((prev) => new Set([...prev, lesson.id]));
+    setEditingNode(false);
+    setAddingChild(false);
+    setAddingExample(false);
+  };
+
   const updateActiveLesson = useCallback(
     (updater: (lesson: LessonMindmap) => LessonMindmap) => {
       setSavedState((prev) => {
@@ -318,7 +301,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
     [activeLesson],
   );
 
-  // Fetch matching real questions from local SQLite question bank for the selected node
+  // Fetch matching real questions from local SQLite bank for the selected section
   useEffect(() => {
     let cancelled = false;
     const tag = selectedNode.searchTag || activeLesson.root.searchTag || "";
@@ -329,7 +312,6 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       setBankLoading(true);
       setBankNotice("");
       try {
-        // First try exact tag match
         const params = new URLSearchParams({ pageSize: "6", page: "1" });
         if (tag) params.set("tag", tag);
         else params.set("q", kw);
@@ -337,24 +319,22 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
         let data = (await res.json().catch(() => null)) as { questions?: ApiQuestionRow[] } | null;
         let rows = Array.isArray(data?.questions) ? data.questions : [];
 
-        // If tag yielded nothing, fall back to keyword search
         if (rows.length === 0 && tag && kw) {
-          const fallbackParams = new URLSearchParams({ pageSize: "6", page: "1", q: kw });
-          res = await fetch(`/api/questions?${fallbackParams}`, { cache: "no-store" });
+          const fbParams = new URLSearchParams({ pageSize: "6", page: "1", q: kw });
+          res = await fetch(`/api/questions?${fbParams}`, { cache: "no-store" });
           data = (await res.json().catch(() => null)) as { questions?: ApiQuestionRow[] } | null;
           rows = Array.isArray(data?.questions) ? data.questions : [];
         }
 
         if (!cancelled) {
-          // Favor easy/medium questions first for new-lesson teaching
           const rank: Record<string, number> = { easy: 0, medium: 1, hard: 2, challenge: 3 };
           rows.sort((a, b) => (rank[a.difficulty ?? "medium"] ?? 1) - (rank[b.difficulty ?? "medium"] ?? 1));
-          setBankMatches(rows.slice(0, 5));
+          setBankMatches(rows.slice(0, 6));
         }
       } catch {
         if (!cancelled) {
           setBankMatches([]);
-          setBankNotice("题库暂未响应，可直接查看上方内置示范例题。");
+          setBankNotice("题库暂未响应，可先查看上方示范例题。");
         }
       } finally {
         if (!cancelled) setBankLoading(false);
@@ -367,29 +347,8 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
     };
   }, [selectedNode.id, selectedNode.searchTag, selectedNode.searchKeywords, selectedNode.label, activeLesson.root.searchTag]);
 
-  const selectLesson = (lesson: LessonMindmap) => {
-    setActiveLessonId(lesson.id);
-    setSelectedNodeId(lesson.root.id);
-    setCollapsedIds(new Set());
-    setPresentMode(false);
-    setRevealStep(1);
-    setEditingNode(false);
-    setAddingChild(false);
-    setAddingExample(false);
-    fitLessonIdRef.current = "";
-  };
-
-  const toggleCollapse = (nodeId: string) => {
-    setCollapsedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(nodeId)) next.delete(nodeId);
-      else next.add(nodeId);
-      return next;
-    });
-  };
-
   const toggleFullscreen = async () => {
-    const el = workspaceRef.current;
+    const el = shellRef.current;
     if (!el) return;
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -417,9 +376,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
         }),
       });
       const payload = (await res.json().catch(() => null)) as { lesson?: LessonMindmap; error?: string } | null;
-      if (!res.ok || !payload?.lesson) {
-        throw new Error(payload?.error || `生成失败（${res.status}）`);
-      }
+      if (!res.ok || !payload?.lesson) throw new Error(payload?.error || `生成失败（${res.status}）`);
       const newLesson = payload.lesson;
       setSavedState((prev) => {
         const next: SavedState = {
@@ -432,7 +389,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       setAiOpen(false);
       setAiTopic("");
       setAiFocus("");
-      selectLesson(newLesson);
+      openLesson(newLesson);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : "AI 生成失败，请稍后重试。");
     } finally {
@@ -452,7 +409,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       return next;
     });
     if (activeLesson.id === id) {
-      selectLesson(BUILTIN_LESSON_MINDMAPS[0]);
+      openLesson(BUILTIN_LESSON_MINDMAPS[0]);
     }
   };
 
@@ -499,11 +456,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       ...lesson,
       root: appendChildNode(lesson.root, selectedNode.id, newChild),
     }));
-    setCollapsedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(selectedNode.id);
-      return next;
-    });
+    setOpenSubNodes((prev) => new Set([...prev, selectedNode.id]));
     setChildDraft({ label: "", kind: "method", summary: "", formula: "" });
     setAddingChild(false);
     setSelectedNodeId(newId);
@@ -525,7 +478,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       title: exampleDraft.title.trim() || `小例题 ${(selectedNode.examples?.length ?? 0) + 1}`,
       stem: exampleDraft.stem.trim(),
       answer: exampleDraft.answer.trim() || "略",
-      usageTip: exampleDraft.usageTip.trim() || "对照本节点定义与核心公式代入求解。",
+      usageTip: exampleDraft.usageTip.trim() || "对照本节定义与核心公式代入求解。",
       analysis: exampleDraft.analysis.trim() || undefined,
     };
     updateActiveLesson((lesson) => ({
@@ -565,9 +518,9 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
     updateActiveLesson((lesson) => ({
       ...lesson,
       root: updateNodeInTree(lesson.root, selectedNode.id, (n) => {
-        const current = n.pinnedQuestions ?? [];
-        if (current.some((item) => item.id === pinned.id)) return n;
-        return { ...n, pinnedQuestions: [...current, pinned] };
+        const cur = n.pinnedQuestions ?? [];
+        if (cur.some((item) => item.id === pinned.id)) return n;
+        return { ...n, pinnedQuestions: [...cur, pinned] };
       }),
     }));
   };
@@ -606,281 +559,263 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
     [activeLesson, selectedNode.label, selectedNode.searchTag],
   );
   const nodeMeta = MINDMAP_KIND_META[selectedNode.kind] ?? MINDMAP_KIND_META.concept;
+  const activeBook = extractBookName(activeLesson);
+  const isSearching = Boolean(tocQuery.trim());
+
+  // Recursive outline renderer for Level 3+ sections
+  const renderOutlineNode = (lesson: LessonMindmap, node: MindmapNode, indexLabel: string, depth: number) => {
+    const meta = MINDMAP_KIND_META[node.kind] ?? MINDMAP_KIND_META.concept;
+    const isActive = lesson.id === activeLesson.id && node.id === selectedNode.id;
+    const hasKids = Boolean(node.children?.length);
+    const expanded = isSearching || openSubNodes.has(node.id);
+    const exCount = (node.examples?.length ?? 0) + (node.pinnedQuestions?.length ?? 0);
+
+    return (
+      <div key={node.id} className="lb-tree-node">
+        <div className={`lb-toc-section depth-${depth}${isActive ? " active" : ""}`}>
+          {hasKids ? (
+            <button
+              type="button"
+              className="lb-chevron-btn"
+              aria-label={expanded ? "收起子要点" : "展开子要点"}
+              onClick={() => toggleSetItem(setOpenSubNodes, node.id)}
+            >
+              {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            </button>
+          ) : (
+            <span className="lb-dot-spacer"><i style={{ background: meta.color }} /></span>
+          )}
+          <button
+            type="button"
+            className="lb-toc-section-btn"
+            onClick={() => selectSection(lesson, node.id)}
+          >
+            {depth === 0 && <span className="lb-sec-num">{indexLabel}</span>}
+            <span className="lb-sec-title"><MathText text={node.label} /></span>
+            {exCount > 0 && <span className="lb-sec-count">例{exCount}</span>}
+          </button>
+        </div>
+        {hasKids && expanded && (
+          <div className="lb-tree-children">
+            {node.children!.map((child, idx) =>
+              renderOutlineNode(lesson, child, `${indexLabel}.${idx + 1}`, depth + 1),
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div className="lm-root" ref={workspaceRef}>
-      {/* Top Lesson Picker & Presentation Toolbar */}
-      <div className="lm-toolbar">
-        <div className="lm-lesson-bar">
-          <div className="lm-search-box">
-            <Search size={14} />
-            <input
-              value={lessonSearch}
-              onChange={(e) => setLessonSearch(e.target.value)}
-              placeholder="搜索新课课题（如 单调性、椭圆、导数）…"
-            />
+    <div className={`lb-shell${tocHidden ? " toc-hidden" : ""}`} ref={shellRef}>
+      {/* Left Pane: Progressive Book-Style Directory (册别 → 课题 → 小节 → 子要点) */}
+      {!tocHidden && (
+        <aside className="lb-sidebar" aria-label="教材新课目录">
+          <div className="lb-sidebar-head">
+            <div className="lb-sidebar-title">
+              <BookOpen size={15} />
+              <span>新课目录</span>
+              <small>{allLessons.length} 节</small>
+            </div>
+            <button
+              type="button"
+              className="lb-icon-btn"
+              onClick={() => setTocHidden(true)}
+              title="收起目录"
+              aria-label="收起目录"
+            >
+              <PanelLeftClose size={15} />
+            </button>
           </div>
-          <div className="lm-lesson-pills" role="tablist" aria-label="选择新课导图">
-            {filteredLessons.map((lesson) => (
-              <button
-                key={lesson.id}
-                type="button"
-                role="tab"
-                aria-selected={lesson.id === activeLesson.id}
-                className={`lm-lesson-pill${lesson.id === activeLesson.id ? " active" : ""}`}
-                onClick={() => selectLesson(lesson)}
-              >
-                {lesson.source === "ai" && <Sparkles size={11} />}
-                <span>{lesson.title}</span>
-              </button>
-            ))}
-          </div>
-        </div>
 
-        <div className="lm-actions-bar">
-          <button
-            type="button"
-            className="boost-btn primary small"
-            onClick={() => { setAiError(""); setAiOpen(true); }}
-          >
-            <Sparkles size={14} /> AI 生成新课导图
-          </button>
-          <button
-            type="button"
-            className={`boost-btn small${presentMode ? " accent" : " subtle"}`}
-            onClick={() => {
-              if (presentMode) {
-                setPresentMode(false);
-              } else {
-                setPresentMode(true);
-                setRevealStep(1);
-                setSelectedNodeId(activeLesson.root.id);
-              }
-            }}
-          >
-            <Play size={13} /> {presentMode ? "退出逐层演示" : "逐层演示"}
-          </button>
-          <button
-            type="button"
-            className="boost-btn small subtle"
-            disabled={!totalLessonExamples.length}
-            onClick={() =>
-              setPresenter({
-                title: `${activeLesson.title} · 新课配套例题`,
-                questions: totalLessonExamples,
-                initialIndex: 0,
+          <div className="lb-sidebar-tools">
+            <label className="lb-toc-search">
+              <Search size={14} />
+              <input
+                value={tocQuery}
+                onChange={(e) => setTocQuery(e.target.value)}
+                placeholder="搜索册别、课题或知识点…"
+              />
+              {tocQuery && (
+                <button type="button" onClick={() => setTocQuery("")} aria-label="清空搜索">
+                  <X size={13} />
+                </button>
+              )}
+            </label>
+            <button
+              type="button"
+              className="boost-btn primary small lb-ai-trigger"
+              onClick={() => { setAiError(""); setAiOpen(true); }}
+            >
+              <Sparkles size={13} /> AI 生成新课
+            </button>
+          </div>
+
+          <nav className="lb-toc-scroll" aria-label="章节层级树">
+            {bookGroups.length === 0 ? (
+              <p className="lb-empty-note">没有找到匹配的章节或知识点。</p>
+            ) : (
+              bookGroups.map((group) => {
+                const bookExpanded = isSearching || openBooks.has(group.book);
+                return (
+                  <div key={group.book} className="lb-book-group">
+                    <button
+                      type="button"
+                      className={`lb-book-row${bookExpanded ? " expanded" : ""}`}
+                      aria-expanded={bookExpanded}
+                      onClick={() => toggleSetItem(setOpenBooks, group.book)}
+                    >
+                      <span className="lb-book-left">
+                        {bookExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        <strong>{group.book}</strong>
+                      </span>
+                      <span className="lb-book-count">{group.lessons.length}</span>
+                    </button>
+
+                    {bookExpanded && (
+                      <div className="lb-book-lessons">
+                        {group.lessons.map((lesson) => {
+                          const lessonExpanded = isSearching || openLessons.has(lesson.id);
+                          const isLessonSelected = lesson.id === activeLesson.id;
+                          const exTotal = countLessonExamples(lesson);
+                          return (
+                            <div key={lesson.id} className="lb-lesson-group">
+                              <div className={`lb-lesson-row${isLessonSelected ? " current" : ""}${isLessonSelected && isRootView ? " active" : ""}`}>
+                                <button
+                                  type="button"
+                                  className="lb-chevron-btn"
+                                  aria-label={lessonExpanded ? "收起本节目录" : "展开本节目录"}
+                                  onClick={() => toggleSetItem(setOpenLessons, lesson.id)}
+                                >
+                                  {lessonExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="lb-lesson-btn"
+                                  onClick={() => openLesson(lesson)}
+                                >
+                                  <span className="lb-lesson-meta">
+                                    {lesson.source === "ai" && <Sparkles size={10} />}
+                                    {chapterShort(lesson.chapter)} · {lesson.grade}
+                                  </span>
+                                  <span className="lb-lesson-name">{lesson.title}</span>
+                                </button>
+                                {exTotal > 0 && <span className="lb-lesson-ex">{exTotal}题</span>}
+                                {lesson.source === "ai" && (
+                                  <button
+                                    type="button"
+                                    className="lb-lesson-del"
+                                    title="删除此 AI 课题"
+                                    aria-label="删除此 AI 课题"
+                                    onClick={() => handleDeleteAiLesson(lesson.id)}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
+                              </div>
+
+                              {lessonExpanded && lesson.root.children && lesson.root.children.length > 0 && (
+                                <div className="lb-lesson-sections">
+                                  {lesson.root.children.map((sec, idx) =>
+                                    renderOutlineNode(lesson, sec, String(idx + 1).padStart(2, "0"), 0),
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
               })
-            }
-          >
-            <Presentation size={14} /> 整课例题投屏 ({totalLessonExamples.length})
-          </button>
-          <button
-            type="button"
-            className="boost-icon-btn"
-            onClick={() => void toggleFullscreen()}
-            title={isFullscreen ? "退出全屏" : "全屏板书演示"}
-            aria-label={isFullscreen ? "退出全屏" : "全屏演示"}
-          >
-            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </button>
-        </div>
-      </div>
+            )}
+          </nav>
+        </aside>
+      )}
 
-      {/* Step-by-step Blackboard Reveal Strip */}
-      {presentMode && (
-        <div className="lm-reveal-bar">
-          <span className="lm-reveal-badge">
-            <BookOpen size={13} /> 课堂逐层展开 · 第 <strong>{revealStep}</strong> / {revealSequence.length} 步
-          </span>
-          <div className="lm-reveal-controls">
-            <button type="button" className="boost-btn small subtle" disabled={revealStep <= 1} onClick={() => stepReveal(-1)}>
-              <ChevronLeft size={14} /> 上一步
-            </button>
-            <button type="button" className="boost-btn small primary" disabled={revealStep >= revealSequence.length} onClick={() => stepReveal(1)}>
-              下一步 <ChevronRight size={14} />
-            </button>
+      {/* Right Pane: Spacious Editorial Book Page */}
+      <section className="lb-reader" aria-label="新课讲义正文">
+        {/* Top Breadcrumb + Presentation Bar */}
+        <header className="lb-reader-topbar">
+          <div className="lb-breadcrumb-row">
+            {tocHidden && (
+              <button
+                type="button"
+                className="lb-icon-btn"
+                onClick={() => setTocHidden(false)}
+                title="展开目录"
+                aria-label="展开目录"
+              >
+                <PanelLeftOpen size={15} />
+              </button>
+            )}
+            <nav className="lb-breadcrumb" aria-label="当前章节位置">
+              <span>{activeBook}</span>
+              <ChevronRight size={13} />
+              <button
+                type="button"
+                className={isRootView ? "current" : ""}
+                onClick={() => setSelectedNodeId(activeLesson.root.id)}
+              >
+                {activeLesson.title}
+              </button>
+              {!isRootView && (
+                <>
+                  <ChevronRight size={13} />
+                  <strong className="current"><MathText text={selectedNode.label} /></strong>
+                </>
+              )}
+            </nav>
+          </div>
+
+          <div className="lb-reader-actions">
             <button
               type="button"
               className="boost-btn small subtle"
-              onClick={() => {
-                setRevealStep(revealSequence.length);
-                fitCamera(layoutMindmapTree(activeLesson.root));
-              }}
+              disabled={!totalLessonExamples.length}
+              onClick={() =>
+                setPresenter({
+                  title: `${activeLesson.title} · 新课配套例题`,
+                  questions: totalLessonExamples,
+                  initialIndex: 0,
+                })
+              }
             >
-              全部展开
+              <Presentation size={14} /> 整课例题投屏 ({totalLessonExamples.length})
             </button>
-          </div>
-          <small className="lm-reveal-hint">快捷键：空格 / → 下一步，← 上一步</small>
-        </div>
-      )}
-
-      {/* Main Split Workspace: Mindmap Canvas + Teaching & Example Inspector */}
-      <div className="lm-workspace">
-        <div
-          className="lm-stage"
-          ref={stageRef}
-          onPointerDown={(e) => {
-            if ((e.target as HTMLElement | null)?.closest(".lm-node-card, .lm-hud")) return;
-            dragRef.current = { startX: e.clientX, startY: e.clientY, camX: cam.x, camY: cam.y };
-            (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            const d = dragRef.current;
-            if (!d) return;
-            setCam((prev) => ({
-              ...prev,
-              x: d.camX + (e.clientX - d.startX),
-              y: d.camY + (e.clientY - d.startY),
-            }));
-          }}
-          onPointerUp={() => { dragRef.current = null; }}
-          onPointerCancel={() => { dragRef.current = null; }}
-        >
-          <div className="lm-lesson-caption">
-            <span>{activeLesson.chapter} · {activeLesson.grade}</span>
-            <strong>{activeLesson.title}</strong>
-            {activeLesson.source === "ai" && (
-              <button type="button" className="lm-delete-lesson-btn" onClick={() => handleDeleteAiLesson(activeLesson.id)} title="删除该 AI 导图">
-                <Trash2 size={12} />
-              </button>
-            )}
-          </div>
-
-          <div
-            className="lm-world"
-            style={{ transform: `translate3d(${cam.x.toFixed(1)}px, ${cam.y.toFixed(1)}px, 0) scale(${cam.zoom})` }}
-          >
-            {/* Smooth Cubic Bezier Connectors */}
-            <svg className="lm-edges-svg" aria-hidden="true">
-              {layout.edges.map((edge) => {
-                const dx = Math.max(36, (edge.x2 - edge.x1) * 0.52);
-                const d = `M ${edge.x1} ${edge.y1} C ${edge.x1 + dx} ${edge.y1}, ${edge.x2 - dx} ${edge.y2}, ${edge.x2} ${edge.y2}`;
-                return (
-                  <path
-                    key={edge.id}
-                    d={d}
-                    stroke={edge.color}
-                    strokeWidth={edge.depth === 1 ? 2.4 : 1.8}
-                    strokeOpacity={0.55}
-                    fill="none"
-                  />
-                );
-              })}
-            </svg>
-
-            {/* Mindmap Node Cards */}
-            {layout.nodes.map((item) => {
-              const meta = MINDMAP_KIND_META[item.node.kind] ?? MINDMAP_KIND_META.concept;
-              const isSelected = item.id === selectedNode.id;
-              const qCount = item.exampleCount + item.pinnedCount;
-              return (
-                <div
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  className={`lm-node-card kind-${item.node.kind}${item.depth === 0 ? " is-root" : ""}${isSelected ? " is-selected" : ""}`}
-                  style={{
-                    left: `${item.x}px`,
-                    top: `${item.y}px`,
-                    width: `${item.width}px`,
-                    minHeight: `${item.height}px`,
-                    ["--node-accent" as string]: meta.color,
-                  }}
-                  onClick={() => setSelectedNodeId(item.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setSelectedNodeId(item.id);
-                    }
-                  }}
-                >
-                  <div className="lm-node-top">
-                    <span className="lm-node-kind">
-                      <i style={{ background: meta.color }} />
-                      {meta.shortLabel}
-                    </span>
-                    {qCount > 0 && (
-                      <span className="lm-node-ex-badge" title={`含 ${qCount} 道配套例题`}>
-                        例 {qCount}
-                      </span>
-                    )}
-                  </div>
-                  <div className="lm-node-title">
-                    <MathText text={item.node.label} />
-                  </div>
-                  {item.node.formula && (
-                    <div className="lm-node-formula">
-                      <MathText text={item.node.formula} />
-                    </div>
-                  )}
-                  {item.hasChildren && !presentMode && (
-                    <button
-                      type="button"
-                      className="lm-collapse-dot"
-                      aria-label={item.isCollapsed ? `展开 ${item.hiddenChildCount} 个子节点` : "收起子节点"}
-                      title={item.isCollapsed ? `展开 ${item.hiddenChildCount} 个子节点` : "收起子节点"}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleCollapse(item.id);
-                      }}
-                    >
-                      {item.isCollapsed ? `+${item.hiddenChildCount}` : "−"}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="lm-hud">
             <button
               type="button"
-              aria-label="放大导图"
-              onClick={() => setCam((p) => ({ ...p, zoom: Math.min(1.85, Number((p.zoom * 1.15).toFixed(3))) }))}
+              className="boost-icon-btn"
+              onClick={() => void toggleFullscreen()}
+              title={isFullscreen ? "退出全屏" : "全屏讲课"}
+              aria-label={isFullscreen ? "退出全屏" : "全屏讲课"}
             >
-              <Plus size={14} />
-            </button>
-            <span>{Math.round(cam.zoom * 100)}%</span>
-            <button
-              type="button"
-              aria-label="缩小导图"
-              onClick={() => setCam((p) => ({ ...p, zoom: Math.max(0.45, Number((p.zoom * 0.87).toFixed(3))) }))}
-            >
-              <Minus size={14} />
-            </button>
-            <button type="button" aria-label="居中适配" title="居中适配整张导图" onClick={() => fitCamera()}>
-              <Maximize2 size={13} />
+              {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </button>
           </div>
+        </header>
 
-          <div className="lm-legend">
-            {(["prereq", "concept", "property", "method", "pitfall"] as const).map((k) => (
-              <span key={k}>
-                <i style={{ background: MINDMAP_KIND_META[k].color }} />
-                {MINDMAP_KIND_META[k].label}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* Right Teaching & Example Inspector */}
-        <aside className="lm-inspector" aria-label="节点讲解与配套例题">
-          <div className="lm-inspector-head">
-            <div className="lm-inspector-badges">
-              <span className="lm-kind-pill" style={{ color: nodeMeta.color, borderColor: nodeMeta.color }}>
-                {nodeMeta.label}
+        {/* Scrollable Editorial Body */}
+        <div className="lb-reader-body">
+          {/* Page Hero */}
+          <div className="lb-page-hero">
+            <div className="lb-hero-badges">
+              <span className="lb-kind-pill" style={{ color: nodeMeta.color, borderColor: nodeMeta.color }}>
+                {isRootView ? `${activeLesson.chapter} · ${activeLesson.grade}` : nodeMeta.label}
               </span>
               {isOverridden && (
-                <button type="button" className="lm-reset-link" onClick={resetLessonOverride} title="恢复此课初始内容">
-                  <RotateCcw size={12} /> 恢复默认
+                <button type="button" className="lb-reset-link" onClick={resetLessonOverride}>
+                  <RotateCcw size={12} /> 恢复默认内容
                 </button>
               )}
             </div>
-            <div className="lm-inspector-title-row">
+
+            <div className="lb-hero-title-row">
               <h2><MathText text={selectedNode.label} /></h2>
-              <div className="lm-node-tool-btns">
-                <button type="button" onClick={startEditNode} title="编辑节点" aria-label="编辑节点">
-                  <Pencil size={13} />
+              <div className="lb-node-tool-btns">
+                <button type="button" onClick={startEditNode} title="编辑本节内容" aria-label="编辑本节">
+                  <Pencil size={13} /> <span>编辑</span>
                 </button>
                 <button
                   type="button"
@@ -889,56 +824,57 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
                     setEditingNode(false);
                     setAddingExample(false);
                   }}
-                  title="添加子节点"
-                  aria-label="添加子节点"
+                  title="添加子要点"
+                  aria-label="添加子要点"
                 >
-                  <Plus size={14} />
+                  <Plus size={14} /> <span>子要点</span>
                 </button>
-                {selectedNode.id !== activeLesson.root.id && (
-                  <button type="button" className="danger" onClick={handleRemoveNode} title="删除此节点" aria-label="删除此节点">
+                {!isRootView && (
+                  <button type="button" className="danger" onClick={handleRemoveNode} title="删除本节" aria-label="删除本节">
                     <Trash2 size={13} />
                   </button>
                 )}
               </div>
             </div>
-            <p className="lm-node-summary"><MathText text={selectedNode.summary} /></p>
+
+            <p className="lb-hero-summary"><MathText text={selectedNode.summary} /></p>
           </div>
 
           {/* Inline Node Editor */}
           {editingNode && (
-            <div className="lm-inline-form">
+            <div className="lb-inline-form">
               <label>
-                <span>节点标题</span>
+                <span>标题</span>
                 <input value={editDraft.label} onChange={(e) => setEditDraft((p) => ({ ...p, label: e.target.value }))} />
               </label>
               <label>
-                <span>核心讲解</span>
-                <textarea rows={2} value={editDraft.summary} onChange={(e) => setEditDraft((p) => ({ ...p, summary: e.target.value }))} />
+                <span>精炼讲解</span>
+                <textarea rows={3} value={editDraft.summary} onChange={(e) => setEditDraft((p) => ({ ...p, summary: e.target.value }))} />
               </label>
               <label>
-                <span>重点公式（可用 $...$）</span>
-                <input value={editDraft.formula} onChange={(e) => setEditDraft((p) => ({ ...p, formula: e.target.value }))} placeholder="如：$f'(x)>0$" />
+                <span>核心公式（支持 $...$）</span>
+                <input value={editDraft.formula} onChange={(e) => setEditDraft((p) => ({ ...p, formula: e.target.value }))} />
               </label>
               <label>
                 <span>课堂引入 / 板书提示</span>
                 <input value={editDraft.teachingCue} onChange={(e) => setEditDraft((p) => ({ ...p, teachingCue: e.target.value }))} />
               </label>
-              <div className="lm-inline-form-actions">
+              <div className="lb-inline-form-actions">
                 <button type="button" className="boost-btn small subtle" onClick={() => setEditingNode(false)}>取消</button>
-                <button type="button" className="boost-btn small primary" onClick={saveEditNode}><Check size={13} /> 保存</button>
+                <button type="button" className="boost-btn small primary" onClick={saveEditNode}><Check size={13} /> 保存修改</button>
               </div>
             </div>
           )}
 
-          {/* Add Child Node Form */}
+          {/* Add Child Form */}
           {addingChild && (
-            <div className="lm-inline-form">
+            <div className="lb-inline-form">
               <label>
-                <span>子节点名称</span>
-                <input value={childDraft.label} onChange={(e) => setChildDraft((p) => ({ ...p, label: e.target.value }))} placeholder="如：常用放缩不等式" />
+                <span>子要点名称</span>
+                <input value={childDraft.label} onChange={(e) => setChildDraft((p) => ({ ...p, label: e.target.value }))} placeholder="如：常用放缩技巧" />
               </label>
               <label>
-                <span>节点类型</span>
+                <span>类型</span>
                 <select value={childDraft.kind} onChange={(e) => setChildDraft((p) => ({ ...p, kind: e.target.value as MindmapNodeKind }))}>
                   <option value="prereq">前置旧知</option>
                   <option value="concept">核心概念</option>
@@ -955,177 +891,272 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
                 <span>公式（可选）</span>
                 <input value={childDraft.formula} onChange={(e) => setChildDraft((p) => ({ ...p, formula: e.target.value }))} />
               </label>
-              <div className="lm-inline-form-actions">
+              <div className="lb-inline-form-actions">
                 <button type="button" className="boost-btn small subtle" onClick={() => setAddingChild(false)}>取消</button>
-                <button type="button" className="boost-btn small primary" onClick={saveAddChild}><Plus size={13} /> 添加</button>
+                <button type="button" className="boost-btn small primary" onClick={saveAddChild}><Plus size={13} /> 添加子要点</button>
               </div>
             </div>
           )}
 
-          {/* Formula Box */}
-          {selectedNode.formula && (
-            <div className="lm-formula-box">
-              <span className="lm-formula-label">核心公式 / 结论</span>
-              <div className="lm-formula-math"><MathText text={selectedNode.formula} /></div>
-            </div>
-          )}
-
-          {/* Teaching Cue */}
-          {selectedNode.teachingCue && (
-            <div className="lm-teaching-cue">
-              <Lightbulb size={15} />
-              <div>
-                <strong>课堂提问 / 板书建议</strong>
-                <p><MathText text={selectedNode.teachingCue} /></p>
-              </div>
-            </div>
-          )}
-
-          {/* Curated Demonstration Examples ("怎么用这个知识点") */}
-          <div className="lm-section">
-            <div className="lm-section-head">
-              <h4>示范例题 · 讲清怎么用 ({selectedNode.examples?.length ?? 0})</h4>
-              <button
-                type="button"
-                className="lm-mini-btn"
-                onClick={() => {
-                  setAddingExample((v) => !v);
-                  setEditingNode(false);
-                  setAddingChild(false);
-                }}
-              >
-                <Plus size={12} /> 补充一题
-              </button>
-            </div>
-
-            {addingExample && (
-              <div className="lm-inline-form">
-                <label>
-                  <span>例题标题</span>
-                  <input value={exampleDraft.title} onChange={(e) => setExampleDraft((p) => ({ ...p, title: e.target.value }))} placeholder="如：入门代入练手" />
-                </label>
-                <label>
-                  <span>题干（支持 $...$ 公式）</span>
-                  <textarea rows={2} value={exampleDraft.stem} onChange={(e) => setExampleDraft((p) => ({ ...p, stem: e.target.value }))} />
-                </label>
-                <label>
-                  <span>知识点怎么用（一句话点拨）</span>
-                  <input value={exampleDraft.usageTip} onChange={(e) => setExampleDraft((p) => ({ ...p, usageTip: e.target.value }))} placeholder="告诉学生看到什么条件就套这条性质" />
-                </label>
-                <label>
-                  <span>答案</span>
-                  <input value={exampleDraft.answer} onChange={(e) => setExampleDraft((p) => ({ ...p, answer: e.target.value }))} />
-                </label>
-                <label>
-                  <span>解析（可选）</span>
-                  <textarea rows={2} value={exampleDraft.analysis} onChange={(e) => setExampleDraft((p) => ({ ...p, analysis: e.target.value }))} />
-                </label>
-                <div className="lm-inline-form-actions">
-                  <button type="button" className="boost-btn small subtle" onClick={() => setAddingExample(false)}>取消</button>
-                  <button type="button" className="boost-btn small primary" onClick={saveAddExample}><Check size={13} /> 保存例题</button>
+          {/* Formula Hero & Teaching Cue */}
+          {(selectedNode.formula || selectedNode.teachingCue) && (
+            <div className="lb-callout-grid">
+              {selectedNode.formula && (
+                <div className="lb-formula-box">
+                  <span className="lb-formula-label">核心公式 / 结论</span>
+                  <div className="lb-formula-math"><MathText text={selectedNode.formula} /></div>
                 </div>
-              </div>
-            )}
+              )}
+              {selectedNode.teachingCue && (
+                <div className="lb-teaching-cue">
+                  <Lightbulb size={16} />
+                  <div>
+                    <strong>课堂导入 / 板书建议</strong>
+                    <p><MathText text={selectedNode.teachingCue} /></p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
-            {(!selectedNode.examples || selectedNode.examples.length === 0) ? (
-              <p className="lm-empty-note">当前节点暂无内置小例题，可从下方「本机题库配题」一键挂题，或点击「补充一题」自己写。</p>
-            ) : (
-              <div className="lm-example-list">
-                {selectedNode.examples.map((ex, idx) => {
-                  const isExp = expandedExamples.has(ex.id);
+          {/* Root View: Spacious Numbered Chapter Outline Cards */}
+          {isRootView && selectedNode.children && selectedNode.children.length > 0 && (
+            <div className="lb-block">
+              <div className="lb-block-head">
+                <h3>本节知识脉络目录</h3>
+                <button
+                  type="button"
+                  className="boost-btn primary small"
+                  onClick={() => nextNode && setSelectedNodeId(nextNode.id)}
+                >
+                  开始第一节讲解 <ArrowRight size={14} />
+                </button>
+              </div>
+              <div className="lb-outline-cards">
+                {selectedNode.children.map((sec, idx) => {
+                  const meta = MINDMAP_KIND_META[sec.kind] ?? MINDMAP_KIND_META.concept;
+                  const exCount = (sec.examples?.length ?? 0) + (sec.pinnedQuestions?.length ?? 0);
                   return (
-                    <article key={ex.id} className="lm-example-card">
-                      <div className="lm-example-head">
-                        <span className="lm-example-title">例 {idx + 1} · {ex.title}</span>
-                        <div className="lm-example-btns">
-                          <button
-                            type="button"
-                            className="lm-mini-btn accent"
-                            onClick={() =>
-                              setPresenter({
-                                title: `${selectedNode.label} · ${ex.title}`,
-                                questions: [exampleToPresenterQuestion(ex, selectedNode.label, `例 ${idx + 1}`)],
-                              })
-                            }
-                          >
-                            <Presentation size={11} /> 投屏
-                          </button>
-                          <button
-                            type="button"
-                            className="lm-mini-icon"
-                            title="移除此例题"
-                            aria-label="移除此例题"
-                            onClick={() => removeExample(ex.id)}
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
+                    <button
+                      key={sec.id}
+                      type="button"
+                      className="lb-outline-card"
+                      style={{ ["--card-accent" as string]: meta.color }}
+                      onClick={() => setSelectedNodeId(sec.id)}
+                    >
+                      <div className="lb-outline-card-top">
+                        <span className="lb-outline-index">{String(idx + 1).padStart(2, "0")}</span>
+                        <span className="lb-outline-kind" style={{ color: meta.color }}>{meta.label}</span>
+                        {exCount > 0 && <span className="lb-outline-badge">例 {exCount}</span>}
                       </div>
-                      <div className="lm-example-stem"><MathText text={ex.stem} /></div>
-                      <div className="lm-usage-tip">
-                        <strong>怎么用：</strong><MathText text={ex.usageTip} />
-                      </div>
-                      <button
-                        type="button"
-                        className="lm-expand-answer-btn"
-                        onClick={() =>
-                          setExpandedExamples((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(ex.id)) next.delete(ex.id);
-                            else next.add(ex.id);
-                            return next;
-                          })
-                        }
-                      >
-                        <Eye size={12} />
-                        <span>{isExp ? "收起答案与解析" : "查看答案与解析"}</span>
-                        <ChevronDown size={12} className={isExp ? "rotated" : ""} />
-                      </button>
-                      {isExp && (
-                        <div className="lm-example-solution">
-                          <div><strong>答案：</strong><MathText text={ex.answer} /></div>
-                          {ex.analysis && <div><strong>解析：</strong><MathText text={ex.analysis} /></div>}
-                        </div>
+                      <strong><MathText text={sec.label} /></strong>
+                      <p><MathText text={sec.summary} /></p>
+                      {sec.formula && (
+                        <div className="lb-outline-formula"><MathText text={sec.formula} /></div>
                       )}
-                    </article>
+                      <span className="lb-outline-open">展开本节 <ArrowRight size={13} /></span>
+                    </button>
                   );
                 })}
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {/* Non-Root View: Inline Expandable Sub-points Accordion */}
+          {!isRootView && selectedNode.children && selectedNode.children.length > 0 && (
+            <div className="lb-block">
+              <div className="lb-block-head">
+                <h3>本节子要点（点击展开）</h3>
+              </div>
+              <div className="lb-accordion-list">
+                {selectedNode.children.map((child, idx) => {
+                  const meta = MINDMAP_KIND_META[child.kind] ?? MINDMAP_KIND_META.concept;
+                  const isExp = expandedChildCards.has(child.id);
+                  const exCount = (child.examples?.length ?? 0) + (child.pinnedQuestions?.length ?? 0);
+                  return (
+                    <div key={child.id} className="lb-accordion-item">
+                      <button
+                        type="button"
+                        className="lb-accordion-trigger"
+                        onClick={() => toggleSetItem(setExpandedChildCards, child.id)}
+                      >
+                        <span className="lb-accordion-left">
+                          <i style={{ background: meta.color }} />
+                          <strong>{idx + 1}. <MathText text={child.label} /></strong>
+                          {exCount > 0 && <small>例 {exCount}</small>}
+                        </span>
+                        <span className="lb-accordion-right">
+                          <span
+                            className="lb-jump-link"
+                            role="link"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedNodeId(child.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.stopPropagation();
+                                setSelectedNodeId(child.id);
+                              }
+                            }}
+                          >
+                            精讲此条
+                          </span>
+                          <ChevronDown size={15} className={isExp ? "rotated" : ""} />
+                        </span>
+                      </button>
+                      {isExp && (
+                        <div className="lb-accordion-body">
+                          <p><MathText text={child.summary} /></p>
+                          {child.formula && <div className="lb-outline-formula"><MathText text={child.formula} /></div>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Demonstration Examples ("讲清知识点怎么用") */}
+          {(!isRootView || (selectedNode.examples?.length ?? 0) > 0 || addingExample) && (
+            <div className="lb-block">
+              <div className="lb-block-head">
+                <h3>示范例题 · 讲清怎么用 ({selectedNode.examples?.length ?? 0})</h3>
+                <button
+                  type="button"
+                  className="boost-btn small subtle"
+                  onClick={() => {
+                    setAddingExample((v) => !v);
+                    setEditingNode(false);
+                    setAddingChild(false);
+                  }}
+                >
+                  <Plus size={13} /> 补充一道例题
+                </button>
+              </div>
+
+              {addingExample && (
+                <div className="lb-inline-form">
+                  <label>
+                    <span>例题标题</span>
+                    <input value={exampleDraft.title} onChange={(e) => setExampleDraft((p) => ({ ...p, title: e.target.value }))} placeholder="如：入门代入练手" />
+                  </label>
+                  <label>
+                    <span>题干（支持 $...$）</span>
+                    <textarea rows={2} value={exampleDraft.stem} onChange={(e) => setExampleDraft((p) => ({ ...p, stem: e.target.value }))} />
+                  </label>
+                  <label>
+                    <span>知识点怎么用（一句话点拨）</span>
+                    <input value={exampleDraft.usageTip} onChange={(e) => setExampleDraft((p) => ({ ...p, usageTip: e.target.value }))} />
+                  </label>
+                  <label>
+                    <span>参考答案</span>
+                    <input value={exampleDraft.answer} onChange={(e) => setExampleDraft((p) => ({ ...p, answer: e.target.value }))} />
+                  </label>
+                  <label>
+                    <span>分步解析（可选）</span>
+                    <textarea rows={2} value={exampleDraft.analysis} onChange={(e) => setExampleDraft((p) => ({ ...p, analysis: e.target.value }))} />
+                  </label>
+                  <div className="lb-inline-form-actions">
+                    <button type="button" className="boost-btn small subtle" onClick={() => setAddingExample(false)}>取消</button>
+                    <button type="button" className="boost-btn small primary" onClick={saveAddExample}><Check size={13} /> 保存例题</button>
+                  </div>
+                </div>
+              )}
+
+              {(!selectedNode.examples || selectedNode.examples.length === 0) ? (
+                <p className="lb-empty-note">这一节暂时没有内置示范例题，可以从下方「题库智能配题」一键挂题，或点右上角「补充一道例题」。</p>
+              ) : (
+                <div className="lb-example-list">
+                  {selectedNode.examples.map((ex, idx) => {
+                    const isExp = expandedExamples.has(ex.id);
+                    return (
+                      <article key={ex.id} className="lb-example-card">
+                        <div className="lb-example-head">
+                          <span className="lb-example-title">例 {idx + 1} · {ex.title}</span>
+                          <div className="lb-example-btns">
+                            <button
+                              type="button"
+                              className="lm-mini-btn accent"
+                              onClick={() =>
+                                setPresenter({
+                                  title: `${selectedNode.label} · ${ex.title}`,
+                                  questions: [exampleToPresenterQuestion(ex, selectedNode.label, `例 ${idx + 1}`)],
+                                })
+                              }
+                            >
+                              <Presentation size={12} /> 投屏讲解
+                            </button>
+                            <button
+                              type="button"
+                              className="lm-mini-icon"
+                              title="移除此例题"
+                              aria-label="移除此例题"
+                              onClick={() => removeExample(ex.id)}
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="lb-example-stem"><MathText text={ex.stem} /></div>
+                        <div className="lb-usage-tip">
+                          <strong>怎么用：</strong><MathText text={ex.usageTip} />
+                        </div>
+                        <button
+                          type="button"
+                          className="lm-expand-answer-btn"
+                          onClick={() => toggleSetItem(setExpandedExamples, ex.id)}
+                        >
+                          <Eye size={13} />
+                          <span>{isExp ? "收起答案与解析" : "查看答案与解析"}</span>
+                          <ChevronDown size={13} className={isExp ? "rotated" : ""} />
+                        </button>
+                        {isExp && (
+                          <div className="lb-example-solution">
+                            <div><strong>答案：</strong><MathText text={ex.answer} /></div>
+                            {ex.analysis && <div><strong>解析：</strong><MathText text={ex.analysis} /></div>}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Pinned Real Bank Questions */}
           {Boolean(selectedNode.pinnedQuestions?.length) && (
-            <div className="lm-section">
-              <div className="lm-section-head">
-                <h4>已挂题库例题 ({selectedNode.pinnedQuestions!.length})</h4>
+            <div className="lb-block">
+              <div className="lb-block-head">
+                <h3>已挂到本节的题库例题 ({selectedNode.pinnedQuestions!.length})</h3>
               </div>
-              <div className="lm-example-list">
+              <div className="lb-bank-grid">
                 {selectedNode.pinnedQuestions!.map((pq) => (
-                  <article key={pq.id} className="lm-example-card pinned">
-                    <div className="lm-example-head">
-                      <span className="lm-example-title"><Pin size={11} /> {typeLabels[pq.type as QuestionType] ?? pq.type}</span>
-                      <div className="lm-example-btns">
-                        <button
-                          type="button"
-                          className="lm-mini-btn accent"
-                          onClick={() => setPresenter({ title: `${selectedNode.label} · 题库例题`, questions: [pq] })}
-                        >
-                          <Presentation size={11} /> 投屏
-                        </button>
-                        <button
-                          type="button"
-                          className="lm-mini-icon"
-                          title="从本节点取消挂载"
-                          aria-label="取消挂载"
-                          onClick={() => unpinBankQuestion(pq.id)}
-                        >
-                          <PinOff size={12} />
-                        </button>
-                      </div>
+                  <article key={pq.id} className="lb-bank-card is-pinned">
+                    <div className="lb-bank-meta">
+                      <span><Pin size={10} /> {typeLabels[pq.type as QuestionType] ?? pq.type}</span>
+                      {pq.difficulty && <span>{difficultyLabels[pq.difficulty]}</span>}
                     </div>
-                    <div className="lm-example-stem"><MathText text={pq.stem.slice(0, 140) + (pq.stem.length > 140 ? "…" : "")} /></div>
-                    {pq.sourceLabel && <small className="lm-source-note">{pq.sourceLabel}</small>}
+                    <div className="lb-bank-stem"><MathText text={pq.stem.slice(0, 160) + (pq.stem.length > 160 ? "…" : "")} /></div>
+                    <div className="lb-bank-actions">
+                      <button
+                        type="button"
+                        className="lm-mini-btn accent"
+                        onClick={() => setPresenter({ title: `${selectedNode.label} · 题库例题`, questions: [pq] })}
+                      >
+                        <Presentation size={11} /> 投屏讲解
+                      </button>
+                      <button
+                        type="button"
+                        className="lm-mini-btn"
+                        onClick={() => unpinBankQuestion(pq.id)}
+                      >
+                        <PinOff size={11} /> 取消挂载
+                      </button>
+                    </div>
                   </article>
                 ))}
               </div>
@@ -1133,33 +1164,33 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
           )}
 
           {/* Live SQLite Bank Recommendations */}
-          <div className="lm-section">
-            <div className="lm-section-head">
-              <h4>题库智能配题（优先入门/中档）</h4>
-              {bankLoading && <LoaderCircle size={13} className="spin" />}
+          <div className="lb-block">
+            <div className="lb-block-head">
+              <h3>题库智能配题（优先基础 / 中档入门题）</h3>
+              {bankLoading && <LoaderCircle size={14} className="spin" />}
             </div>
-            {bankNotice && <p className="lm-empty-note">{bankNotice}</p>}
+            {bankNotice && <p className="lb-empty-note">{bankNotice}</p>}
             {!bankLoading && bankMatches.length === 0 && !bankNotice && (
-              <p className="lm-empty-note">题库中暂未匹配到相关已入库题目。</p>
+              <p className="lb-empty-note">暂未在题库中匹配到相关已入库题目。</p>
             )}
-            <div className="lm-bank-list">
+            <div className="lb-bank-grid">
               {bankMatches.map((q) => {
                 const alreadyPinned = pinnedIds.has(q.id);
                 return (
-                  <div key={q.id} className="lm-bank-item">
-                    <div className="lm-bank-meta">
+                  <article key={q.id} className="lb-bank-card">
+                    <div className="lb-bank-meta">
                       <span>{typeLabels[q.type as QuestionType] ?? q.type}</span>
-                      {q.difficulty && <span className={`diff-${q.difficulty}`}>{difficultyLabels[q.difficulty]}</span>}
+                      {q.difficulty && <span>{difficultyLabels[q.difficulty]}</span>}
                     </div>
-                    <div className="lm-bank-stem"><MathText text={q.stem.slice(0, 100) + (q.stem.length > 100 ? "…" : "")} /></div>
-                    <div className="lm-bank-actions">
+                    <div className="lb-bank-stem"><MathText text={q.stem.slice(0, 120) + (q.stem.length > 120 ? "…" : "")} /></div>
+                    <div className="lb-bank-actions">
                       <button
                         type="button"
                         className={`lm-mini-btn${alreadyPinned ? " pinned" : ""}`}
                         disabled={alreadyPinned}
                         onClick={() => pinBankQuestion(q)}
                       >
-                        {alreadyPinned ? <><Check size={11} /> 已挂载</> : <><Pin size={11} /> 挂到本节点</>}
+                        {alreadyPinned ? <><Check size={11} /> 已挂载</> : <><Pin size={11} /> 挂到本节</>}
                       </button>
                       <button
                         type="button"
@@ -1185,14 +1216,14 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
                         <Presentation size={11} /> 投屏讲题
                       </button>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
           </div>
 
-          {/* Cross-App Links */}
-          <div className="lm-quick-links">
+          {/* Cross-App Shortcuts */}
+          <div className="lb-cross-links">
             <Link
               href={`/math-lab?module=${encodeURIComponent(labInfo.module)}${labInfo.subPreset ? `&preset=${encodeURIComponent(labInfo.subPreset)}` : ""}`}
               className="boost-btn small subtle"
@@ -1203,22 +1234,47 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
               href={`/question-studio?mode=blueprint&tag=${encodeURIComponent(selectedNode.searchTag || activeLesson.root.searchTag || selectedNode.label)}`}
               className="boost-btn small subtle"
             >
-              <PenTool size={14} /> AI 原创一题
+              <PenTool size={14} /> 针对本节 AI 原创一题
             </Link>
           </div>
-        </aside>
-      </div>
+        </div>
 
-      {/* AI Lesson Mindmap Generation Modal */}
+        {/* Book-Flip Pagination Footer */}
+        <footer className="lb-pager">
+          <button
+            type="button"
+            className="lb-pager-btn"
+            disabled={!prevNode}
+            onClick={() => prevNode && setSelectedNodeId(prevNode.id)}
+          >
+            <ChevronLeft size={15} />
+            <span>{prevNode ? `上一节：${prevNode.label}` : "已是本课首页"}</span>
+          </button>
+          <span className="lb-pager-progress">
+            第 <strong>{currentPageIndex + 1}</strong> / {pageSequence.length} 节
+          </span>
+          <button
+            type="button"
+            className="lb-pager-btn next"
+            disabled={!nextNode}
+            onClick={() => nextNode && setSelectedNodeId(nextNode.id)}
+          >
+            <span>{nextNode ? `下一节：${nextNode.label}` : "已是最后一节"}</span>
+            <ChevronRight size={15} />
+          </button>
+        </footer>
+      </section>
+
+      {/* AI Lesson Generation Modal */}
       {aiOpen && (
         <div className="settings-modal-backdrop" onClick={() => !aiBusy && setAiOpen(false)}>
-          <div className="settings-modal lm-ai-modal" role="dialog" aria-modal="true" aria-label="AI 生成新课思维导图" onClick={(e) => e.stopPropagation()}>
+          <div className="settings-modal lm-ai-modal" role="dialog" aria-modal="true" aria-label="AI 生成新课目录讲义" onClick={(e) => e.stopPropagation()}>
             <header className="settings-modal-head">
-              <span><Sparkles size={15} /> AI 生成新课思维导图</span>
+              <span><Sparkles size={15} /> AI 生成新课目录讲义</span>
               <button type="button" className="settings-modal-close" aria-label="关闭" onClick={() => !aiBusy && setAiOpen(false)}>×</button>
             </header>
             <form className="lm-ai-form" onSubmit={(e) => void handleGenerateAi(e)}>
-              <p className="lm-ai-desc">输入你要上的新课课题，AI 会按「前置旧知 → 核心概念 → 性质定理 → 题型方法 → 易错警示」自动生成导图并配上示范例题与用法点拨。</p>
+              <p className="lm-ai-desc">输入你要上的新课课题，AI 会自动生成可逐级展开的翻书式章节目录，并配上示范例题与「怎么用」点拨。</p>
               <label>
                 <span>课题名称 *</span>
                 <input
@@ -1250,7 +1306,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
               <div className="lm-ai-actions">
                 <button type="button" className="boost-btn subtle" disabled={aiBusy} onClick={() => setAiOpen(false)}>取消</button>
                 <button type="submit" className="boost-btn primary" disabled={aiBusy || !aiTopic.trim()}>
-                  {aiBusy ? <><LoaderCircle size={14} className="spin" /> 正在生成…</> : <><Sparkles size={14} /> 立即生成导图</>}
+                  {aiBusy ? <><LoaderCircle size={14} className="spin" /> 正在生成…</> : <><Sparkles size={14} /> 立即生成新课</>}
                 </button>
               </div>
             </form>
@@ -1258,7 +1314,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
         </div>
       )}
 
-      {/* Classroom Presenter Overlay */}
+      {/* ClassroomPresenter Overlay */}
       {presenter && (
         <ClassroomPresenter
           title={presenter.title}
