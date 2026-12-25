@@ -2,8 +2,10 @@
  * 高中数学「新课思维导图」纯数据模型、内置 22 节新课导图（覆盖人教A版五册全部 18 章）、自动布局引擎与 AI 解析器。
  * 纯 TypeScript，无 server-only 依赖，可直接用于客户端渲染与单元测试。
  */
+import { stageFromGrade, type EducationStage } from "./education-taxonomy.ts";
 import type { QuestionDifficulty } from "./types.ts";
 import { EXTRA_BUILTIN_LESSONS } from "./lesson-mindmap-catalog.ts";
+import { MIDDLE_BUILTIN_LESSONS } from "./lesson-mindmap-middle.ts";
 
 export type MindmapNodeKind = "root" | "prereq" | "concept" | "property" | "method" | "pitfall";
 
@@ -50,6 +52,7 @@ export type LessonMindmap = {
   chapter: string;
   subtitle: string;
   grade: string;
+  stage?: EducationStage;
   accent: string;
   mathLabModule?: string;
   mathLabPreset?: string;
@@ -396,11 +399,19 @@ export function collectAllNodes(root: MindmapNode): MindmapNode[] {
 
 const BOOK_ORDER = [
   "AI 定制新课",
+  // 高中五册
   "必修第一册",
   "必修第二册",
   "选择性必修一",
   "选择性必修二",
   "选择性必修三",
+  // 初中逻辑递进六篇
+  "第一篇 数与代数",
+  "第二篇 方程与不等式",
+  "第三篇 函数家族",
+  "第四篇 直线形几何",
+  "第五篇 变换与相似",
+  "第六篇 圆与概率统计",
 ];
 
 export type BookLessonGroup = {
@@ -523,6 +534,7 @@ export function parseLessonMindmapJson(
   rawText: string,
   fallbackTitle: string,
   fallbackGrade = "高一",
+  fallbackStage?: EducationStage,
 ): LessonMindmap {
   const jsonCandidate = extractJsonText(rawText).replace(/,\s*([}\]])/g, "$1");
   let parsed: unknown;
@@ -596,12 +608,14 @@ export function parseLessonMindmapJson(
     throw new Error("AI 生成的导图分支为空，请补充更明确的课题名称后重试。");
   }
 
+  const resolvedGrade = String(obj.grade ?? fallbackGrade).trim() || fallbackGrade;
   return {
     id: makeId("ai-lesson"),
     title: String(obj.title ?? fallbackTitle).trim() || fallbackTitle,
     chapter: String(obj.chapter ?? "AI 新课定制").trim() || "AI 新课定制",
     subtitle: String(obj.subtitle ?? "按先修 → 概念 → 性质 → 方法 → 易错梳理").trim(),
-    grade: String(obj.grade ?? fallbackGrade).trim() || fallbackGrade,
+    grade: resolvedGrade,
+    stage: fallbackStage ?? stageFromGrade(resolvedGrade),
     accent: "#3b82f6",
     source: "ai",
     root,
@@ -1457,3 +1471,14 @@ const lessonById = new Map<string, LessonMindmap>(
 export const BUILTIN_LESSON_MINDMAPS: LessonMindmap[] = LESSON_ORDER
   .map((id) => lessonById.get(id))
   .filter((lesson): lesson is LessonMindmap => Boolean(lesson));
+
+export { MIDDLE_BUILTIN_LESSONS };
+
+/**
+ * 按当前学段返回内置新课目录；小学/大学暂无内置目录时返回空数组（仍支持 AI 生成）。
+ */
+export function getBuiltinLessonsForStage(stage: EducationStage): LessonMindmap[] {
+  if (stage === "middle") return MIDDLE_BUILTIN_LESSONS;
+  if (stage === "high") return BUILTIN_LESSON_MINDMAPS;
+  return [];
+}

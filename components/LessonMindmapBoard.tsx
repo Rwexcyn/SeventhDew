@@ -31,7 +31,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  BUILTIN_LESSON_MINDMAPS,
   MINDMAP_KIND_META,
   appendChildNode,
   collectLessonPresenterQuestions,
@@ -39,6 +38,7 @@ import {
   exampleToPresenterQuestion,
   extractBookName,
   findNodeById,
+  getBuiltinLessonsForStage,
   groupLessonsByBook,
   removeNodeFromTree,
   updateNodeInTree,
@@ -48,6 +48,7 @@ import {
   type MindmapNodeKind,
   type MindmapPinnedQuestion,
 } from "../lib/lesson-mindmap";
+import { gradesByStage, stageFromGrade, stageLabel } from "../lib/education-taxonomy";
 import { inferMathLabModule } from "../lib/math-lab";
 import { difficultyLabels, typeLabels } from "../lib/question-labels";
 import type { QuestionType } from "../lib/types";
@@ -114,20 +115,26 @@ function chapterShort(chapter: string): string {
 
 export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: string | null }) {
   const { subject, stage } = useEducationScope();
+  const stageBuiltins = useMemo(() => getBuiltinLessonsForStage(stage), [stage]);
+  const stageGrades = gradesByStage[stage] ?? ["高一", "高二", "高三"];
   const initialLesson =
-    initialLessonId && BUILTIN_LESSON_MINDMAPS.some((l) => l.id === initialLessonId)
-      ? BUILTIN_LESSON_MINDMAPS.find((l) => l.id === initialLessonId)!
-      : BUILTIN_LESSON_MINDMAPS[0];
+    initialLessonId && stageBuiltins.some((l) => l.id === initialLessonId)
+      ? stageBuiltins.find((l) => l.id === initialLessonId)!
+      : (stageBuiltins[0] ?? null);
 
   const [savedState, setSavedState] = useState<SavedState>({ aiLessons: [], overrides: {} });
-  const [activeLessonId, setActiveLessonId] = useState<string>(initialLesson.id);
-  const [selectedNodeId, setSelectedNodeId] = useState<string>(initialLesson.root.id);
+  const [activeLessonId, setActiveLessonId] = useState<string>(initialLesson?.id ?? "");
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(initialLesson?.root.id ?? "");
   const [tocQuery, setTocQuery] = useState("");
   const [tocHidden, setTocHidden] = useState(false);
 
   // Progressive disclosure state for textbook tree (Book -> Lesson -> Section)
-  const [openBooks, setOpenBooks] = useState<Set<string>>(() => new Set([extractBookName(initialLesson), "AI 定制新课"]));
-  const [openLessons, setOpenLessons] = useState<Set<string>>(() => new Set([initialLesson.id]));
+  const [openBooks, setOpenBooks] = useState<Set<string>>(
+    () => new Set([...(initialLesson ? [extractBookName(initialLesson)] : []), "AI 定制新课"]),
+  );
+  const [openLessons, setOpenLessons] = useState<Set<string>>(
+    () => new Set(initialLesson ? [initialLesson.id] : []),
+  );
   const [openSubNodes, setOpenSubNodes] = useState<Set<string>>(() => new Set());
 
   // Right reading pane state
@@ -139,7 +146,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   // AI generation modal
   const [aiOpen, setAiOpen] = useState(false);
   const [aiTopic, setAiTopic] = useState("");
-  const [aiGrade, setAiGrade] = useState("高一");
+  const [aiGrade, setAiGrade] = useState(stageGrades[0] ?? "高一");
   const [aiFocus, setAiFocus] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState("");
@@ -170,26 +177,37 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
     const timer = window.setTimeout(() => {
       const loaded = loadSavedState();
       setSavedState(loaded);
+      const stageAi = loaded.aiLessons.filter((l) => (l.stage ?? stageFromGrade(l.grade)) === stage);
       if (initialLessonId) {
         const match =
-          loaded.aiLessons.find((l) => l.id === initialLessonId) ??
-          BUILTIN_LESSON_MINDMAPS.find((l) => l.id === initialLessonId);
+          stageAi.find((l) => l.id === initialLessonId) ??
+          stageBuiltins.find((l) => l.id === initialLessonId);
         if (match) {
           setActiveLessonId(match.id);
           setSelectedNodeId(match.root.id);
           setOpenBooks((prev) => new Set([...prev, extractBookName(match)]));
           setOpenLessons((prev) => new Set([...prev, match.id]));
+          return;
         }
+      }
+      if (stageBuiltins.length === 0 && stageAi.length > 0) {
+        const firstAi = stageAi[0];
+        setActiveLessonId(firstAi.id);
+        setSelectedNodeId(firstAi.root.id);
+        setOpenBooks((prev) => new Set([...prev, extractBookName(firstAi)]));
+        setOpenLessons((prev) => new Set([...prev, firstAi.id]));
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [initialLessonId]);
+  }, [initialLessonId, stage, stageBuiltins]);
 
   const allLessons = useMemo<LessonMindmap[]>(() => {
-    const builtins = BUILTIN_LESSON_MINDMAPS.map((l) => savedState.overrides[l.id] ?? l);
-    const aiOnes = savedState.aiLessons.map((l) => savedState.overrides[l.id] ?? l);
+    const builtins = stageBuiltins.map((l) => savedState.overrides[l.id] ?? l);
+    const aiOnes = savedState.aiLessons
+      .filter((l) => (l.stage ?? stageFromGrade(l.grade)) === stage)
+      .map((l) => savedState.overrides[l.id] ?? l);
     return [...aiOnes, ...builtins];
-  }, [savedState]);
+  }, [savedState, stage, stageBuiltins]);
 
   const filteredLessons = useMemo(() => {
     const q = tocQuery.trim().toLowerCase();
@@ -207,22 +225,23 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
 
   const bookGroups = useMemo(() => groupLessonsByBook(filteredLessons), [filteredLessons]);
 
-  const activeLesson = useMemo(
-    () => allLessons.find((l) => l.id === activeLessonId) ?? allLessons[0],
+  const activeLesson = useMemo<LessonMindmap | null>(
+    () => allLessons.find((l) => l.id === activeLessonId) ?? allLessons[0] ?? null,
     [allLessons, activeLessonId],
   );
 
   // Ordered sequence of nodes in the active lesson for book-style Previous / Next flipping
   const pageSequence = useMemo(() => {
+    if (!activeLesson) return [];
     const ids = computeRevealSequence(activeLesson.root);
     return ids.map((id) => findNodeById(activeLesson.root, id)).filter((n): n is MindmapNode => Boolean(n));
-  }, [activeLesson.root]);
+  }, [activeLesson]);
 
   const currentPageIndex = Math.max(0, pageSequence.findIndex((n) => n.id === selectedNodeId));
-  const selectedNode = pageSequence[currentPageIndex] ?? activeLesson.root;
+  const selectedNode = activeLesson ? (pageSequence[currentPageIndex] ?? activeLesson.root) : null;
   const prevNode = currentPageIndex > 0 ? pageSequence[currentPageIndex - 1] : null;
   const nextNode = currentPageIndex < pageSequence.length - 1 ? pageSequence[currentPageIndex + 1] : null;
-  const isRootView = selectedNode.id === activeLesson.root.id;
+  const isRootView = Boolean(activeLesson && selectedNode && selectedNode.id === activeLesson.root.id);
 
   // Track fullscreen changes
   useEffect(() => {
@@ -285,6 +304,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
 
   const updateActiveLesson = useCallback(
     (updater: (lesson: LessonMindmap) => LessonMindmap) => {
+      if (!activeLesson) return;
       setSavedState((prev) => {
         const current = prev.overrides[activeLesson.id] ?? activeLesson;
         const nextLesson = updater(current);
@@ -302,10 +322,29 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   );
 
   // Fetch matching real questions from local SQLite bank for the selected section
+  const activeRootSearchTag = activeLesson?.root.searchTag ?? "";
+  const selectedNodeIdKey = selectedNode?.id ?? "";
+  const selectedSearchTag = selectedNode?.searchTag ?? "";
+  const selectedFirstKeyword = selectedNode?.searchKeywords?.[0] ?? "";
+  const selectedNodeLabel = selectedNode?.label ?? "";
+
   useEffect(() => {
     let cancelled = false;
-    const tag = selectedNode.searchTag || activeLesson.root.searchTag || "";
-    const kw = selectedNode.searchKeywords?.[0] || selectedNode.label;
+    if (!selectedNodeIdKey) {
+      const clearTimer = window.setTimeout(() => {
+        if (!cancelled) {
+          setBankMatches([]);
+          setBankNotice("");
+          setBankLoading(false);
+        }
+      }, 0);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(clearTimer);
+      };
+    }
+    const tag = selectedSearchTag || activeRootSearchTag || "";
+    const kw = selectedFirstKeyword || selectedNodeLabel;
     if (!tag && !kw) return;
 
     const timer = window.setTimeout(async () => {
@@ -345,7 +384,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [selectedNode.id, selectedNode.searchTag, selectedNode.searchKeywords, selectedNode.label, activeLesson.root.searchTag]);
+  }, [selectedNodeIdKey, selectedSearchTag, selectedFirstKeyword, selectedNodeLabel, activeRootSearchTag]);
 
   const toggleFullscreen = async () => {
     const el = shellRef.current;
@@ -377,7 +416,10 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       });
       const payload = (await res.json().catch(() => null)) as { lesson?: LessonMindmap; error?: string } | null;
       if (!res.ok || !payload?.lesson) throw new Error(payload?.error || `生成失败（${res.status}）`);
-      const newLesson = payload.lesson;
+      const newLesson: LessonMindmap = {
+        ...payload.lesson,
+        stage: payload.lesson.stage ?? stage,
+      };
       setSavedState((prev) => {
         const next: SavedState = {
           aiLessons: [newLesson, ...prev.aiLessons.filter((l) => l.id !== newLesson.id)],
@@ -408,12 +450,17 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
       persistSavedState(next);
       return next;
     });
-    if (activeLesson.id === id) {
-      openLesson(BUILTIN_LESSON_MINDMAPS[0]);
+    if (activeLesson?.id === id) {
+      if (stageBuiltins[0]) openLesson(stageBuiltins[0]);
+      else {
+        setActiveLessonId("");
+        setSelectedNodeId("");
+      }
     }
   };
 
   const startEditNode = () => {
+    if (!selectedNode) return;
     setEditDraft({
       label: selectedNode.label,
       summary: selectedNode.summary,
@@ -426,7 +473,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const saveEditNode = () => {
-    if (!editDraft.label.trim()) return;
+    if (!selectedNode || !editDraft.label.trim()) return;
     updateActiveLesson((lesson) => ({
       ...lesson,
       root: updateNodeInTree(lesson.root, selectedNode.id, (n) => ({
@@ -441,7 +488,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const saveAddChild = () => {
-    if (!childDraft.label.trim()) return;
+    if (!selectedNode || !childDraft.label.trim()) return;
     const newId = `node-${Date.now().toString(36)}`;
     const newChild: MindmapNode = {
       id: newId,
@@ -463,7 +510,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const handleRemoveNode = () => {
-    if (selectedNode.id === activeLesson.root.id) return;
+    if (!activeLesson || !selectedNode || selectedNode.id === activeLesson.root.id) return;
     updateActiveLesson((lesson) => ({
       ...lesson,
       root: removeNodeFromTree(lesson.root, selectedNode.id),
@@ -472,7 +519,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const saveAddExample = () => {
-    if (!exampleDraft.stem.trim()) return;
+    if (!selectedNode || !exampleDraft.stem.trim()) return;
     const ex: MindmapInlineExample = {
       id: `ex-${Date.now().toString(36)}`,
       title: exampleDraft.title.trim() || `小例题 ${(selectedNode.examples?.length ?? 0) + 1}`,
@@ -493,6 +540,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const removeExample = (exampleId: string) => {
+    if (!selectedNode) return;
     updateActiveLesson((lesson) => ({
       ...lesson,
       root: updateNodeInTree(lesson.root, selectedNode.id, (n) => ({
@@ -503,6 +551,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const pinBankQuestion = (q: ApiQuestionRow) => {
+    if (!selectedNode) return;
     const pinned: MindmapPinnedQuestion = {
       id: q.id,
       number: q.number,
@@ -526,6 +575,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const unpinBankQuestion = (questionId: string) => {
+    if (!selectedNode) return;
     updateActiveLesson((lesson) => ({
       ...lesson,
       root: updateNodeInTree(lesson.root, selectedNode.id, (n) => ({
@@ -536,6 +586,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   };
 
   const resetLessonOverride = () => {
+    if (!activeLesson) return;
     setSavedState((prev) => {
       const nextOverrides = { ...prev.overrides };
       delete nextOverrides[activeLesson.id];
@@ -545,27 +596,32 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
     });
   };
 
-  const totalLessonExamples = useMemo(() => collectLessonPresenterQuestions(activeLesson), [activeLesson]);
-  const isOverridden = Boolean(savedState.overrides[activeLesson.id]);
+  const totalLessonExamples = useMemo(
+    () => (activeLesson ? collectLessonPresenterQuestions(activeLesson) : []),
+    [activeLesson],
+  );
+  const isOverridden = Boolean(activeLesson && savedState.overrides[activeLesson.id]);
   const pinnedIds = useMemo(
-    () => new Set((selectedNode.pinnedQuestions ?? []).map((p) => p.id)),
-    [selectedNode.pinnedQuestions],
+    () => new Set((selectedNode?.pinnedQuestions ?? []).map((p) => p.id)),
+    [selectedNode],
   );
   const labInfo = useMemo(
     () =>
-      activeLesson.mathLabModule
+      activeLesson?.mathLabModule
         ? { module: activeLesson.mathLabModule, subPreset: activeLesson.mathLabPreset }
-        : inferMathLabModule(activeLesson.title, [selectedNode.label, selectedNode.searchTag ?? ""]),
-    [activeLesson, selectedNode.label, selectedNode.searchTag],
+        : inferMathLabModule(activeLesson?.title ?? "", [selectedNode?.label ?? "", selectedNode?.searchTag ?? ""]),
+    [activeLesson, selectedNode],
   );
-  const nodeMeta = MINDMAP_KIND_META[selectedNode.kind] ?? MINDMAP_KIND_META.concept;
-  const activeBook = extractBookName(activeLesson);
+  const nodeMeta = selectedNode
+    ? (MINDMAP_KIND_META[selectedNode.kind] ?? MINDMAP_KIND_META.concept)
+    : MINDMAP_KIND_META.concept;
+  const activeBook = activeLesson ? extractBookName(activeLesson) : `${stageLabel(stage)}${subject}`;
   const isSearching = Boolean(tocQuery.trim());
 
   // Recursive outline renderer for Level 3+ sections
   const renderOutlineNode = (lesson: LessonMindmap, node: MindmapNode, indexLabel: string, depth: number) => {
     const meta = MINDMAP_KIND_META[node.kind] ?? MINDMAP_KIND_META.concept;
-    const isActive = lesson.id === activeLesson.id && node.id === selectedNode.id;
+    const isActive = lesson.id === activeLesson?.id && node.id === selectedNode?.id;
     const hasKids = Boolean(node.children?.length);
     const expanded = isSearching || openSubNodes.has(node.id);
     const exCount = (node.examples?.length ?? 0) + (node.pinnedQuestions?.length ?? 0);
@@ -676,7 +732,7 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
                       <div className="lb-book-lessons">
                         {group.lessons.map((lesson) => {
                           const lessonExpanded = isSearching || openLessons.has(lesson.id);
-                          const isLessonSelected = lesson.id === activeLesson.id;
+                          const isLessonSelected = lesson.id === activeLesson?.id;
                           const exTotal = countLessonExamples(lesson);
                           return (
                             <div key={lesson.id} className="lb-lesson-group">
@@ -736,6 +792,23 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
 
       {/* Right Pane: Spacious Editorial Book Page */}
       <section className="lb-reader" aria-label="新课讲义正文">
+        {!activeLesson || !selectedNode ? (
+          <div className="lb-reader-body" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: "360px", gap: "12px", textAlign: "center" }}>
+            <BookOpen size={32} opacity={0.4} />
+            <h2 style={{ margin: 0, fontSize: "20px" }}>当前学段（{stageLabel(stage)}{subject}）暂无内置目录</h2>
+            <p className="lb-empty-note" style={{ maxWidth: "420px", margin: 0 }}>
+              目前内置完整目录覆盖「高中数学（22 节）」与「初中数学（18 节）」，也可以直接点击下方按钮让 AI 为当前学段生成专属新课讲义。
+            </p>
+            <button
+              type="button"
+              className="boost-btn primary small"
+              onClick={() => { setAiError(""); setAiOpen(true); }}
+            >
+              <Sparkles size={14} /> AI 生成{stageLabel(stage)}新课
+            </button>
+          </div>
+        ) : (
+        <>
         {/* Top Breadcrumb + Presentation Bar */}
         <header className="lb-reader-topbar">
           <div className="lb-breadcrumb-row">
@@ -1263,6 +1336,8 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
             <ChevronRight size={15} />
           </button>
         </footer>
+        </>
+        )}
       </section>
 
       {/* AI Lesson Generation Modal */}
@@ -1281,16 +1356,20 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
                   required
                   value={aiTopic}
                   onChange={(e) => setAiTopic(e.target.value)}
-                  placeholder="例如：双曲线及其标准方程、平面向量基本定理、二项式定理"
+                  placeholder={
+                    stage === "middle"
+                      ? "例如：二次函数图像与最值、将军饮马最短路径、垂径定理"
+                      : "例如：双曲线及其标准方程、平面向量基本定理、二项式定理"
+                  }
                   autoFocus
                 />
               </label>
               <label>
                 <span>适用年级</span>
                 <select value={aiGrade} onChange={(e) => setAiGrade(e.target.value)}>
-                  <option value="高一">高一</option>
-                  <option value="高二">高二</option>
-                  <option value="高三">高三</option>
+                  {stageGrades.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
                 </select>
               </label>
               <label>

@@ -567,7 +567,7 @@ export function KnowledgeStarMap() {
       </header>
 
       {viewMode === "mindmap" ? (
-        <LessonMindmapBoard initialLessonId={initialLessonId} />
+        <LessonMindmapBoard key={stage} initialLessonId={initialLessonId} />
       ) : (
         <>
 

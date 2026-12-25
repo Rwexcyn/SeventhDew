@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BUILTIN_LESSON_MINDMAPS,
+  MIDDLE_BUILTIN_LESSONS,
   appendChildNode,
   collectAllNodes,
   collectLessonPresenterQuestions,
   computeRevealSequence,
   findNodeById,
+  getBuiltinLessonsForStage,
   groupLessonsByBook,
   layoutMindmapTree,
   parseLessonMindmapJson,
@@ -223,4 +225,115 @@ test("groupLessonsByBook groups all 5 volumes covering 18 chapters and puts AI l
 
   const totalCount = groups.reduce((sum, g) => sum + g.lessons.length, 0);
   assert.equal(totalCount, BUILTIN_LESSON_MINDMAPS.length + 1);
+});
+
+test("middle-school built-in lessons have 18 progressive lessons across 6 modules with clean LaTeX", () => {
+  const middle = getBuiltinLessonsForStage("middle");
+  assert.equal(middle.length, 18);
+  assert.equal(middle, MIDDLE_BUILTIN_LESSONS);
+
+  const highIds = new Set(getBuiltinLessonsForStage("high").map((l) => l.id));
+  const midIds = new Set(middle.map((l) => l.id));
+  assert.equal(highIds.size, 22);
+  assert.equal(midIds.size, 18);
+  for (const id of midIds) {
+    assert.equal(highIds.has(id), false, `Middle lesson ID collides with high school: ${id}`);
+  }
+
+  for (const lesson of middle) {
+    assert.equal(lesson.stage, "middle", `Expected stage=middle on ${lesson.id}`);
+    assert.ok(lesson.id && lesson.title && lesson.chapter);
+    if (lesson.mathLabModule) {
+      assert.ok(
+        VALID_MATH_LAB_MODULES.has(lesson.mathLabModule),
+        `Invalid mathLabModule "${lesson.mathLabModule}" in ${lesson.id}`,
+      );
+    }
+    const allNodes = collectAllNodes(lesson.root);
+    const idSet = new Set(allNodes.map((n) => n.id));
+    assert.equal(idSet.size, allNodes.length, `Duplicate node IDs in ${lesson.id}`);
+    assert.ok(lesson.root.children && lesson.root.children.length >= 3, `Expected >= 3 sections in ${lesson.id}`);
+    const presenterItems = collectLessonPresenterQuestions(lesson);
+    assert.ok(presenterItems.length >= 2, `Expected at least 2 examples in ${lesson.id}`);
+    for (const node of allNodes) {
+      for (const field of [node.label, node.summary, node.formula, node.teachingCue]) {
+        if (field) {
+          assert.equal(
+            CONTROL_CHAR_RE.test(field),
+            false,
+            `Accidental control char in ${lesson.id}/${node.id}: ${JSON.stringify(field)}`,
+          );
+        }
+      }
+      for (const ex of node.examples) {
+        assert.ok(ex.stem.trim().length > 0);
+        assert.ok(ex.answer.trim().length > 0);
+        assert.ok(ex.usageTip.trim().length > 0);
+        for (const field of [ex.title, ex.stem, ex.answer, ex.usageTip, ex.analysis]) {
+          if (field) {
+            assert.equal(
+              CONTROL_CHAR_RE.test(field),
+              false,
+              `Accidental control char in ${lesson.id}/${ex.id}: ${JSON.stringify(field)}`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const first = middle[0];
+  const full = layoutMindmapTree(first.root);
+  for (let i = 0; i < full.nodes.length; i++) {
+    for (let j = i + 1; j < full.nodes.length; j++) {
+      const a = full.nodes[i];
+      const b = full.nodes[j];
+      const overlaps = !(
+        a.x + a.width <= b.x ||
+        b.x + b.width <= a.x ||
+        a.y + a.height <= b.y ||
+        b.y + b.height <= a.y
+      );
+      assert.equal(overlaps, false, `Middle nodes ${a.id} and ${b.id} overlap`);
+    }
+  }
+  const collapsed = layoutMindmapTree(first.root, { collapsedIds: new Set([first.root.children[0].id]) });
+  assert.ok(collapsed.nodes.length < full.nodes.length);
+
+  const groups = groupLessonsByBook(middle);
+  assert.deepEqual(
+    groups.map((g) => [g.book, g.lessons.length]),
+    [
+      ["第一篇 数与代数", 3],
+      ["第二篇 方程与不等式", 3],
+      ["第三篇 函数家族", 3],
+      ["第四篇 直线形几何", 3],
+      ["第五篇 变换与相似", 3],
+      ["第六篇 圆与概率统计", 3],
+    ],
+  );
+});
+
+test("stage routing returns empty array for primary/university and parseLessonMindmapJson infers stage", () => {
+  assert.deepEqual(getBuiltinLessonsForStage("primary"), []);
+  assert.deepEqual(getBuiltinLessonsForStage("university"), []);
+
+  const raw = JSON.stringify({
+    title: "垂径定理",
+    chapter: "第六篇 圆与概率统计",
+    grade: "九年级",
+    root: {
+      label: "垂径定理",
+      summary: "垂直于弦的直径平分弦与弧",
+      children: [
+        { kind: "concept", label: "核心定理", summary: "知二推三" },
+        { kind: "pitfall", label: "易错点", summary: "弦不能是直径" },
+      ],
+    },
+  });
+  const inferred = parseLessonMindmapJson(raw, "垂径定理", "九年级");
+  assert.equal(inferred.stage, "middle");
+
+  const explicit = parseLessonMindmapJson(raw, "垂径定理", "九年级", "middle");
+  assert.equal(explicit.stage, "middle");
 });

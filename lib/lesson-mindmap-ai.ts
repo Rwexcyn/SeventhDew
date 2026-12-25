@@ -1,17 +1,18 @@
 import "server-only";
 import { ensureDatabase } from "../db/bootstrap";
 import { callTextModel } from "./text-model";
+import { isEducationStage } from "./education-taxonomy";
 import { parseLessonMindmapJson, type LessonMindmap } from "./lesson-mindmap";
 
 const MINDMAP_SYSTEM_PROMPT = [
-  "你是资深高中数学特级教师兼教学设计专家。请围绕用户给出的新课课题，设计一张适合【上新课板书讲解】的思维导图 JSON。",
+  "你是资深中小学数学特级教师兼教学设计专家。请围绕用户给出的新课课题，设计一张适合【上新课板书讲解】的思维导图 JSON。",
   "只输出一个合法 JSON 对象，不要 markdown 代码块之外的解释文字。",
   "JSON 结构：",
   `{
   "title": "课题名称",
   "chapter": "教材册别 · 章节（不确定可写 新课定制）",
   "subtitle": "一句话讲清本节主线（≤32字）",
-  "grade": "高一/高二/高三",
+  "grade": "七年级/八年级/九年级/高一/高二/高三",
   "root": {
     "label": "课题名称",
     "kind": "root",
@@ -64,7 +65,7 @@ export async function generateLessonMindmapWithAi(input: {
   if (topic.length > 80) throw new Error("课题名称请控制在 80 字以内。");
 
   await ensureDatabase();
-  const grade = input.grade?.trim() || (input.stage === "middle" ? "初二" : "高一");
+  const grade = input.grade?.trim() || (input.stage === "middle" ? "八年级" : "高一");
   const subject = input.subject?.trim() || "数学";
 
   const userPrompt = [
@@ -86,6 +87,7 @@ export async function generateLessonMindmapWithAi(input: {
     minimumTimeoutMs: 45_000,
   });
 
-  const lesson = parseLessonMindmapJson(result.content, topic, grade);
+  const parsedStage = isEducationStage(input.stage) ? input.stage : undefined;
+  const lesson = parseLessonMindmapJson(result.content, topic, grade, parsedStage);
   return { lesson, model: result.profile.displayName || result.profile.model };
 }
