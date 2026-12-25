@@ -117,10 +117,11 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   const { subject, stage } = useEducationScope();
   const stageBuiltins = useMemo(() => getBuiltinLessonsForStage(stage), [stage]);
   const stageGrades = gradesByStage[stage] ?? ["高一", "高二", "高三"];
-  const initialLesson =
+  const explicitInitialLesson =
     initialLessonId && stageBuiltins.some((l) => l.id === initialLessonId)
       ? stageBuiltins.find((l) => l.id === initialLessonId)!
-      : (stageBuiltins[0] ?? null);
+      : null;
+  const initialLesson = explicitInitialLesson ?? stageBuiltins[0] ?? null;
 
   const [savedState, setSavedState] = useState<SavedState>({ aiLessons: [], overrides: {} });
   const [activeLessonId, setActiveLessonId] = useState<string>(initialLesson?.id ?? "");
@@ -128,12 +129,12 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
   const [tocQuery, setTocQuery] = useState("");
   const [tocHidden, setTocHidden] = useState(false);
 
-  // Progressive disclosure state for textbook tree (Book -> Lesson -> Section)
+  // Progressive disclosure state for textbook tree (Book -> Lesson -> Section): collapsed by default
   const [openBooks, setOpenBooks] = useState<Set<string>>(
-    () => new Set([...(initialLesson ? [extractBookName(initialLesson)] : []), "AI 定制新课"]),
+    () => new Set(explicitInitialLesson ? [extractBookName(explicitInitialLesson)] : []),
   );
   const [openLessons, setOpenLessons] = useState<Set<string>>(
-    () => new Set(initialLesson ? [initialLesson.id] : []),
+    () => new Set(explicitInitialLesson ? [explicitInitialLesson.id] : []),
   );
   const [openSubNodes, setOpenSubNodes] = useState<Set<string>>(() => new Set());
 
@@ -194,8 +195,6 @@ export function LessonMindmapBoard({ initialLessonId }: { initialLessonId?: stri
         const firstAi = stageAi[0];
         setActiveLessonId(firstAi.id);
         setSelectedNodeId(firstAi.root.id);
-        setOpenBooks((prev) => new Set([...prev, extractBookName(firstAi)]));
-        setOpenLessons((prev) => new Set([...prev, firstAi.id]));
       }
     }, 0);
     return () => window.clearTimeout(timer);
