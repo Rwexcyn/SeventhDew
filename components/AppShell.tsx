@@ -13,6 +13,7 @@ import {BarChart3,
   LibraryBig,
   FilePlus2,
   FolderOpen,
+  GitBranch,
   House,
   ClipboardCheck,
   Layers,
@@ -755,6 +756,7 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
             run: () => { router.push(item.href); setCmdOpen(false); setMobileNavOpen(false); },
           }));
         const quickActions = [
+          { id: "nav:mindmap", label: "新课思维导图（上新课配例题）", hint: "页面", icon: GitBranch, run: () => { router.push("/knowledge-map?view=mindmap"); setCmdOpen(false); setMobileNavOpen(false); } },
           { id: "style:minimal", label: "切换到简约风格", hint: "风格", icon: Minus, run: () => { setVisualStyle("minimal"); setCmdOpen(false); } },
           { id: "style:vivid", label: "切换到炫彩风格", hint: "风格", icon: Sparkles, run: () => { setVisualStyle("vivid"); setCmdOpen(false); } },
           { id: "sidebar:toggle", label: sidebarCollapsed ? "展开侧边栏" : "收起侧边栏", hint: "布局", icon: sidebarCollapsed ? PanelLeftOpen : PanelLeftClose, run: () => { setSidebarCollapsed(!sidebarCollapsed); setCmdOpen(false); } },

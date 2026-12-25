@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   BookMarked,
   Compass,
+  GitBranch,
   LibraryBig,
   LoaderCircle,
   Maximize2,
@@ -23,6 +24,7 @@ import { inferMathLabModule } from "../lib/math-lab";
 import { difficultyLabels, typeLabels } from "../lib/question-labels";
 import type { QuestionType } from "../lib/types";
 import { useEducationScope } from "./AppShell";
+import { LessonMindmapBoard } from "./LessonMindmapBoard";
 import { MathText } from "./MathText";
 
 type BgStar = { x: number; y: number; r: number; phase: number; speed: number; alpha: number };
@@ -51,6 +53,8 @@ const BG_STARS = generateBackgroundStars(130);
 
 export function KnowledgeStarMap() {
   const { subject, stage } = useEducationScope();
+  const [viewMode, setViewMode] = useState<"starmap" | "mindmap">("starmap");
+  const [initialLessonId, setInitialLessonId] = useState<string | null>(null);
   const [data, setData] = useState<KnowledgeStarMapData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -88,6 +92,34 @@ export function KnowledgeStarMap() {
       setLoading(false);
     }
   }, [subject, stage]);
+
+  // Sync initial view/lesson from URL query params on mount
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const sp = new URLSearchParams(window.location.search);
+      const lessonParam = sp.get("lesson");
+      if (sp.get("view") === "mindmap" || lessonParam) {
+        setViewMode("mindmap");
+        if (lessonParam) setInitialLessonId(lessonParam);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const switchView = useCallback((next: "starmap" | "mindmap") => {
+    setViewMode(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === "mindmap") url.searchParams.set("view", "mindmap");
+      else {
+        url.searchParams.delete("view");
+        url.searchParams.delete("lesson");
+      }
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Ignore history API errors
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -154,6 +186,7 @@ export function KnowledgeStarMap() {
 
   // Main interactive glowing star-map canvas animation loop
   useEffect(() => {
+    if (viewMode !== "starmap") return;
     const canvas = canvasRef.current;
     const stage = stageRef.current;
     if (!canvas || !stage || !data) return;
@@ -403,10 +436,11 @@ export function KnowledgeStarMap() {
       ro.disconnect();
       mo.disconnect();
     };
-  }, [data, visibleStars, visibleIdSet, starMap, selectedId, hoveredId, constellationFilter]);
+  }, [data, visibleStars, visibleIdSet, starMap, selectedId, hoveredId, constellationFilter, viewMode]);
 
   // Attach non-passive wheel listener so zooming never triggers passive preventDefault errors or page scroll
   useEffect(() => {
+    if (viewMode !== "starmap") return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
@@ -415,7 +449,7 @@ export function KnowledgeStarMap() {
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, [stepZoom]);
+  }, [stepZoom, viewMode]);
 
   const hitTestStar = (clientX: number, clientY: number): StarNode | null => {
     const stage = stageRef.current;
@@ -478,28 +512,64 @@ export function KnowledgeStarMap() {
     <div className="boost-page starmap-page">
       <header className="boost-header">
         <div className="boost-title-group">
-          <div className="boost-kicker"><Sparkles size={13} /> 交互式知识星图 · {stageLabel(stage)}{subject}</div>
-          <h1>{stageLabel(stage)}{subject}知识星图</h1>
-          <p>题库里每录入一道带标签好题，对应星体就更亮一分；含错题的考点外圈会亮起玫瑰警示环，点哪颗星直达题库、错题本与讲义工厂。</p>
+          <div className="boost-kicker">
+            {viewMode === "mindmap" ? <><GitBranch size={13} /> 新课板书导图 · {stageLabel(stage)}{subject}</> : <><Sparkles size={13} /> 交互式知识星图 · {stageLabel(stage)}{subject}</>}
+          </div>
+          <h1>{stageLabel(stage)}{subject}{viewMode === "mindmap" ? "新课思维导图" : "知识星图"}</h1>
+          <p>
+            {viewMode === "mindmap"
+              ? "按「前置旧知 → 核心概念 → 性质定理 → 题型方法 → 易错警示」梳理一节新课，内置示范例题并可一键从题库配题、逐层演示与投屏讲解。"
+              : "题库里每录入一道带标签好题，对应星体就更亮一分；含错题的考点外圈会亮起玫瑰警示环，点哪颗星直达题库、错题本与讲义工厂。"}
+          </p>
         </div>
-        <div className="starmap-kpis">
-          <div className="starmap-kpi">
-            <strong>{data?.summary.litStars ?? 0}<small> / {data?.summary.totalStars ?? 0}</small></strong>
-            <span>已点亮星体</span>
+
+        <div className="km-header-right">
+          <div className="km-mode-tabs" role="tablist" aria-label="知识图谱模式切换">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "starmap"}
+              className={viewMode === "starmap" ? "active" : ""}
+              onClick={() => switchView("starmap")}
+            >
+              <Sparkles size={14} /> 复习星图
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "mindmap"}
+              className={viewMode === "mindmap" ? "active" : ""}
+              onClick={() => switchView("mindmap")}
+            >
+              <GitBranch size={14} /> 新课导图
+            </button>
           </div>
-          <div className="starmap-kpi">
-            <strong>{data?.summary.totalTaggedQuestions ?? 0}</strong>
-            <span>关联好题人次</span>
-          </div>
-          <div className="starmap-kpi warn">
-            <strong>{data?.summary.totalWrongTagged ?? 0}</strong>
-            <span>错题预警标注</span>
-          </div>
-          <button type="button" className="boost-icon-btn" onClick={() => void load()} disabled={loading} title="刷新星图统计">
-            <RefreshCcw size={15} className={loading ? "spin" : ""} />
-          </button>
+          {viewMode === "starmap" && (
+            <div className="starmap-kpis">
+              <div className="starmap-kpi">
+                <strong>{data?.summary.litStars ?? 0}<small> / {data?.summary.totalStars ?? 0}</small></strong>
+                <span>已点亮星体</span>
+              </div>
+              <div className="starmap-kpi">
+                <strong>{data?.summary.totalTaggedQuestions ?? 0}</strong>
+                <span>关联好题人次</span>
+              </div>
+              <div className="starmap-kpi warn">
+                <strong>{data?.summary.totalWrongTagged ?? 0}</strong>
+                <span>错题预警标注</span>
+              </div>
+              <button type="button" className="boost-icon-btn" onClick={() => void load()} disabled={loading} title="刷新星图统计">
+                <RefreshCcw size={15} className={loading ? "spin" : ""} />
+              </button>
+            </div>
+          )}
         </div>
       </header>
+
+      {viewMode === "mindmap" ? (
+        <LessonMindmapBoard initialLessonId={initialLessonId} />
+      ) : (
+        <>
 
       <div className="starmap-toolbar">
         <div className="starmap-search">
@@ -692,6 +762,8 @@ export function KnowledgeStarMap() {
           )}
         </aside>
       </div>
+        </>
+      )}
     </div>
   );
 }
