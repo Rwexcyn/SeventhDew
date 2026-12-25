@@ -1,8 +1,9 @@
 /**
- * 高中数学「新课思维导图」纯数据模型、内置 10 节新课导图、自动布局引擎与 AI 解析器。
+ * 高中数学「新课思维导图」纯数据模型、内置 22 节新课导图（覆盖人教A版五册全部 18 章）、自动布局引擎与 AI 解析器。
  * 纯 TypeScript，无 server-only 依赖，可直接用于客户端渲染与单元测试。
  */
 import type { QuestionDifficulty } from "./types.ts";
+import { EXTRA_BUILTIN_LESSONS } from "./lesson-mindmap-catalog.ts";
 
 export type MindmapNodeKind = "root" | "prereq" | "concept" | "property" | "method" | "pitfall";
 
@@ -608,9 +609,9 @@ export function parseLessonMindmapJson(
 }
 
 /**
- * 10 节高中数学高频新课内置思维导图（每节均配精准 KaTeX 公式与示范例题）。
+ * 10 节高频核心新课数据（与 EXTRA_BUILTIN_LESSONS 合并排序为 22 节全覆盖目录）。
  */
-export const BUILTIN_LESSON_MINDMAPS: LessonMindmap[] = [
+const CORE_BUILTIN_LESSONS: LessonMindmap[] = [
   {
     id: "func-monotonicity",
     title: "函数的单调性与最值",
@@ -1009,7 +1010,8 @@ export const BUILTIN_LESSON_MINDMAPS: LessonMindmap[] = [
     subtitle: "解三角形核心武器库：边角互化，知三求三",
     grade: "高一",
     accent: "#0ea5a0",
-    mathLabModule: "plane",
+    mathLabModule: "trig_vector",
+    mathLabPreset: "unit_circle",
     source: "builtin",
     root: {
       id: "sc-root",
@@ -1082,7 +1084,8 @@ export const BUILTIN_LESSON_MINDMAPS: LessonMindmap[] = [
     subtitle: "一棵树看透立体几何证明：线线 ↔ 线面 ↔ 面面相互转化",
     grade: "高一",
     accent: "#d97706",
-    mathLabModule: "solid",
+    mathLabModule: "solid3d",
+    mathLabPreset: "prism",
     source: "builtin",
     root: {
       id: "sp-root",
@@ -1355,7 +1358,8 @@ export const BUILTIN_LESSON_MINDMAPS: LessonMindmap[] = [
     subtitle: "用“缩小样本空间”和“树状图路径乘法”秒破概率大题",
     grade: "高二",
     accent: "#ca8a04",
-    mathLabModule: "prob",
+    mathLabModule: "prob_stats",
+    mathLabPreset: "normal",
     source: "builtin",
     root: {
       id: "pc-root",
@@ -1412,3 +1416,44 @@ export const BUILTIN_LESSON_MINDMAPS: LessonMindmap[] = [
     },
   },
 ];
+
+const LESSON_ORDER: readonly string[] = [
+  // 必修第一册 (6)
+  "set-logic",
+  "quadratic-ineq",
+  "func-monotonicity",
+  "func-parity",
+  "exp-log",
+  "trig-graph",
+  // 必修第二册 (6)
+  "plane-vector",
+  "sine-cosine",
+  "complex-number",
+  "solid-parallel-perp",
+  "stats-sample",
+  "prob-classical",
+  // 选择性必修一 (4)
+  "space-vector",
+  "line-circle",
+  "ellipse-standard",
+  "hyperbola-parabola",
+  // 选择性必修二 (2)
+  "seq-arith-geo",
+  "deriv-mono-extrema",
+  // 选择性必修三 (4)
+  "counting-binomial",
+  "prob-conditional",
+  "random-var-dist",
+  "paired-stats",
+];
+
+const lessonById = new Map<string, LessonMindmap>(
+  [...CORE_BUILTIN_LESSONS, ...EXTRA_BUILTIN_LESSONS].map((lesson) => [lesson.id, lesson]),
+);
+
+/**
+ * 22 节人教A版高中数学全册内置新课目录（按册别与章节顺序排列，覆盖全部 18 章）。
+ */
+export const BUILTIN_LESSON_MINDMAPS: LessonMindmap[] = LESSON_ORDER
+  .map((id) => lessonById.get(id))
+  .filter((lesson): lesson is LessonMindmap => Boolean(lesson));

@@ -14,20 +14,59 @@ import {
   updateNodeInTree,
 } from "../lib/lesson-mindmap.ts";
 
-test("built-in lesson mindmaps have 10 complete lessons with unique IDs and usage examples", () => {
-  assert.equal(BUILTIN_LESSON_MINDMAPS.length, 10);
+const VALID_MATH_LAB_MODULES = new Set([
+  "function",
+  "conic",
+  "solid3d",
+  "trig_vector",
+  "hidden_circle",
+  "prob_stats",
+]);
+
+const CONTROL_CHAR_RE = /[\x08\x0c\x0d\x09]/;
+
+test("built-in lesson mindmaps have 22 complete lessons with unique IDs, valid modules, and clean LaTeX", () => {
+  assert.equal(BUILTIN_LESSON_MINDMAPS.length, 22);
+  const lessonIdSet = new Set(BUILTIN_LESSON_MINDMAPS.map((l) => l.id));
+  assert.equal(lessonIdSet.size, 22, "Duplicate lesson IDs detected");
+
   for (const lesson of BUILTIN_LESSON_MINDMAPS) {
     assert.ok(lesson.id && lesson.title && lesson.chapter);
+    if (lesson.mathLabModule) {
+      assert.ok(
+        VALID_MATH_LAB_MODULES.has(lesson.mathLabModule),
+        `Invalid mathLabModule "${lesson.mathLabModule}" in ${lesson.id}`,
+      );
+    }
     const allNodes = collectAllNodes(lesson.root);
     const idSet = new Set(allNodes.map((n) => n.id));
     assert.equal(idSet.size, allNodes.length, `Duplicate node IDs in ${lesson.id}`);
-    assert.ok(lesson.root.children && lesson.root.children.length >= 2);
+    assert.ok(lesson.root.children && lesson.root.children.length >= 3, `Expected >= 3 sections in ${lesson.id}`);
     const presenterItems = collectLessonPresenterQuestions(lesson);
     assert.ok(presenterItems.length >= 2, `Expected at least 2 examples in ${lesson.id}`);
     for (const node of allNodes) {
+      for (const field of [node.label, node.summary, node.formula, node.teachingCue]) {
+        if (field) {
+          assert.equal(
+            CONTROL_CHAR_RE.test(field),
+            false,
+            `Accidental control char in ${lesson.id}/${node.id}: ${JSON.stringify(field)}`,
+          );
+        }
+      }
       for (const ex of node.examples) {
         assert.ok(ex.stem.trim().length > 0);
+        assert.ok(ex.answer.trim().length > 0);
         assert.ok(ex.usageTip.trim().length > 0);
+        for (const field of [ex.title, ex.stem, ex.answer, ex.usageTip, ex.analysis]) {
+          if (field) {
+            assert.equal(
+              CONTROL_CHAR_RE.test(field),
+              false,
+              `Accidental control char in ${lesson.id}/${ex.id}: ${JSON.stringify(field)}`,
+            );
+          }
+        }
       }
     }
   }
@@ -138,7 +177,7 @@ test("parseLessonMindmapJson parses fenced JSON safely and rejects malformed inp
   assert.throws(() => parseLessonMindmapJson("{\"title\":\"empty\"}", "测试", "高一"));
 });
 
-test("groupLessonsByBook groups built-ins by textbook volume and puts AI lessons first", () => {
+test("groupLessonsByBook groups all 5 volumes covering 18 chapters and puts AI lessons first", () => {
   const aiLesson = {
     ...BUILTIN_LESSON_MINDMAPS[0],
     id: "ai-sample-1",
@@ -149,7 +188,39 @@ test("groupLessonsByBook groups built-ins by textbook volume and puts AI lessons
   const groups = groupLessonsByBook([...BUILTIN_LESSON_MINDMAPS, aiLesson]);
   assert.equal(groups[0].book, "AI 定制新课");
   assert.equal(groups[0].lessons.length, 1);
-  assert.ok(groups.some((g) => g.book === "必修第一册" && g.lessons.length === 4));
+
+  const counts = new Map(groups.map((g) => [g.book, g.lessons.length]));
+  assert.equal(counts.get("必修第一册"), 6);
+  assert.equal(counts.get("必修第二册"), 6);
+  assert.equal(counts.get("选择性必修一"), 4);
+  assert.equal(counts.get("选择性必修二"), 2);
+  assert.equal(counts.get("选择性必修三"), 4);
+
+  const expectedChapters = [
+    "必修第一册 · 第 1 章",
+    "必修第一册 · 第 2 章",
+    "必修第一册 · 第 3 章",
+    "必修第一册 · 第 4 章",
+    "必修第一册 · 第 5 章",
+    "必修第二册 · 第 6 章",
+    "必修第二册 · 第 7 章",
+    "必修第二册 · 第 8 章",
+    "必修第二册 · 第 9 章",
+    "必修第二册 · 第 10 章",
+    "选择性必修一 · 第 1 章",
+    "选择性必修一 · 第 2 章",
+    "选择性必修一 · 第 3 章",
+    "选择性必修二 · 第 4 章",
+    "选择性必修二 · 第 5 章",
+    "选择性必修三 · 第 6 章",
+    "选择性必修三 · 第 7 章",
+    "选择性必修三 · 第 8 章",
+  ];
+  const actualChapters = new Set(BUILTIN_LESSON_MINDMAPS.map((l) => l.chapter));
+  for (const ch of expectedChapters) {
+    assert.ok(actualChapters.has(ch), `Missing chapter: ${ch}`);
+  }
+
   const totalCount = groups.reduce((sum, g) => sum + g.lessons.length, 0);
   assert.equal(totalCount, BUILTIN_LESSON_MINDMAPS.length + 1);
 });
