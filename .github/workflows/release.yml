@@ -19,32 +19,107 @@ permissions:
   contents: write
 
 concurrency:
-  group: "desktop-release-${{ github.ref }}"
+  group: "desktop-release-${{ github.ref }}-${{ inputs.target || 'all' }}"
   cancel-in-progress: true
 
 jobs:
-  build:
+  build-windows:
+    name: "Build (windows-x64)"
+    if: inputs.target == '' || inputs.target == 'all' || inputs.target == 'windows'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Sync desktop version from release tag
+        shell: bash
+        run: |
+          RAW_TAG="${{ inputs.tag || github.ref_name }}"
+          if [[ "$RAW_TAG" == v* ]]; then
+            VER="${RAW_TAG#v}"
+            node -e '
+              const fs = require("fs");
+              const p = "desktop/package.json";
+              const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+              pkg.version = process.argv[1];
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+              console.log("Synced desktop version ->", pkg.version);
+            ' "$VER"
+          fi
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Build production frontend
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Prune devDependencies for lean bundle
+        run: npm prune --omit=dev
+
+      - name: Stage desktop runtime & embedded Node.js 22
+        run: node scripts/stage-desktop-bundle.mjs --target-arch=x64
+
+      - name: Install desktop packager & build NSIS installer
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npx electron-builder --win nsis --x64 --publish never
+
+      - name: Smoke-test packaged runtime end-to-end
+        run: node scripts/smoke-bundled-runtime.mjs
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const crypto = require("crypto");
+            const dir = "desktop/dist";
+            const files = fs.readdirSync(dir).filter(f => /^Qimo-.*\.exe$/i.test(f)).sort();
+            if (!files.length) throw new Error("No Windows .exe produced in desktop/dist");
+            const lines = files.map(f => {
+              const hash = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, f))).digest("hex");
+              return `${hash}  ${f}`;
+            });
+            fs.writeFileSync(path.join(dir, "SHA256SUMS-windows-x64.txt"), lines.join("\n") + "\n");
+            console.log(lines.join("\n"));
+          '
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qimo-installer-windows-x64
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            desktop/dist/Qimo-*.exe
+            desktop/dist/SHA256SUMS-*.txt
+
+  build-macos:
     name: "Build (${{ matrix.label }})"
-    if: >-
-      (inputs.target == '' || inputs.target == 'all') ||
-      (inputs.target == 'windows' && matrix.os == 'windows-latest') ||
-      (inputs.target == 'macos' && matrix.os != 'windows-latest')
+    if: inputs.target == '' || inputs.target == 'all' || inputs.target == 'macos'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - label: windows-x64
-            os: windows-latest
-            target_arch: x64
+          - label: macos-arm64
+            os: macos-latest
+            target_arch: arm64
             cross_arm64: "false"
             smoke: "true"
-            builder_args: "--win nsis --x64"
-          - label: macos-arm64
-            os: macos-15-intel
-            target_arch: arm64
-            cross_arm64: "true"
-            smoke: "false"
             builder_args: "--mac dmg --arm64"
           - label: macos-x64
             os: macos-15-intel
@@ -91,7 +166,6 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.cross_arm64 }}" == "true" ]]; then
-            echo "Reinstalling production dependencies for darwin-arm64..."
             rm -rf node_modules
             npm_config_arch=arm64 npm ci --omit=dev --cpu=arm64 --os=darwin
           else
@@ -101,7 +175,7 @@ jobs:
       - name: Stage desktop runtime & embedded Node.js 22
         run: node scripts/stage-desktop-bundle.mjs --target-arch=${{ matrix.target_arch }}
 
-      - name: Install desktop packager & build installer
+      - name: Install desktop packager & build DMG installer
         working-directory: desktop
         shell: bash
         env:
@@ -109,19 +183,6 @@ jobs:
         run: |
           npm ci
           npx electron-builder ${{ matrix.builder_args }} --publish never
-
-      - name: Verify cross-built macOS arm64 bundle binaries
-        if: matrix.cross_arm64 == 'true'
-        shell: bash
-        run: |
-          APP_DIR="desktop/dist/mac-arm64/柒墨.app"
-          /usr/bin/file "$APP_DIR/Contents/MacOS/柒墨" | tee /dev/stderr | grep -q "arm64"
-          /usr/bin/file "$APP_DIR/Contents/Resources/node/bin/node" | tee /dev/stderr | grep -q "arm64"
-          /usr/bin/file "$APP_DIR/Contents/Resources/app-bundle/node_modules/better-sqlite3/build/Release/better_sqlite3.node" | tee /dev/stderr | grep -q "arm64"
-          test -f "$APP_DIR/Contents/Resources/app-bundle/.next/BUILD_ID"
-          test -d "$APP_DIR/Contents/Resources/app-bundle/node_modules/@next/swc-darwin-arm64"
-          test -d "$APP_DIR/Contents/Resources/app-bundle/node_modules/@img/sharp-darwin-arm64"
-          echo "All arm64 Mach-O binaries & Next.js assets verified!"
 
       - name: Smoke-test packaged runtime end-to-end
         if: matrix.smoke == 'true'
@@ -135,18 +196,17 @@ jobs:
             const path = require("path");
             const crypto = require("crypto");
             const dir = "desktop/dist";
-            const files = fs.readdirSync(dir).filter(f => /^Qimo-.*\.(dmg|exe)$/i.test(f)).sort();
-            if (!files.length) throw new Error("No installer (.dmg/.exe) produced in desktop/dist");
+            const files = fs.readdirSync(dir).filter(f => /^Qimo-.*\.dmg$/i.test(f)).sort();
+            if (!files.length) throw new Error("No macOS .dmg produced in desktop/dist");
             const lines = files.map(f => {
               const hash = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, f))).digest("hex");
               return `${hash}  ${f}`;
             });
-            const out = path.join(dir, `SHA256SUMS-${process.argv[1]}.txt`);
-            fs.writeFileSync(out, lines.join("\n") + "\n");
+            fs.writeFileSync(path.join(dir, `SHA256SUMS-${process.argv[1]}.txt`), lines.join("\n") + "\n");
             console.log(lines.join("\n"));
           ' "${{ matrix.label }}"
 
-      - name: Upload installer artifacts
+      - name: Upload macOS installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: "qimo-installer-${{ matrix.label }}"
@@ -154,15 +214,16 @@ jobs:
           retention-days: 14
           path: |
             desktop/dist/Qimo-*.dmg
-            desktop/dist/Qimo-*.exe
             desktop/dist/SHA256SUMS-*.txt
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs:
+      - build-windows
+      - build-macos
     if: >-
       always() &&
-      needs.build.result != 'cancelled' &&
+      (needs.build-windows.result == 'success' || needs.build-macos.result == 'success') &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
     runs-on: ubuntu-latest
     steps:
@@ -176,7 +237,6 @@ jobs:
       - name: Merge SHA-256 checksums
         run: |
           cd release-assets
-          ls -la
           if ! ls Qimo-* >/dev/null 2>&1; then
             echo "No installer artifacts succeeded; aborting release."
             exit 1
@@ -207,7 +267,6 @@ jobs:
             | --- | --- | --- |
             | **Windows 10 / 11（64 位）** | `Qimo-*-win-x64-setup.exe` | 标准安装向导，支持自定义安装路径与自动生成桌面「柒墨」快捷方式 |
             | **macOS（Apple Silicon M1–M4）** | `Qimo-*-mac-arm64.dmg` | 适用于 M 系列芯片 Mac，打开后将「柒墨」拖入 `Applications（应用程序）` 即可 |
-            | **macOS（Intel 芯片）** | `Qimo-*-mac-x64.dmg` | 适用于 Intel 处理器老款 Mac，打开后拖入 `Applications（应用程序）` 即可 |
 
             ### 💡 首次打开温馨提示（未签名应用放行）
             - **Windows**：首次运行若弹出 Windows SmartScreen 蓝色保护提示，请点击 **「更多信息」→「仍要运行」**。
