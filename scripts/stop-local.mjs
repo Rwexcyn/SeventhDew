@@ -8,8 +8,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
 const webPort = Number(process.argv.find(value => value.startsWith("--web-port="))?.split("=")[1] ?? process.env.JIANTI_WEB_PORT ?? 3050);
 if (!Number.isInteger(webPort) || webPort < 1 || webPort > 65535) throw new Error("端口无效");
+const runtimeRoot = process.env.JIANTI_RUNTIME_DIR ? path.resolve(process.env.JIANTI_RUNTIME_DIR) : path.join(root, ".runtime");
 let state;
-try { state = JSON.parse(await readFile(path.join(root, ".runtime", `local-${webPort}.json`), "utf8")); }
+try { state = JSON.parse(await readFile(path.join(runtimeRoot, `local-${webPort}.json`), "utf8")); }
 catch { console.log("[local] No managed local instance is running."); process.exit(0); }
 if (path.resolve(state.project) !== root || !Number.isInteger(state.supervisorPid) || state.supervisorPid <= 0) throw new Error("运行记录无效，未停止任何进程");
 let ready;

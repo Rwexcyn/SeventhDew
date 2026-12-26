@@ -33,7 +33,9 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "figures:backfill": "node scripts/backfill-figures.mjs",
-    "figures:watch": "node scripts/backfill-figures.mjs --watch"
+    "figures:watch": "node scripts/backfill-figures.mjs --watch",
+    "desktop:stage": "node scripts/stage-desktop-bundle.mjs",
+    "desktop:smoke": "node scripts/smoke-bundled-runtime.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.7",

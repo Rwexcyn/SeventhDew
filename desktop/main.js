@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 // 柒墨 · 桌面壳（Electron）
 // 职责只有三件事：托管后端进程、启动时等待服务就绪、用独立窗口打开界面。
 // 刻意不把 Next.js/NestJS 塞进 Electron 内核，避免 better-sqlite3 / sharp 的 Electron ABI 重编译问题。
@@ -20,8 +21,43 @@ const MAX_LOG_BYTES = 5 * 1024 * 1024;
 const LEGACY_PROJECT_ROOTS = [path.resolve(__dirname, "..")];
 
 let PROJECT_ROOT = "";
+let IS_BUNDLED = false;
+
+function bundledAppRoot() {
+  const res = process.resourcesPath;
+  if (!res) return "";
+  const dir = path.join(res, "app-bundle");
+  return existsSync(path.join(dir, "scripts", "run-local.mjs")) ? dir : "";
+}
+
+function bundledNodeBin() {
+  const res = process.resourcesPath;
+  if (!res) return "";
+  const rel = process.platform === "win32" ? "node.exe" : path.join("bin", "node");
+  const bin = path.join(res, "node", rel);
+  return existsSync(bin) ? bin : "";
+}
+
+function bundledDataDir() {
+  return path.join(app.getPath("userData"), "data");
+}
+
+function bundledRuntimeDir() {
+  return path.join(app.getPath("userData"), "runtime");
+}
+
+function activeDataDir() {
+  return IS_BUNDLED ? bundledDataDir() : (PROJECT_ROOT ? path.join(PROJECT_ROOT, "data") : app.getPath("userData"));
+}
+
+function windowIconPath() {
+  if (process.platform === "darwin") return undefined;
+  const candidate = path.join(__dirname, "build", process.platform === "win32" ? "icon.ico" : "icon.png");
+  return existsSync(candidate) ? candidate : undefined;
+}
 
 function logFile() {
+  if (IS_BUNDLED) return path.join(bundledRuntimeDir(), "desktop.log");
   return PROJECT_ROOT ? path.join(PROJECT_ROOT, ".runtime", "desktop.log") : path.join(app.getPath("userData"), "desktop.log");
 }
 
@@ -65,19 +101,35 @@ function remember(line) {
  * 必须优先选 Node 22，否则会直接报 ERR_DLOPEN_FAILED。
  */
 function resolveNode() {
+  const embedded = bundledNodeBin();
+  if (IS_BUNDLED && embedded) {
+    return embedded;
+  }
   const cachedNode = readSettings().nodeBin;
   if (typeof cachedNode === "string" && cachedNode && existsSync(cachedNode)) {
     return cachedNode;
   }
+  const winCandidates = process.platform === "win32"
+    ? [
+        path.join(process.env.ProgramFiles || "C:\\Program Files", "nodejs", "node.exe"),
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Programs", "nodejs", "node.exe") : "",
+        path.join(os.homedir(), "scoop", "apps", "nodejs-lts", "current", "node.exe"),
+        path.join(os.homedir(), "scoop", "apps", "nodejs", "current", "node.exe"),
+      ]
+    : [
+        path.join(os.homedir(), ".local/opt/node-22.23.4-6/bin/node"),
+        path.join(os.homedir(), ".workbuddy/binaries/node/versions"),
+        "/opt/homebrew/opt/node@22/bin/node",
+        "/usr/local/opt/node@22/bin/node",
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        path.join(os.homedir(), ".local/bin/node"),
+        "/usr/bin/node",
+      ];
   const rawCandidates = [
     process.env.JIANTI_NODE,
-    path.join(os.homedir(), ".workbuddy/binaries/node/versions"),
-    "/opt/homebrew/opt/node@22/bin/node",
-    "/usr/local/opt/node@22/bin/node",
-    "/opt/homebrew/bin/node",
-    "/usr/local/bin/node",
-    path.join(os.homedir(), ".local/bin/node"),
-    "/usr/bin/node",
+    embedded,
+    ...winCandidates,
   ];
   const bins = [];
   for (const candidate of rawCandidates) {
@@ -96,25 +148,46 @@ function resolveNode() {
   }
   for (const bin of bins) {
     try {
-      const abi = execFileSync(bin, ["-p", "process.versions.modules"], { encoding: "utf8", timeout: 1500 }).trim();
+      const abi = execFileSync(bin, ["-p", "process.versions.modules"], { encoding: "utf8", timeout: 1500, windowsHide: true }).trim();
       if (abi === "127") {
         writeSettings({ nodeBin: bin });
         return bin;
       }
     } catch {}
   }
-  return bins[0] || "node";
+  return bins[0] || (process.platform === "win32" ? "node.exe" : "node");
 }
 
 function childEnv(nodeBin) {
-  const extra = [path.dirname(nodeBin), "/opt/homebrew/bin", "/usr/local/bin"].filter(existsSync);
+  const sysDirs = process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin"];
+  const extra = [path.dirname(nodeBin), ...sysDirs].filter(existsSync);
   // Word（.docx / .doc）导入靠 Python 文档处理服务转成分页图；没有 venv 就不开，避免整个服务起不来
-  const pythonBin = path.join(PROJECT_ROOT, ".runtime", "python", "bin", "python");
+  const runtimeBase = IS_BUNDLED ? bundledRuntimeDir() : path.join(PROJECT_ROOT, ".runtime");
+  const pythonBin = process.platform === "win32"
+    ? path.join(runtimeBase, "python", "Scripts", "python.exe")
+    : path.join(runtimeBase, "python", "bin", "python");
   const pythonReady = existsSync(pythonBin);
   if (!pythonReady) log("未找到 Python 处理服务环境，Word 导入将不可用：", pythonBin);
+  const fallbackPath = process.platform === "win32"
+    ? (process.env.Path || process.env.PATH || "C:\\Windows\\System32;C:\\Windows")
+    : (process.env.PATH || "/usr/bin:/bin");
+  const bundledEnv = {};
+  if (IS_BUNDLED) {
+    const dataDir = bundledDataDir();
+    const runtimeDir = bundledRuntimeDir();
+    const backupDir = path.join(app.getPath("userData"), "backups");
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(runtimeDir, { recursive: true });
+    mkdirSync(backupDir, { recursive: true });
+    bundledEnv.JIANTI_DATA_DIR = dataDir;
+    bundledEnv.JIANTI_RUNTIME_DIR = runtimeDir;
+    bundledEnv.JIANTI_BACKUP_DIR = backupDir;
+    bundledEnv.JIANTI_BUNDLED = "1";
+  }
   return {
     ...process.env,
-    PATH: [...extra, process.env.PATH || "/usr/bin:/bin"].join(":"),
+    ...bundledEnv,
+    PATH: [...extra, fallbackPath].join(path.delimiter),
     JIANTI_WEB_PORT: String(WEB_PORT),
     JIANTI_WITH_PYTHON: process.env.JIANTI_WITH_PYTHON ?? (pythonReady ? "1" : "0"),
   };
@@ -165,15 +238,17 @@ async function waitReady(deadline, onTick) {
 
 function startBackend() {
   const nodeBin = resolveNode();
-  log("node:", nodeBin, "root:", PROJECT_ROOT);
+  log("node:", nodeBin, "root:", PROJECT_ROOT, "bundled:", IS_BUNDLED);
   if (!existsSync(path.join(PROJECT_ROOT, "scripts/run-local.mjs"))) {
     throw new Error(`找不到项目目录：${PROJECT_ROOT}`);
   }
-  // --build 会按指纹判断，代码没改就跳过构建，直接起服务
-  supervisor = spawn(nodeBin, ["scripts/run-local.mjs", "--build"], {
+  const hasPrebuiltFrontend = IS_BUNDLED && existsSync(path.join(PROJECT_ROOT, ".next", "BUILD_ID"));
+  const runArgs = hasPrebuiltFrontend ? ["scripts/run-local.mjs"] : ["scripts/run-local.mjs", "--build"];
+  supervisor = spawn(nodeBin, runArgs, {
     cwd: PROJECT_ROOT,
     env: childEnv(nodeBin),
     stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
   });
   const relay = (stream) => stream.on("data", (chunk) => {
     const text = chunk.toString("utf8").trimEnd();
@@ -205,6 +280,8 @@ function stopBackend() {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     let settled = false;
+    let killTimer = null;
+    let giveUpTimer = null;
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -213,6 +290,19 @@ function stopBackend() {
       resolve();
     };
     child.once("exit", finish);
+    if (process.platform === "win32" && child.pid) {
+      try {
+        const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        killer.once("exit", finish);
+        killer.once("error", finish);
+      } catch {
+        finish();
+        return;
+      }
+      killTimer = setTimeout(finish, 5000);
+      giveUpTimer = setTimeout(finish, 6000);
+      return;
+    }
     try {
       // 让 supervisor 级联关闭 api / web / worker / processor（它内部最多等 5 秒优雅退出）
       child.kill("SIGTERM");
@@ -221,10 +311,10 @@ function stopBackend() {
       return;
     }
     // 给足 7.5 秒优雅退出时间，再兜底强杀，避免留下孤儿进程
-    const killTimer = setTimeout(() => {
+    killTimer = setTimeout(() => {
       try { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); } catch {}
     }, 7500);
-    const giveUpTimer = setTimeout(finish, 8500);
+    giveUpTimer = setTimeout(finish, 8500);
   });
 }
 
@@ -255,6 +345,12 @@ function writeSettings(patch) {
 }
 
 function findProjectRoot() {
+  const embedded = bundledAppRoot();
+  if (embedded) {
+    IS_BUNDLED = true;
+    return embedded;
+  }
+  IS_BUNDLED = false;
   const configured = readSettings().projectRoot;
   for (const candidate of [process.env.JIANTI_PROJECT_ROOT, configured, ...LEGACY_PROJECT_ROOTS]) {
     if (isProjectRoot(candidate)) return candidate;
@@ -353,10 +449,11 @@ function fallbackSplashUrl() {
 }
 
 function createSplash() {
-  const compat = process.env.JIANTI_DESKTOP_COMPAT === "1";
+  const compat = process.env.JIANTI_DESKTOP_COMPAT === "1" || process.platform !== "darwin";
   splashLoaded = false;
   pendingSplashState = null;
   splashBuilding = false;
+  const icon = windowIconPath();
   splash = new BrowserWindow({
     width: compat ? 500 : 548,
     height: compat ? 308 : 356,
@@ -368,6 +465,7 @@ function createSplash() {
     transparent: !compat,
     hasShadow: compat,
     backgroundColor: compat ? "#edf5fc" : "#00000000",
+    ...(icon ? { icon } : {}),
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
   const splashRef = splash;
@@ -397,6 +495,7 @@ function createSplash() {
 }
 
 function createMainWindow() {
+  const icon = windowIconPath();
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 940,
@@ -405,6 +504,8 @@ function createMainWindow() {
     title: APP_NAME,
     backgroundColor: "#f5f8fb",
     show: false,
+    autoHideMenuBar: process.platform !== "darwin",
+    ...(icon ? { icon } : {}),
     webPreferences: { contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   mainWindow.once("ready-to-show", () => {
@@ -438,8 +539,36 @@ function createMainWindow() {
 }
 
 function buildMenu() {
+  const openDataItem = {
+    label: "打开题库数据目录",
+    click: () => {
+      const dir = activeDataDir();
+      try { mkdirSync(dir, { recursive: true }); } catch {}
+      void shell.openPath(dir);
+    },
+  };
+  const firstMenu = process.platform === "darwin"
+    ? {
+        role: "appMenu",
+        submenu: [
+          { role: "about", label: `关于${APP_NAME}` },
+          { type: "separator" },
+          openDataItem,
+          { type: "separator" },
+          { role: "hide", label: `隐藏${APP_NAME}` },
+          { role: "quit", label: `退出${APP_NAME}` },
+        ],
+      }
+    : {
+        label: "文件",
+        submenu: [
+          openDataItem,
+          { type: "separator" },
+          { role: "quit", label: `退出${APP_NAME}` },
+        ],
+      };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: "appMenu", submenu: [{ role: "about", label: `关于${APP_NAME}` }, { type: "separator" }, { role: "hide", label: `隐藏${APP_NAME}` }, { role: "quit", label: `退出${APP_NAME}` }] },
+    firstMenu,
     { role: "editMenu", label: "编辑" },
     {
       label: "视图",
@@ -519,8 +648,10 @@ async function boot() {
     return;
   }
   PROJECT_ROOT = root;
-  writeSettings({ projectRoot: root });
-  log("desktop shell booting", { root, port: WEB_PORT, electron: process.versions.electron, argv: process.argv.slice(1) });
+  if (!IS_BUNDLED) {
+    writeSettings({ projectRoot: root });
+  }
+  log("desktop shell booting", { root, bundled: IS_BUNDLED, port: WEB_PORT, electron: process.versions.electron, argv: process.argv.slice(1) });
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     let ready = false;

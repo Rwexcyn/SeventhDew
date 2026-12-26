@@ -11,7 +11,8 @@ async function run(command, args, root) {
   if (code !== 0) throw new Error(`Python 环境准备失败（${code}），请检查 Python 3.11+ 和网络`);
 }
 export async function preparePython(root) {
-  const directory = path.join(root, ".runtime", "python");
+  const runtimeRoot = process.env.JIANTI_RUNTIME_DIR ? path.resolve(process.env.JIANTI_RUNTIME_DIR) : path.join(root, ".runtime");
+  const directory = path.join(runtimeRoot, "python");
   const executable = process.env.JIANTI_PYTHON_EXECUTABLE ?? path.join(directory, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
   if (!existsSync(executable)) await run(process.env.JIANTI_PYTHON_BOOTSTRAP ?? (process.platform === "win32" ? "python" : "python3"), ["-m", "venv", directory], root);
   const requirements = await readFile(path.join(root, "processor", "requirements.txt"));

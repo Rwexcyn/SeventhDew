@@ -52,6 +52,8 @@ next-env.d.ts
 /backups/
 /desktop/node_modules/
 /desktop/dist/
+/desktop/app-bundle/
+/desktop/node-runtime/
 /desktop/.electron-cache/
 __pycache__/
 

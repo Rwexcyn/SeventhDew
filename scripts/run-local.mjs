@@ -19,11 +19,13 @@ const processorPort = Number(option("processor-port", process.env.JIANTI_PROCESS
 if (![webPort, apiPort, processorPort].every(port => Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error("服务端口必须是 1–65535 的整数");
 process.env.APP_BASE_URL ||= `http://127.0.0.1:${webPort}`;
 const instanceId = crypto.randomUUID();
+const runtimeRoot = process.env.JIANTI_RUNTIME_DIR ? path.resolve(process.env.JIANTI_RUNTIME_DIR) : path.join(root, ".runtime");
+const dataRoot = process.env.JIANTI_DATA_DIR ? path.resolve(process.env.JIANTI_DATA_DIR) : path.join(root, "data");
 process.env.JIANTI_INSTANCE_ID = instanceId;
 process.env.JIANTI_PROCESS_ROLE = "supervisor";
-process.env.JIANTI_RUNTIME_LOG_DIR ||= path.join(root, ".runtime", "logs", `local-${webPort}`);
+process.env.JIANTI_RUNTIME_LOG_DIR ||= path.join(runtimeRoot, "logs", `local-${webPort}`);
 installRuntimeMonitor();
-const statePath = path.join(root, ".runtime", `local-${webPort}.json`);
+const statePath = path.join(runtimeRoot, `local-${webPort}.json`);
 const children = [];
 let stopping = false;
 const restarts = new Map();
@@ -194,7 +196,7 @@ async function pruneOldArtifacts() {
   const traceCutoff = nowMs - 7 * 24 * 60 * 60 * 1000;
   const tempCutoff = nowMs - 24 * 60 * 60 * 1000;
   try {
-    const traceRoot = path.join(root, "data", "model-traces");
+    const traceRoot = path.join(dataRoot, "model-traces");
     for (const entry of await readdir(traceRoot, { withFileTypes: true }).catch(() => [])) {
       if (!entry.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(entry.name)) continue;
       const dayMs = Date.parse(`${entry.name}T00:00:00Z`);
@@ -202,7 +204,7 @@ async function pruneOldArtifacts() {
         await rm(path.join(traceRoot, entry.name), { recursive: true, force: true }).catch(() => {});
       }
     }
-    const logRoot = path.join(root, ".runtime", "logs");
+    const logRoot = path.join(runtimeRoot, "logs");
     for (const dir of await readdir(logRoot, { withFileTypes: true }).catch(() => [])) {
       if (!dir.isDirectory()) continue;
       const sub = path.join(logRoot, dir.name);
@@ -213,21 +215,23 @@ async function pruneOldArtifacts() {
         if (info && info.mtimeMs < traceCutoff) await unlink(full).catch(() => {});
       }
     }
-    for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
-      if (!entry.isDirectory() || !/^\.next[-.]/.test(entry.name)) continue;
-      const full = path.join(root, entry.name);
-      const info = await stat(full).catch(() => null);
-      if (info && info.mtimeMs < tempCutoff) {
-        await rm(full, { recursive: true, force: true }).catch(() => {});
+    if (process.env.JIANTI_BUNDLED !== "1") {
+      for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+        if (!entry.isDirectory() || !/^\.next[-.]/.test(entry.name)) continue;
+        const full = path.join(root, entry.name);
+        const info = await stat(full).catch(() => null);
+        if (info && info.mtimeMs < tempCutoff) {
+          await rm(full, { recursive: true, force: true }).catch(() => {});
+        }
       }
-    }
-    const tmpRoot = path.join(root, "tmp");
-    for (const entry of await readdir(tmpRoot, { withFileTypes: true }).catch(() => [])) {
-      if (!/^(runtime-log-|document-index-migration-|browser-)/.test(entry.name)) continue;
-      const full = path.join(tmpRoot, entry.name);
-      const info = await stat(full).catch(() => null);
-      if (info && info.mtimeMs < tempCutoff) {
-        await rm(full, { recursive: true, force: true }).catch(() => {});
+      const tmpRoot = path.join(root, "tmp");
+      for (const entry of await readdir(tmpRoot, { withFileTypes: true }).catch(() => [])) {
+        if (!/^(runtime-log-|document-index-migration-|browser-)/.test(entry.name)) continue;
+        const full = path.join(tmpRoot, entry.name);
+        const info = await stat(full).catch(() => null);
+        if (info && info.mtimeMs < tempCutoff) {
+          await rm(full, { recursive: true, force: true }).catch(() => {});
+        }
       }
     }
   } catch {}

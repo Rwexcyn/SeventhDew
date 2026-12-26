@@ -1,0 +1,170 @@
+name: Build & Release Qimo Desktop Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "可选：指定要创建/更新的 Release 标签（如 v1.0.0；留空则仅构建产物不发 Release）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "desktop-release-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: "Build (${{ matrix.label }})"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+            os: macos-latest
+            builder_args: "--mac dmg --arm64"
+          - label: windows-x64
+            os: windows-latest
+            builder_args: "--win nsis --x64"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Sync desktop version from release tag
+        shell: bash
+        run: |
+          RAW_TAG="${{ inputs.tag || github.ref_name }}"
+          if [[ "$RAW_TAG" == v* ]]; then
+            VER="${RAW_TAG#v}"
+            node -e '
+              const fs = require("fs");
+              const p = "desktop/package.json";
+              const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+              pkg.version = process.argv[1];
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+              console.log("Synced desktop version ->", pkg.version);
+            ' "$VER"
+          fi
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Build production frontend
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Prune devDependencies for lean bundle
+        run: npm prune --omit=dev
+
+      - name: Stage desktop runtime & embedded Node.js 22
+        run: node scripts/stage-desktop-bundle.mjs
+
+      - name: Install desktop packager & build installer
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npx electron-builder ${{ matrix.builder_args }} --publish never
+
+      - name: Smoke-test packaged runtime end-to-end
+        run: node scripts/smoke-bundled-runtime.mjs
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const crypto = require("crypto");
+            const dir = "desktop/dist";
+            const files = fs.readdirSync(dir).filter(f => /^Qimo-.*\.(dmg|exe)$/i.test(f)).sort();
+            if (!files.length) throw new Error("No installer (.dmg/.exe) produced in desktop/dist");
+            const lines = files.map(f => {
+              const hash = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, f))).digest("hex");
+              return `${hash}  ${f}`;
+            });
+            const out = path.join(dir, `SHA256SUMS-${process.argv[1]}.txt`);
+            fs.writeFileSync(out, lines.join("\n") + "\n");
+            console.log(lines.join("\n"));
+          ' "${{ matrix.label }}"
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: "qimo-installer-${{ matrix.label }}"
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            desktop/dist/Qimo-*.dmg
+            desktop/dist/Qimo-*.exe
+            desktop/dist/SHA256SUMS-*.txt
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Merge SHA-256 checksums
+        run: |
+          cd release-assets
+          cat SHA256SUMS-*.txt > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "柒墨 ${{ inputs.tag || github.ref_name }} · Windows & macOS 桌面安装包"
+          draft: false
+          prerelease: false
+          files: |
+            release-assets/Qimo-*.exe
+            release-assets/Qimo-*.dmg
+            release-assets/SHA256SUMS.txt
+          body: |
+            ## 柒墨 ${{ inputs.tag || github.ref_name }} 桌面独立安装包
+
+            开箱即用的本地教师智能题库、翻书式新课目录讲义与组卷工作台。安装包**已内置独立 Node.js 22 运行时与预构建前后端引擎**，无需手动安装 Node.js 或敲命令行。
+
+            ### 📥 下载选择
+            | 操作系统 | 安装包文件 | 说明 |
+            | --- | --- | --- |
+            | **Windows 10 / 11（64 位）** | `Qimo-*-win-x64-setup.exe` | 标准安装向导，支持自定义安装路径与自动生成桌面「柒墨」快捷方式 |
+            | **macOS（Apple Silicon M1–M4）** | `Qimo-*-mac-arm64.dmg` | 打开后将「柒墨」拖入 `Applications（应用程序）` 即可 |
+
+            ### 💡 首次打开温馨提示（未签名应用放行）
+            - **Windows**：首次运行若弹出 Windows SmartScreen 蓝色保护提示，请点击 **「更多信息」→「仍要运行」**。
+            - **macOS**：由于未附加付费 Apple 开发者证书签名，首次从浏览器下载打开若提示“无法验证开发者”或“已损坏”，请在「应用程序」中右键点击「柒墨」选择 **「打开」**；或在「终端」执行一次：
+              ```bash
+              xattr -cr /Applications/柒墨.app
+              ```
+
+            ### 🗂️ 数据存储与升级安全
+            - 所有试卷、题库 SQLite 数据库、模型配置密钥与本地快照备份均独立保存在系统用户数据目录（可在应用顶部菜单 **「柒墨 / 文件 → 打开题库数据目录」** 一键查看）。
+            - 后续下载新版本直接覆盖安装即可，**原有试卷与题库数据 100% 保留不会丢失**。
+            - 服务端导出 PDF 试卷会自动调用本机已安装的 Chrome 或 Microsoft Edge 浏览器；独立安装包默认运行纯 Node 模式（原生支持 PDF / 图片导入与原生公式 Word / PDF 导出）。

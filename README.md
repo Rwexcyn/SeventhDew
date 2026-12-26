@@ -7,7 +7,8 @@
 **把散落在 PDF、Word 试卷和照片里的题目，变成可检索、可复用、可导出原生公式 Word 试卷的个人题库。**
 
 [![Live Demo](https://img.shields.io/badge/%E2%9C%A8_%E5%9C%A8%E7%BA%BF%E4%BA%A4%E4%BA%92%E4%BD%93%E9%AA%8C-rwexcyn.github.io%2FSeventhDew-4b9be0?style=flat-square)](https://rwexcyn.github.io/SeventhDew/)
-[![Release](https://img.shields.io/badge/version-v0.2--sky--blue-4b9be0?style=flat-square)](docs/features.md)
+[![Desktop Releases](https://img.shields.io/badge/%F0%9F%92%BB_%E6%A1%8C%E9%9D%A2%E5%AE%89%E8%A3%85%E5%8C%85-Windows_%26_macOS-2563eb?style=flat-square)](https://github.com/Rwexcyn/SeventhDew/releases/latest)
+[![Release](https://img.shields.io/badge/version-v1.0--qimo-4b9be0?style=flat-square)](https://github.com/Rwexcyn/SeventhDew/releases/latest)
 [![Node](https://img.shields.io/badge/Node.js-22%2B-3b82c4?style=flat-square&logo=node.js&logoColor=white)](#环境要求)
 [![Local-First](https://img.shields.io/badge/Local--First-SQLite-2c6ba3?style=flat-square)](#数据与安全)
 [![Upstream](https://img.shields.io/badge/Forked_from-robbinpanda%2FTeacherDB-5b9bd5?style=flat-square&logo=github)](https://github.com/robbinpanda/TeacherDB)
@@ -15,7 +16,7 @@
 
 [![拣题 · 晴空蓝增强版](docs/images/fork-cover.png)](docs/images/fork-cover.png)
 
-[✨ 在线交互体验](https://rwexcyn.github.io/SeventhDew/) · [快速开始](#快速开始) · [v0.2 重磅更新](#v02-重磅更新) · [实卷演示](#真实使用场景) · [原版在线体验 teacherdb.cn](#在线体验最新功能与交流群) · [完整功能清单](docs/features.md)
+[✨ 在线交互体验](https://rwexcyn.github.io/SeventhDew/) · [💻 下载桌面客户端（Win / Mac）](https://github.com/Rwexcyn/SeventhDew/releases/latest) · [快速开始](#快速开始) · [v0.2 重磅更新](#v02-重磅更新) · [实卷演示](#真实使用场景) · [原版在线体验 teacherdb.cn](#在线体验最新功能与交流群) · [完整功能清单](docs/features.md)
 
 </div>
 
@@ -142,7 +143,17 @@
 
 ## 快速开始
 
-### 环境要求
+### 方式零：桌面独立安装包一键下载（Windows / macOS 免配环境，推荐）
+
+直接前往 **[GitHub Releases 下载页](https://github.com/Rwexcyn/SeventhDew/releases/latest)** 下载对应系统的「**柒墨**」桌面安装包（已内置独立 Node.js 22 运行时与预构建前后端引擎，**无需手动安装 Node.js 或敲命令行**）：
+
+- **Windows 10 / 11（64 位）**：下载 `Qimo-*-win-x64-setup.exe` 双击安装，自动创建桌面「柒墨」快捷方式。（首次运行若弹出 Windows SmartScreen 提示，点击 **「更多信息」→「仍要运行」** 即可。）
+- **macOS（Apple Silicon M1–M4）**：下载 `Qimo-*-mac-arm64.dmg` 打开后拖入 `Applications（应用程序）`。（首次打开若提示无法验证开发者或已损坏，请在「应用程序」中右键点 **「打开」**，或在终端执行一次 `xattr -cr /Applications/柒墨.app`。）
+- **数据独立安全**：安装包模式下题库数据库、试卷文件与备份存放在系统用户数据目录（可在顶部菜单 **「柒墨 / 文件 → 打开题库数据目录」** 直达），后续覆盖升级新版本不会影响已有题库。
+
+---
+
+### 源码运行环境要求
 
 - **Node.js `22.13+`**（项目要求 Node.js 22）与 `npm`
 - **Chrome、Edge 或 Chromium**（用于服务端生成 PDF；常见安装路径自动检测）
