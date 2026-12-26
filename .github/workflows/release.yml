@@ -10,6 +10,10 @@ on:
         description: "可选：指定要创建/更新的 Release 标签（如 v1.0.0；留空则仅构建产物不发 Release）"
         required: false
         default: ""
+      target:
+        description: "构建目标平台（all / windows / macos）"
+        required: false
+        default: "all"
 
 permissions:
   contents: write
@@ -21,6 +25,10 @@ concurrency:
 jobs:
   build:
     name: "Build (${{ matrix.label }})"
+    if: >-
+      (inputs.target == '' || inputs.target == 'all') ||
+      (inputs.target == 'windows' && matrix.os == 'windows-latest') ||
+      (inputs.target == 'macos' && matrix.os != 'windows-latest')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -152,18 +160,27 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    if: >-
+      always() &&
+      needs.build.result != 'cancelled' &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
     runs-on: ubuntu-latest
     steps:
       - name: Download built installers
         uses: actions/download-artifact@v4
         with:
+          pattern: "qimo-installer-*"
           path: release-assets
           merge-multiple: true
 
       - name: Merge SHA-256 checksums
         run: |
           cd release-assets
+          ls -la
+          if ! ls Qimo-* >/dev/null 2>&1; then
+            echo "No installer artifacts succeeded; aborting release."
+            exit 1
+          fi
           cat SHA256SUMS-*.txt > SHA256SUMS.txt
           rm -f SHA256SUMS-*.txt
           ls -lh
