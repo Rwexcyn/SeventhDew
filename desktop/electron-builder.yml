@@ -43,6 +43,7 @@ mac:
     - target: dmg
       arch:
         - arm64
+        - x64
   extendInfo:
     CFBundleDisplayName: 柒墨
     NSHumanReadableCopyright: 柒墨 · TeacherDB

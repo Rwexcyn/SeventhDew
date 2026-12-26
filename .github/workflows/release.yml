@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: "desktop-release-${{ github.ref }}"
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -26,12 +26,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macos-arm64
-            os: macos-latest
-            builder_args: "--mac dmg --arm64"
           - label: windows-x64
             os: windows-latest
+            target_arch: x64
+            cross_arm64: "false"
+            smoke: "true"
             builder_args: "--win nsis --x64"
+          - label: macos-arm64
+            os: macos-15-intel
+            target_arch: arm64
+            cross_arm64: "true"
+            smoke: "false"
+            builder_args: "--mac dmg --arm64"
+          - label: macos-x64
+            os: macos-15-intel
+            target_arch: x64
+            cross_arm64: "false"
+            smoke: "true"
+            builder_args: "--mac dmg --x64"
 
     steps:
       - name: Checkout repository
@@ -67,11 +79,19 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
-      - name: Prune devDependencies for lean bundle
-        run: npm prune --omit=dev
+      - name: Prepare target-architecture production dependencies
+        shell: bash
+        run: |
+          if [[ "${{ matrix.cross_arm64 }}" == "true" ]]; then
+            echo "Reinstalling production dependencies for darwin-arm64..."
+            rm -rf node_modules
+            npm_config_arch=arm64 npm ci --omit=dev --cpu=arm64 --os=darwin
+          else
+            npm prune --omit=dev
+          fi
 
       - name: Stage desktop runtime & embedded Node.js 22
-        run: node scripts/stage-desktop-bundle.mjs
+        run: node scripts/stage-desktop-bundle.mjs --target-arch=${{ matrix.target_arch }}
 
       - name: Install desktop packager & build installer
         working-directory: desktop
@@ -82,7 +102,21 @@ jobs:
           npm ci
           npx electron-builder ${{ matrix.builder_args }} --publish never
 
+      - name: Verify cross-built macOS arm64 bundle binaries
+        if: matrix.cross_arm64 == 'true'
+        shell: bash
+        run: |
+          APP_DIR="desktop/dist/mac-arm64/柒墨.app"
+          /usr/bin/file "$APP_DIR/Contents/MacOS/柒墨" | tee /dev/stderr | grep -q "arm64"
+          /usr/bin/file "$APP_DIR/Contents/Resources/node/bin/node" | tee /dev/stderr | grep -q "arm64"
+          /usr/bin/file "$APP_DIR/Contents/Resources/app-bundle/node_modules/better-sqlite3/build/Release/better_sqlite3.node" | tee /dev/stderr | grep -q "arm64"
+          test -f "$APP_DIR/Contents/Resources/app-bundle/.next/BUILD_ID"
+          test -d "$APP_DIR/Contents/Resources/app-bundle/node_modules/@next/swc-darwin-arm64"
+          test -d "$APP_DIR/Contents/Resources/app-bundle/node_modules/@img/sharp-darwin-arm64"
+          echo "All arm64 Mach-O binaries & Next.js assets verified!"
+
       - name: Smoke-test packaged runtime end-to-end
+        if: matrix.smoke == 'true'
         run: node scripts/smoke-bundled-runtime.mjs
 
       - name: Generate SHA-256 checksums
@@ -155,7 +189,8 @@ jobs:
             | 操作系统 | 安装包文件 | 说明 |
             | --- | --- | --- |
             | **Windows 10 / 11（64 位）** | `Qimo-*-win-x64-setup.exe` | 标准安装向导，支持自定义安装路径与自动生成桌面「柒墨」快捷方式 |
-            | **macOS（Apple Silicon M1–M4）** | `Qimo-*-mac-arm64.dmg` | 打开后将「柒墨」拖入 `Applications（应用程序）` 即可 |
+            | **macOS（Apple Silicon M1–M4）** | `Qimo-*-mac-arm64.dmg` | 适用于 M 系列芯片 Mac，打开后将「柒墨」拖入 `Applications（应用程序）` 即可 |
+            | **macOS（Intel 芯片）** | `Qimo-*-mac-x64.dmg` | 适用于 Intel 处理器老款 Mac，打开后拖入 `Applications（应用程序）` 即可 |
 
             ### 💡 首次打开温馨提示（未签名应用放行）
             - **Windows**：首次运行若弹出 Windows SmartScreen 蓝色保护提示，请点击 **「更多信息」→「仍要运行」**。

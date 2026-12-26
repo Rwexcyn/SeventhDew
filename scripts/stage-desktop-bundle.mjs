@@ -2,11 +2,15 @@
 /**
  * 组装 Electron 跨平台独立安装包所需的运行资源：
  * 1. desktop/app-bundle  —— 预构建 .next + 生产 node_modules + 服务端/脚本运行时文件（不含 data/.env/测试）
- * 2. desktop/node-runtime —— 当前平台匹配的独立 Node.js 22 可执行文件（ABI 127，供 better-sqlite3 / sharp 直接加载）
+ * 2. desktop/node-runtime —— 目标平台/架构匹配的独立 Node.js 22 可执行文件（ABI 127，供 better-sqlite3 / sharp 直接加载）
+ *
+ * 支持同架构直接嵌入本机 Node 22，也支持在 macos-15-intel (x64) 上通过 `--target-arch=arm64`
+ * 自动拉取官方 darwin-arm64 Node 22 二进制并校验原生模块架构。
  */
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, cp, mkdir, rm, stat } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,30 +20,14 @@ const bundleDir = path.join(desktopDir, "app-bundle");
 const nodeRuntimeDir = path.join(desktopDir, "node-runtime");
 
 const argValue = (name) => process.argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3);
+const targetArch = argValue("target-arch") || process.arch;
 
 const buildIdPath = path.join(root, ".next", "BUILD_ID");
 if (!existsSync(buildIdPath)) {
   throw new Error("未检测到 .next/BUILD_ID，请先执行 `npm run build` 生成前端生产构建产物。");
 }
 
-const sourceNodeBin = argValue("node-bin") || process.env.JIANTI_STAGE_NODE_BIN || process.execPath;
-if (!existsSync(sourceNodeBin)) {
-  throw new Error(`找不到 Node 可执行文件：${sourceNodeBin}`);
-}
-
-const nodeAbi = execFileSync(sourceNodeBin, ["-p", "process.versions.modules"], {
-  encoding: "utf8",
-  windowsHide: true,
-}).trim();
-const nodeVersion = execFileSync(sourceNodeBin, ["-p", "process.version"], {
-  encoding: "utf8",
-  windowsHide: true,
-}).trim();
-
-if (nodeAbi !== "127") {
-  throw new Error(`嵌入式 Node 必须为 Node.js 22（ABI 127），当前为 ${nodeVersion}（ABI ${nodeAbi}）`);
-}
-
+console.log(`[stage] 目标平台: ${process.platform}-${targetArch}（宿主: ${process.platform}-${process.arch}）`);
 console.log(`[stage] 正在清理旧打包缓存...`);
 await rm(bundleDir, { recursive: true, force: true });
 await rm(nodeRuntimeDir, { recursive: true, force: true });
@@ -123,10 +111,52 @@ await cp(nmRoot, path.join(bundleDir, "node_modules"), {
 const targetNodeBin = process.platform === "win32"
   ? path.join(nodeRuntimeDir, "node.exe")
   : path.join(nodeRuntimeDir, "bin", "node");
-
-console.log(`[stage] 正在嵌入独立 Node 运行时 (${nodeVersion}, ABI ${nodeAbi}) -> ${path.relative(root, targetNodeBin)}`);
 await mkdir(path.dirname(targetNodeBin), { recursive: true });
-await copyFile(sourceNodeBin, targetNodeBin);
+
+const explicitNodeBin = argValue("node-bin") || process.env.JIANTI_STAGE_NODE_BIN;
+if (explicitNodeBin || targetArch === process.arch) {
+  const sourceNodeBin = explicitNodeBin || process.execPath;
+  if (!existsSync(sourceNodeBin)) {
+    throw new Error(`找不到 Node 可执行文件：${sourceNodeBin}`);
+  }
+  const nodeAbi = execFileSync(sourceNodeBin, ["-p", "process.versions.modules"], {
+    encoding: "utf8",
+    windowsHide: true,
+  }).trim();
+  const nodeVersion = execFileSync(sourceNodeBin, ["-p", "process.version"], {
+    encoding: "utf8",
+    windowsHide: true,
+  }).trim();
+  if (nodeAbi !== "127") {
+    throw new Error(`嵌入式 Node 必须为 Node.js 22（ABI 127），当前为 ${nodeVersion}（ABI ${nodeAbi}）`);
+  }
+  console.log(`[stage] 正在嵌入本机独立 Node 运行时 (${nodeVersion}, ABI ${nodeAbi}) -> ${path.relative(root, targetNodeBin)}`);
+  await copyFile(sourceNodeBin, targetNodeBin);
+} else {
+  if (process.versions.modules !== "127") {
+    throw new Error(`宿主 Node 必须为 Node.js 22（ABI 127），当前为 ${process.version}（ABI ${process.versions.modules}）`);
+  }
+  if (process.platform === "win32") {
+    throw new Error(`Windows 暂不支持跨架构下载 Node (${process.arch} -> ${targetArch})`);
+  }
+  const distName = `node-${process.version}-${process.platform}-${targetArch}`;
+  const url = `https://nodejs.org/dist/${process.version}/${distName}.tar.gz`;
+  console.log(`[stage] 跨架构打包：正在从官方镜像下载 ${url} ...`);
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "qimo-node-dist-"));
+  try {
+    const tarball = path.join(tempDir, `${distName}.tar.gz`);
+    const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+    if (!response.ok) {
+      throw new Error(`下载官方 Node 失败 (${response.status}): ${url}`);
+    }
+    await writeFile(tarball, Buffer.from(await response.arrayBuffer()));
+    execFileSync("tar", ["-xzf", tarball, "-C", tempDir, `${distName}/bin/node`], { stdio: "inherit" });
+    await copyFile(path.join(tempDir, distName, "bin", "node"), targetNodeBin);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 if (process.platform !== "win32") {
   await chmod(targetNodeBin, 0o755);
 }
@@ -135,7 +165,7 @@ const requiredPaths = [
   path.join(bundleDir, "scripts", "run-local.mjs"),
   path.join(bundleDir, ".next", "BUILD_ID"),
   path.join(bundleDir, "node_modules", "next", "dist", "bin", "next"),
-  path.join(bundleDir, "node_modules", "better-sqlite3"),
+  path.join(bundleDir, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node"),
   path.join(bundleDir, "node_modules", "tsx"),
   targetNodeBin,
 ];
@@ -143,6 +173,21 @@ const requiredPaths = [
 for (const checkPath of requiredPaths) {
   if (!existsSync(checkPath)) {
     throw new Error(`打包校验失败，缺少关键运行文件：${checkPath}`);
+  }
+}
+
+if (process.platform === "darwin") {
+  const expectedToken = targetArch === "arm64" ? "arm64" : "x86_64";
+  const binariesToVerify = [
+    targetNodeBin,
+    path.join(bundleDir, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node"),
+  ];
+  for (const binPath of binariesToVerify) {
+    const fileInfo = execFileSync("/usr/bin/file", [binPath], { encoding: "utf8" }).trim();
+    console.log(`[stage] Mach-O 校验: ${fileInfo}`);
+    if (!fileInfo.includes(expectedToken)) {
+      throw new Error(`原生二进制架构不匹配（期望包含 ${expectedToken}）：${fileInfo}`);
+    }
   }
 }
 

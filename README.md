@@ -148,7 +148,7 @@
 直接前往 **[GitHub Releases 下载页](https://github.com/Rwexcyn/SeventhDew/releases/latest)** 下载对应系统的「**柒墨**」桌面安装包（已内置独立 Node.js 22 运行时与预构建前后端引擎，**无需手动安装 Node.js 或敲命令行**）：
 
 - **Windows 10 / 11（64 位）**：下载 `Qimo-*-win-x64-setup.exe` 双击安装，自动创建桌面「柒墨」快捷方式。（首次运行若弹出 Windows SmartScreen 提示，点击 **「更多信息」→「仍要运行」** 即可。）
-- **macOS（Apple Silicon M1–M4）**：下载 `Qimo-*-mac-arm64.dmg` 打开后拖入 `Applications（应用程序）`。（首次打开若提示无法验证开发者或已损坏，请在「应用程序」中右键点 **「打开」**，或在终端执行一次 `xattr -cr /Applications/柒墨.app`。）
+- **macOS（Apple Silicon M1–M4 / Intel 双版本）**：M 系列芯片下载 `Qimo-*-mac-arm64.dmg`，Intel 老款 Mac 下载 `Qimo-*-mac-x64.dmg`，打开后拖入 `Applications（应用程序）`。（首次打开若提示无法验证开发者或已损坏，请在「应用程序」中右键点 **「打开」**，或在终端执行一次 `xattr -cr /Applications/柒墨.app`。）
 - **数据独立安全**：安装包模式下题库数据库、试卷文件与备份存放在系统用户数据目录（可在顶部菜单 **「柒墨 / 文件 → 打开题库数据目录」** 直达），后续覆盖升级新版本不会影响已有题库。
 
 ---
