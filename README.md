@@ -11,11 +11,10 @@
 [![Release](https://img.shields.io/badge/release-v1.0.0-3b82c4?style=flat-square)](https://github.com/Rwexcyn/SeventhDew/releases/tag/v1.0.0)
 [![Local-First](https://img.shields.io/badge/Local--First-SQLite-2c6ba3?style=flat-square)](#数据与安全)
 [![Upstream](https://img.shields.io/badge/Forked_from-robbinpanda%2FTeacherDB-5b9bd5?style=flat-square&logo=github)](https://github.com/robbinpanda/TeacherDB)
-[![Online](https://img.shields.io/badge/%E5%8E%9F%E7%89%88%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-teacherdb.cn-0f766e?style=flat-square)](https://teacherdb.cn)
 
 [![柒墨 · 晴空蓝教师智能工作台](docs/images/fork-cover.png)](docs/images/fork-cover.png)
 
-[💻 下载桌面客户端（Win / Mac）](https://github.com/Rwexcyn/SeventhDew/releases/latest) · [✨ 在线交互体验](https://rwexcyn.github.io/SeventhDew/) · [v1.0 旗舰特性](#柒墨-v10-旗舰特性全景) · [快速开始](#快速开始) · [真实使用场景](#真实使用场景) · [原版在线体验 teacherdb.cn](#在线体验最新功能与交流群) · [完整功能清单](docs/features.md)
+[💻 下载桌面客户端（Win / Mac）](https://github.com/Rwexcyn/SeventhDew/releases/latest) · [✨ 在线交互体验](https://rwexcyn.github.io/SeventhDew/) · [v1.0 旗舰特性](#柒墨-v10-旗舰特性全景) · [快速开始](#快速开始) · [界面预览](#界面预览) · [完整功能清单](docs/features.md)
 
 </div>
 
@@ -32,7 +31,7 @@
 > - **微专题讲义工厂、课堂投屏 & 教学全闭环**：内置高频微专题一键导出学生学案、教师版 Word 与 **16:9 高清公式 `.pptx` 课件**；课堂投屏支持分步解析、120fps 渐隐激光笔、顺滑贝塞尔板书、画板分屏抽屉、私房教学批注与半年防撞题履历；支持组卷双向细目表体检、考后二次过关卷与学生分层错题巩固单。
 > - **按套工作台 0 Token 答案对齐、毫秒级性能与备份时光机**：纯答案/同套解析走 0 Token 快通道并无损提取 Word 公式与解析图；消除前端冗余大包并采用 SQLite 单次 CTE 聚合，百兆题库路由响应仅 `5–22 ms`；支持本地 + iCloud Drive 在线热备份与安全回滚。
 >
-> 如需使用原版或体验官方托管版，请前往上游仓库 **[robbinpanda/TeacherDB](https://github.com/robbinpanda/TeacherDB)** 或 **[teacherdb.cn](https://teacherdb.cn)**。
+> 如需查看上游原始项目，请访问 **[robbinpanda/TeacherDB](https://github.com/robbinpanda/TeacherDB)**。
 
 ---
 
@@ -83,9 +82,7 @@
 
 ---
 
-## 真实使用场景
-
-以下截图均来自实测运行（上海高三数学区级模考与校级练习，参见 [试卷来源](https://github.com/robbinpanda/Math-Papers-For-GaoKao)）：
+## 界面预览
 
 ### 1. 按套工作台：统一掌控识别与审核进度
 选择学段、学科与模型后批量拖入 PDF / Word / 照片，按「套」一目了然查看识别进度、审核进度、差 ≤3 题快速收尾、高频教研直达与一键出周测入口。
@@ -101,16 +98,6 @@
 集中管理上传原卷套与个人组卷作品，直观呈现已入库/待审核状态胶囊、原卷套文件数与快速重建原卷入口。
 
 [![试卷库：彩色状态胶囊与原卷套管理](docs/images/fork-papers.png)](docs/images/fork-papers.png)
-
-### 4. 实时预览 A4 成卷，一键导出可编辑 Word / PDF
-左侧调整模板、题序与分值并查看双向细目表与知识点分布，右侧所见即所得预览，顶部切换 `Word` / `PDF` 分别下载学生卷与解析答案。
-
-[![组卷：调整模板、题目顺序并实时预览 A4 试卷](https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@6ec7e22512a540336b9bbe77fc3a5cfa063dcc54/docs/images/paper-builder.png)](docs/images/paper-builder.png)
-
-### 5. 模型 Token 与成本一目了然
-按月追踪各模型输入、缓存命中、输出 Token 与处理页次，配置单价后自动估算每页成本。
-
-[![模型用量：按月份和模型统计 Token 与估算费用](https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@6ec7e22512a540336b9bbe77fc3a5cfa063dcc54/docs/images/model-usage.png)](docs/images/model-usage.png)
 
 ---
 
@@ -159,18 +146,6 @@ npm run local:python
 5. 在「**智能组卷**」预览 A4 排版与双向细目表，一键导出原生公式 **Word（`.docx`）** 或 **PDF**，或直接开启**课堂投屏**讲题。
 
 > **支持的模型协议**：OpenAI Chat Completions · OpenAI Responses · Anthropic Messages · Gemini GenerateContent（含流式）。详见 [模型服务适配](docs/model-services.md) 与 [架构说明](docs/architecture.md)。
-
----
-
-## 在线体验最新功能与交流群
-
-除了在本地使用柒墨开源桌面版，你也可以访问上游原作者维护的托管在线版 **[https://teacherdb.cn](https://teacherdb.cn)** 体验云端协作特性，或扫码加入 **TeacherDB 使用反馈交流群**与其他老师交流组卷和识题技巧：
-
-<div align="center">
-
-<a href="docs/images/wechat-group.jpg"><img src="https://cdn.jsdelivr.net/gh/robbinpanda/TeacherDB@53d0fe67d605557402b99d06c6fb3c1d9f379525/docs/images/wechat-group.jpg" alt="TeacherDB 使用反馈交流群微信二维码" width="240"></a>
-
-</div>
 
 ---
 
