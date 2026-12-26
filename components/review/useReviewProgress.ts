@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { ReviewDocument, ReviewPage } from "../../lib/types";
-import { progressResponseSchema } from "../../lib/api-contracts";
+import { parseProgressResponse } from "../../lib/client-contracts";
 
 export function useReviewProgress(initialDocument: ReviewDocument, pages: ReviewPage[]) {
   const [sourceDocument, setDocument] = useState(initialDocument);
@@ -61,7 +61,7 @@ export function useReviewProgress(initialDocument: ReviewDocument, pages: Review
       try {
         const response = await fetch(`/api/documents/${sourceDocument.id}/progress`, { cache: "no-store", signal: controller.signal });
         if (!response.ok || cancelled) return;
-        const result = progressResponseSchema.parse(await response.json());
+        const result = parseProgressResponse(await response.json());
         if (cancelled) return;
         if (result.document?.pageCount !== undefined && (!Number.isInteger(result.document.pageCount) || result.document.pageCount < 0 || result.document.pageCount > 250)) throw new Error("无效页数");
         setProcessorAvailable(Boolean(result.processorAvailable));

@@ -6,7 +6,6 @@ import type * as School from "./school-workflow";
 import type * as PaperLibrary from "./paper-library";
 import type * as WorkbenchSets from "./workbench-sets";
 import type * as PaperTemplates from "./paper-template-repository";
-import { z } from "zod";
 
 async function query<T>(resource: string, ownerId: string, params: Record<string, unknown> = {}): Promise<T> {
   const requestHeaders = new Headers(await headers());
@@ -18,7 +17,7 @@ async function query<T>(resource: string, ownerId: string, params: Record<string
     cache: "no-store", signal: AbortSignal.timeout(15000),
   });
   const body = await response.json().catch(() => null) as { data?: T; error?: string } | null;
-  if (!body || !z.record(z.string(), z.unknown()).safeParse(body).success) throw new Error("后端页面数据响应格式无效，请稍后重试");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("后端页面数据响应格式无效，请稍后重试");
   if (!response.ok) throw new Error(body.error ?? `页面数据加载失败（HTTP ${response.status}）`);
   if (!Object.hasOwn(body, "data")) throw new Error("后端页面数据响应缺少 data 字段");
   return body.data as T;

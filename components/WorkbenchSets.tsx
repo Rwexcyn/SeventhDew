@@ -28,8 +28,15 @@ function isAlmostDone(set: WorkbenchSetRecord) {
   return set.group === "pending_review" && set.questionCount > 0 && remaining > 0 && remaining <= 3;
 }
 
+const WORKBENCH_TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function formatTime(value: string) {
-  return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+  return WORKBENCH_TIME_FORMATTER.format(new Date(value));
 }
 
 function percent(value: number, total: number) {
@@ -54,10 +61,13 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
 
   // 恢复展开状态，避免 3 秒轮询或切页返回后展开项丢失
   useEffect(() => {
-    try {
-      const saved = JSON.parse(window.sessionStorage.getItem(WORKBENCH_EXPANDED_KEY) ?? "[]");
-      if (Array.isArray(saved)) setExpanded(saved.filter((item): item is string => typeof item === "string"));
-    } catch {}
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = JSON.parse(window.sessionStorage.getItem(WORKBENCH_EXPANDED_KEY) ?? "[]");
+        if (Array.isArray(saved)) setExpanded(saved.filter((item): item is string => typeof item === "string"));
+      } catch {}
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // 有套在识别时每 3 秒刷新一次；切后台自动暂停，切回立即刷新，识别完自动停。

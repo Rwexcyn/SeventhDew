@@ -8,9 +8,16 @@ type AssignmentRecord = {
   classCount: number; studentCount: number; gradedCount: number; classNames: string | null; updatedAt: string;
 };
 
+const ASSIGNMENT_DATE_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function formatDate(value: string | null) {
   if (!value) return "不限截止时间";
-  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+  return ASSIGNMENT_DATE_FORMATTER.format(new Date(value));
 }
 
 export function AssignmentList({ initialAssignments }: { initialAssignments: AssignmentRecord[] }) {

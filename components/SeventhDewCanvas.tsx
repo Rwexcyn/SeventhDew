@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { MotionMode } from "../lib/motion-fx";
 import type { VisualStyle } from "../lib/visual-style";
 
@@ -266,6 +266,8 @@ function popTargetBadge(el: Element | null) {
   window.setTimeout(() => el.classList.remove("dew-badge-pop"), 440);
 }
 
+const subscribeNoop = () => () => {};
+
 export function SeventhDewCanvas({
   appearance,
   motionMode,
@@ -275,16 +277,12 @@ export function SeventhDewCanvas({
   motionMode: MotionMode;
   visualStyle?: VisualStyle;
 }) {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const ambientRef = useRef<HTMLCanvasElement | null>(null);
   const fxRef = useRef<HTMLCanvasElement | null>(null);
   const appearanceRef = useRef<Appearance>(appearance);
   const motionRef = useRef<MotionMode>(motionMode);
   const visualStyleRef = useRef<VisualStyle>(visualStyle);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     appearanceRef.current = appearance;
@@ -312,9 +310,53 @@ export function SeventhDewCanvas({
     let rafId = 0;
     let lastTime = 0;
     let paused = document.hidden;
+    let presenterOpen = Boolean(document.querySelector(".presenter-overlay"));
     let nextStarAt = performance.now() + 5500 + Math.random() * 5500;
     let shootingStar: ShootingStar | null = null;
     const pointer = { x: -9999, y: -9999, active: false };
+    let cachedSpriteTheme = "";
+    let orbSprites: HTMLCanvasElement[] = [];
+
+    const ensureOrbSprites = (themeKey: string, pal: typeof PALETTES.light) => {
+      if (cachedSpriteTheme === themeKey && orbSprites.length === pal.orbs.length) return orbSprites;
+      cachedSpriteTheme = themeKey;
+      const size = 64;
+      const half = size / 2;
+      const r = 28;
+      orbSprites = pal.orbs.map((rgb) => {
+        const off = document.createElement("canvas");
+        off.width = size;
+        off.height = size;
+        const octx = off.getContext("2d");
+        if (!octx) return off;
+        const grad = octx.createRadialGradient(
+          half - r * 0.28,
+          half - r * 0.28,
+          r * 0.08,
+          half,
+          half,
+          r,
+        );
+        grad.addColorStop(0, "rgba(255,255,255,1)");
+        grad.addColorStop(0.46, rgba(rgb, 0.72));
+        grad.addColorStop(1, rgba(rgb, 0));
+        octx.fillStyle = grad;
+        octx.beginPath();
+        octx.arc(half, half, r, 0, Math.PI * 2);
+        octx.fill();
+        octx.strokeStyle = rgba(rgb, 0.34);
+        octx.lineWidth = 1.4;
+        octx.beginPath();
+        octx.arc(half, half, r * 0.84, Math.PI * 0.12, Math.PI * 0.78);
+        octx.stroke();
+        octx.fillStyle = "rgba(255,255,255,0.6)";
+        octx.beginPath();
+        octx.arc(half - r * 0.28, half - r * 0.28, r * 0.19, 0, Math.PI * 2);
+        octx.fill();
+        return off;
+      });
+      return orbSprites;
+    };
 
     const resize = () => {
       width = window.innerWidth;
@@ -365,24 +407,19 @@ export function SeventhDewCanvas({
     ];
 
     const tick = (now: number) => {
-      if (paused) {
+      if (paused || presenterOpen) {
+        if (presenterOpen) ctx.clearRect(0, 0, width, height);
         rafId = 0;
         return;
       }
-      if (window.innerWidth !== width || window.innerHeight !== height) resize();
       const dt = lastTime ? Math.min(48, now - lastTime) : 16.7;
       const dtFactor = dt / 16.67;
       lastTime = now;
 
-      // Auto-skip draw when Classroom Presenter fullscreen overlay is open
-      if (document.querySelector(".presenter-overlay")) {
-        ctx.clearRect(0, 0, width, height);
-        rafId = window.requestAnimationFrame(tick);
-        return;
-      }
-
       const tSec = now * 0.001;
-      const pal = PALETTES[appearanceRef.current] ?? PALETTES.light;
+      const themeKey = appearanceRef.current;
+      const pal = PALETTES[themeKey] ?? PALETTES.light;
+      const sprites = ensureOrbSprites(themeKey, pal);
       ctx.clearRect(0, 0, width, height);
 
       // A. Slowly rotating 3D wireframe polyhedra
@@ -430,35 +467,13 @@ export function SeventhDewCanvas({
         if (orb.x < -orb.r - 16) orb.x = width + orb.r + 12;
         if (orb.x > width + orb.r + 16) orb.x = -orb.r - 12;
 
-        const rgb = pal.orbs[orb.colorIdx] ?? pal.orbs[0];
-        const alpha = Math.min(0.46, orb.alpha * pal.orbAlphaScale);
-        const grad = ctx.createRadialGradient(
-          orb.x - orb.r * 0.28,
-          orb.y - orb.r * 0.28,
-          orb.r * 0.08,
-          orb.x,
-          orb.y,
-          orb.r
-        );
-        grad.addColorStop(0, `rgba(255,255,255,${(alpha * 1.15).toFixed(3)})`);
-        grad.addColorStop(0.46, rgba(rgb, alpha * 0.72));
-        grad.addColorStop(1, rgba(rgb, 0));
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, orb.r, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (orb.r > 7) {
-          ctx.strokeStyle = rgba(rgb, alpha * 0.34);
-          ctx.lineWidth = 0.75;
-          ctx.beginPath();
-          ctx.arc(orb.x, orb.y, orb.r * 0.84, Math.PI * 0.12, Math.PI * 0.78);
-          ctx.stroke();
-          ctx.fillStyle = `rgba(255,255,255,${(0.22 + 0.1 * Math.sin(tSec * 1.6 + orb.phase)).toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(orb.x - orb.r * 0.28, orb.y - orb.r * 0.28, orb.r * 0.19, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        const sprite = sprites[orb.colorIdx] ?? sprites[0];
+        const alpha = Math.min(0.46, orb.alpha * pal.orbAlphaScale) * (0.92 + 0.08 * Math.sin(tSec * 1.6 + orb.phase));
+        const drawR = orb.r * (32 / 28);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(sprite, orb.x - drawR, orb.y - drawR, drawR * 2, drawR * 2);
+        ctx.restore();
       }
 
       // C. Dark mode constellations & gentle shooting star
@@ -566,23 +581,39 @@ export function SeventhDewCanvas({
     const onPointerLeave = () => {
       pointer.active = false;
     };
-    const onVisibility = () => {
-      paused = document.hidden;
-      if (!paused && !rafId) {
+    const ensureRunning = () => {
+      if (!paused && !presenterOpen && !rafId) {
         lastTime = 0;
         rafId = window.requestAnimationFrame(tick);
       }
     };
+    const onVisibility = () => {
+      paused = document.hidden;
+      ensureRunning();
+    };
+    const bodyObserver = new MutationObserver(() => {
+      const nextOpen = Boolean(document.querySelector(".presenter-overlay"));
+      if (nextOpen !== presenterOpen) {
+        presenterOpen = nextOpen;
+        if (presenterOpen) {
+          ctx.clearRect(0, 0, width, height);
+        } else {
+          ensureRunning();
+        }
+      }
+    });
+    bodyObserver.observe(document.body, { childList: true, subtree: true });
 
     window.addEventListener("resize", resize);
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerleave", onPointerLeave, { passive: true });
     document.addEventListener("visibilitychange", onVisibility);
 
-    rafId = window.requestAnimationFrame(tick);
+    ensureRunning();
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      bodyObserver.disconnect();
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerleave", onPointerLeave);

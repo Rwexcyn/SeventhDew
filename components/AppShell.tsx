@@ -1,6 +1,7 @@
 "use client";
 import { educationScopeCookie, normalizeEducationScope, type EducationScope } from "../lib/education-scope";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type MouseEvent as ReactMouseEvent } from "react";
@@ -45,7 +46,10 @@ import {
   subscribeVisualStyle,
   type VisualStyle,
 } from "../lib/visual-style";
-import { SeventhDewCanvas } from "./SeventhDewCanvas";
+const SeventhDewCanvas = dynamic(
+  () => import("./SeventhDewCanvas").then((m) => m.SeventhDewCanvas),
+  { ssr: false },
+);
 
 type EducationScopeValue = {
   subject: string;
@@ -252,43 +256,87 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
     };
   }, [pathname, mode, motionMode, visualStyle, sidebarCollapsed]);
 
-  // Delegated card pointer spotlight (lightweight radial sheen)
+  // Delegated card pointer spotlight (rAF-throttled, cached bounds, skipped in minimal/off modes)
   useEffect(() => {
     const root = mainRef.current;
     if (!root) return;
     let activeCard: HTMLElement | null = null;
-    const onMove = (event: PointerEvent) => {
-      if (document.documentElement.dataset.motion === "off") return;
-      const target = (event.target as Element | null)?.closest<HTMLElement>(".wb-overview > button, .model-profile-card, .question-card");
-      if (!target) {
-        if (activeCard) {
-          activeCard.style.setProperty("--mx", "-999px");
-          activeCard.style.setProperty("--my", "-999px");
-          activeCard = null;
-        }
-        return;
-      }
-      if (activeCard && activeCard !== target) {
-        activeCard.style.setProperty("--mx", "-999px");
-        activeCard.style.setProperty("--my", "-999px");
-      }
-      activeCard = target;
-      const rect = target.getBoundingClientRect();
-      target.style.setProperty("--mx", `${(event.clientX - rect.left).toFixed(1)}px`);
-      target.style.setProperty("--my", `${(event.clientY - rect.top).toFixed(1)}px`);
-    };
-    const onLeave = () => {
+    let activeRect: DOMRect | null = null;
+    let pendingRaf = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let lastTarget: EventTarget | null = null;
+
+    const clearActive = () => {
       if (activeCard) {
         activeCard.style.setProperty("--mx", "-999px");
         activeCard.style.setProperty("--my", "-999px");
         activeCard = null;
+        activeRect = null;
       }
     };
+
+    const invalidateRect = () => {
+      activeRect = null;
+    };
+
+    const flush = () => {
+      pendingRaf = 0;
+      const ds = document.documentElement.dataset;
+      if (ds.motion === "off" || ds.visualStyle === "minimal") {
+        clearActive();
+        return;
+      }
+      const target = (lastTarget as Element | null)?.closest<HTMLElement>(
+        ".wb-overview > button, .model-profile-card, .question-card",
+      );
+      if (!target) {
+        clearActive();
+        return;
+      }
+      if (activeCard !== target) {
+        if (activeCard) {
+          activeCard.style.setProperty("--mx", "-999px");
+          activeCard.style.setProperty("--my", "-999px");
+        }
+        activeCard = target;
+        activeRect = target.getBoundingClientRect();
+      } else if (!activeRect) {
+        activeRect = target.getBoundingClientRect();
+      }
+      target.style.setProperty("--mx", `${(lastX - activeRect.left).toFixed(1)}px`);
+      target.style.setProperty("--my", `${(lastY - activeRect.top).toFixed(1)}px`);
+    };
+
+    const onMove = (event: PointerEvent) => {
+      const ds = document.documentElement.dataset;
+      if (ds.motion === "off" || ds.visualStyle === "minimal") return;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      lastTarget = event.target;
+      if (!pendingRaf) {
+        pendingRaf = window.requestAnimationFrame(flush);
+      }
+    };
+
+    const onLeave = () => {
+      if (pendingRaf) {
+        window.cancelAnimationFrame(pendingRaf);
+        pendingRaf = 0;
+      }
+      clearActive();
+    };
+
     root.addEventListener("pointermove", onMove, { passive: true });
     root.addEventListener("pointerleave", onLeave, { passive: true });
+    root.addEventListener("scroll", invalidateRect, { passive: true, capture: true });
+    window.addEventListener("resize", invalidateRect, { passive: true });
     return () => {
+      if (pendingRaf) window.cancelAnimationFrame(pendingRaf);
       root.removeEventListener("pointermove", onMove);
       root.removeEventListener("pointerleave", onLeave);
+      root.removeEventListener("scroll", invalidateRect, true);
+      window.removeEventListener("resize", invalidateRect);
     };
   }, []);
 

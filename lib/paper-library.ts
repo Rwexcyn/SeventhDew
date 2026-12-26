@@ -293,19 +293,36 @@ export async function getPaperLibrary(ownerId: string, scope?: EducationScope) {
        FROM paper_sets WHERE owner_id = ?`,
   ).all(ownerId) as SetRow[];
   const documentRows = sqlite.prepare(
-    `SELECT d.id, d.paper_set_id AS setId, d.name, COALESCE(d.source_role, 'paper') AS role, d.status,
+    `WITH uploaded_docs AS (
+       SELECT id, paper_set_id, name, source_role, status, page_count, subject, grade,
+              source_year, source_exam_type, source_region, source_textbook, source_school,
+              original_key, source_removed_at, paper_folder_id, created_at, updated_at
+         FROM documents
+        WHERE owner_id = ? AND source_kind = 'uploaded'
+     ),
+     q_stats AS (
+       SELECT q.document_id AS documentId,
+              COUNT(*) AS questionCount,
+              SUM(CASE WHEN q.status = 'approved' THEN 1 ELSE 0 END) AS approvedCount,
+              SUM(CASE WHEN q.answer = '' OR q.answer IS NULL THEN 1 ELSE 0 END) AS missingAnswerCount,
+              SUM(CASE WHEN q.analysis = '' OR q.analysis IS NULL THEN 1 ELSE 0 END) AS missingAnalysisCount
+         FROM questions q
+         JOIN uploaded_docs ud ON ud.id = q.document_id
+        GROUP BY q.document_id
+     )
+     SELECT d.id, d.paper_set_id AS setId, d.name, COALESCE(d.source_role, 'paper') AS role, d.status,
             d.page_count AS pageCount, COALESCE(d.subject, '') AS subject, COALESCE(d.grade, '') AS grade,
             d.source_year AS sourceYear, COALESCE(d.source_exam_type, '') AS sourceExamType,
             COALESCE(d.source_region, '') AS sourceRegion, COALESCE(d.source_textbook, '') AS sourceTextbook,
             COALESCE(d.source_school, '') AS sourceSchool, d.original_key AS originalKey,
             d.source_removed_at AS sourceRemovedAt, d.paper_folder_id AS folderId,
             d.created_at AS createdAt, d.updated_at AS updatedAt,
-            (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id) AS questionCount,
-            (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id AND q.status = 'approved') AS approvedCount,
-            (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id AND (q.answer = '' OR q.answer IS NULL)) AS missingAnswerCount,
-            (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id AND (q.analysis = '' OR q.analysis IS NULL)) AS missingAnalysisCount
-       FROM documents d
-      WHERE d.owner_id = ? AND d.source_kind = 'uploaded'
+            COALESCE(qs.questionCount, 0) AS questionCount,
+            COALESCE(qs.approvedCount, 0) AS approvedCount,
+            COALESCE(qs.missingAnswerCount, 0) AS missingAnswerCount,
+            COALESCE(qs.missingAnalysisCount, 0) AS missingAnalysisCount
+       FROM uploaded_docs d
+       LEFT JOIN q_stats qs ON qs.documentId = d.id
       ORDER BY d.created_at`,
   ).all(ownerId) as DocumentFileRow[];
   const setIds = new Set(setRows.map((set) => set.id));

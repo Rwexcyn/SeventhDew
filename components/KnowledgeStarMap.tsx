@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -24,8 +25,23 @@ import { inferMathLabModule } from "../lib/math-lab";
 import { difficultyLabels, typeLabels } from "../lib/question-labels";
 import type { QuestionType } from "../lib/types";
 import { useEducationScope } from "./AppShell";
-import { LessonMindmapBoard } from "./LessonMindmapBoard";
 import { MathText } from "./MathText";
+
+const LessonMindmapBoard = dynamic(
+  () => import("./LessonMindmapBoard").then((m) => m.LessonMindmapBoard),
+  { ssr: false },
+);
+
+const glowAlphaCache = new Map<string, string>();
+function glowWithAlpha(glow: string, alphaText: string): string {
+  const key = `${glow}|${alphaText}`;
+  const cached = glowAlphaCache.get(key);
+  if (cached) return cached;
+  const next = glow.replace(/0\.\d+\)/, `${alphaText})`);
+  if (glowAlphaCache.size > 512) glowAlphaCache.clear();
+  glowAlphaCache.set(key, next);
+  return next;
+}
 
 type BgStar = { x: number; y: number; r: number; phase: number; speed: number; alpha: number };
 
@@ -141,6 +157,15 @@ export function KnowledgeStarMap() {
   const visibleIdSet = useMemo(() => new Set(visibleStars.map((s) => s.id)), [visibleStars]);
   const starMap = useMemo(() => new Map((data?.stars ?? []).map((s) => [s.id, s])), [data]);
   const selectedStar = selectedId ? starMap.get(selectedId) ?? null : null;
+  const orderedStars = useMemo(
+    () =>
+      [...visibleStars].sort((a, b) => {
+        const pa = (a.id === selectedId ? 1_000_000 : 0) + (a.id === hoveredId ? 500_000 : 0) + a.totalCount;
+        const pb = (b.id === selectedId ? 1_000_000 : 0) + (b.id === hoveredId ? 500_000 : 0) + b.totalCount;
+        return pa - pb;
+      }),
+    [visibleStars, selectedId, hoveredId],
+  );
 
   const connectedStars = useMemo(() => {
     if (!selectedStar || !data) return [];
@@ -192,11 +217,17 @@ export function KnowledgeStarMap() {
     if (!canvas || !stage || !data) return;
 
     let rafId = 0;
+    let stageWidth = Math.max(200, stage.clientWidth);
+    let stageHeight = Math.max(200, stage.clientHeight);
+    const labelWidthCache = new Map<string, number>();
 
     const renderFrame = (now: number) => {
-      const rect = stage.getBoundingClientRect();
-      const width = Math.max(200, rect.width);
-      const height = Math.max(200, rect.height);
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+      const width = stageWidth;
+      const height = stageHeight;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
         canvas.width = Math.round(width * dpr);
@@ -206,13 +237,24 @@ export function KnowledgeStarMap() {
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const reduced = document.documentElement.dataset.motion === "off";
+      const ds = document.documentElement.dataset;
+      const reduced = ds.motion === "off";
+      const idleSettle = reduced || ds.motion === "subtle" || ds.visualStyle === "minimal";
       const cam = camRef.current;
       // Smooth spring camera interpolation
       const lerp = reduced ? 1 : 0.14;
       cam.x += (cam.targetX - cam.x) * lerp;
       cam.y += (cam.targetY - cam.y) * lerp;
       cam.zoom += (cam.targetZoom - cam.zoom) * lerp;
+      const cameraMoving =
+        Math.abs(cam.targetX - cam.x) > 0.05 ||
+        Math.abs(cam.targetY - cam.y) > 0.05 ||
+        Math.abs(cam.targetZoom - cam.zoom) > 0.0004;
+      if (!cameraMoving) {
+        cam.x = cam.targetX;
+        cam.y = cam.targetY;
+        cam.zoom = cam.targetZoom;
+      }
 
       const worldToScreen = (wx: number, wy: number): [number, number] => [
         width / 2 + (wx - cam.x) * cam.zoom,
@@ -233,8 +275,8 @@ export function KnowledgeStarMap() {
         const [cx, cy] = worldToScreen(c.center[0], c.center[1]);
         const nebR = Math.max(120, 210 * cam.zoom);
         const neb = ctx.createRadialGradient(cx, cy, 8, cx, cy, nebR);
-        neb.addColorStop(0, c.glow.replace(/0\.\d+\)/, "0.14)"));
-        neb.addColorStop(0.6, c.glow.replace(/0\.\d+\)/, "0.04)"));
+        neb.addColorStop(0, glowWithAlpha(c.glow, "0.14"));
+        neb.addColorStop(0.6, glowWithAlpha(c.glow, "0.04"));
         neb.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = neb;
         ctx.beginPath();
@@ -294,13 +336,6 @@ export function KnowledgeStarMap() {
       }
 
       // Render Stars! More questions = larger radius & stronger luminous corona
-      // Draw lower-priority stars first so selected/hovered/supernova stars stay on top
-      const orderedStars = [...visibleStars].sort((a, b) => {
-        const pa = (a.id === selectedId ? 1_000_000 : 0) + (a.id === hoveredId ? 500_000 : 0) + a.totalCount;
-        const pb = (b.id === selectedId ? 1_000_000 : 0) + (b.id === hoveredId ? 500_000 : 0) + b.totalCount;
-        return pa - pb;
-      });
-
       const pendingLabels: Array<{
         star: StarNode;
         sx: number;
@@ -316,7 +351,7 @@ export function KnowledgeStarMap() {
 
         const isSelected = star.id === selectedId;
         const isHovered = star.id === hoveredId;
-        const pulse = reduced || star.totalCount === 0
+        const pulse = idleSettle || star.totalCount === 0
           ? 1
           : 1 + 0.08 * Math.sin(tSec * 2.1 + star.x * 0.03 + star.y * 0.02);
         const r = Math.max(4.5, star.radius * Math.min(1.45, Math.max(0.62, cam.zoom))) * (isSelected ? 1.18 : isHovered ? 1.1 : 1);
@@ -326,7 +361,7 @@ export function KnowledgeStarMap() {
         const corona = ctx.createRadialGradient(sx, sy, r * 0.2, sx, sy, glowRadius);
         const alphaCore = Math.min(0.92, star.brightness * (isSelected ? 1.15 : 0.85));
         corona.addColorStop(0, `rgba(255, 255, 255, ${alphaCore.toFixed(2)})`);
-        corona.addColorStop(0.28, star.glow.replace(/0\.\d+\)/, `${(star.brightness * 0.65).toFixed(2)})`));
+        corona.addColorStop(0.28, glowWithAlpha(star.glow, (star.brightness * 0.65).toFixed(2)));
         corona.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = corona;
         ctx.beginPath();
@@ -391,9 +426,16 @@ export function KnowledgeStarMap() {
       for (let i = pendingLabels.length - 1; i >= 0; i--) {
         const { star, sx, sy, r, isSelected, isHovered } = pendingLabels[i];
         const fontSize = isSelected ? 13 : 11.5;
-        ctx.font = `${isSelected || star.totalCount > 0 ? "700" : "500"} ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        const fontWeight = isSelected || star.totalCount > 0 ? "700" : "500";
+        const fontSpec = `${fontWeight} ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        ctx.font = fontSpec;
         const caption = star.totalCount > 0 ? `${star.name} (${star.totalCount})` : star.name;
-        const textW = ctx.measureText(caption).width;
+        const widthKey = `${fontWeight}:${fontSize}:${caption}`;
+        let textW = labelWidthCache.get(widthKey);
+        if (textW === undefined) {
+          textW = ctx.measureText(caption).width;
+          labelWidthCache.set(widthKey, textW);
+        }
         const box = {
           x0: sx - textW / 2 - 4,
           y0: sy + r + 6,
@@ -411,7 +453,7 @@ export function KnowledgeStarMap() {
         ctx.fillText(caption, sx, sy + r + 8);
       }
 
-      if (!reduced) {
+      if (!reduced && (!idleSettle || cameraMoving)) {
         rafId = window.requestAnimationFrame(renderFrame);
       } else {
         rafId = 0;
@@ -419,24 +461,39 @@ export function KnowledgeStarMap() {
     };
 
     const scheduleDraw = () => {
-      if (!rafId) {
+      if (!rafId && !document.hidden) {
         rafId = window.requestAnimationFrame(renderFrame);
       }
     };
     requestDrawRef.current = scheduleDraw;
 
     scheduleDraw();
-    const ro = new ResizeObserver(scheduleDraw);
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) {
+        stageWidth = Math.max(200, entry.contentRect.width);
+        stageHeight = Math.max(200, entry.contentRect.height);
+      } else {
+        stageWidth = Math.max(200, stage.clientWidth);
+        stageHeight = Math.max(200, stage.clientHeight);
+      }
+      scheduleDraw();
+    });
     ro.observe(stage);
     const mo = new MutationObserver(scheduleDraw);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-motion"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-motion", "data-visual-style"] });
+    const onVisibility = () => {
+      if (!document.hidden) scheduleDraw();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       requestDrawRef.current = () => {};
       if (rafId) window.cancelAnimationFrame(rafId);
       ro.disconnect();
       mo.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [data, visibleStars, visibleIdSet, starMap, selectedId, hoveredId, constellationFilter, viewMode]);
+  }, [data, orderedStars, visibleIdSet, starMap, selectedId, hoveredId, constellationFilter, viewMode]);
 
   // Attach non-passive wheel listener so zooming never triggers passive preventDefault errors or page scroll
   useEffect(() => {

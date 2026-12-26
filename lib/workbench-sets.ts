@@ -140,17 +140,40 @@ export async function getWorkbenchSets(ownerId: string, scope?: EducationScope):
        FROM paper_sets WHERE owner_id = ?`,
   ).all(ownerId) as SetRow[];
   const documents = sqlite.prepare(
-    `SELECT d.id, d.paper_set_id AS setId, d.name, COALESCE(d.source_role, 'paper') AS role, d.status,
+    `WITH owner_docs AS (
+       SELECT id, paper_set_id, name, source_role, status, page_count, subject, grade, created_at, updated_at
+         FROM documents
+        WHERE owner_id = ? AND source_removed_at IS NULL
+     ),
+     run_stats AS (
+       SELECT r.document_id AS documentId,
+              COUNT(DISTINCT CASE WHEN r.status = 'complete' THEN r.page_number END) AS completedPageCount,
+              COUNT(DISTINCT CASE WHEN r.status = 'failed' THEN r.page_number END) AS failedPageCount
+         FROM extraction_runs r
+         JOIN owner_docs od ON od.id = r.document_id
+        WHERE r.status IN ('complete', 'failed')
+        GROUP BY r.document_id
+     ),
+     q_stats AS (
+       SELECT q.document_id AS documentId,
+              COUNT(*) AS questionCount,
+              SUM(CASE WHEN q.status = 'approved' THEN 1 ELSE 0 END) AS approvedCount
+         FROM questions q
+         JOIN owner_docs od ON od.id = q.document_id
+        GROUP BY q.document_id
+     )
+     SELECT d.id, d.paper_set_id AS setId, d.name, COALESCE(d.source_role, 'paper') AS role, d.status,
             d.page_count AS pageCount, COALESCE(d.subject, '') AS subject, COALESCE(d.grade, '') AS grade,
             d.created_at AS createdAt, d.updated_at AS updatedAt,
-            (SELECT COUNT(DISTINCT r.page_number) FROM extraction_runs r WHERE r.document_id = d.id AND r.status = 'complete') AS completedPageCount,
-            (SELECT COUNT(DISTINCT r.page_number) FROM extraction_runs r WHERE r.document_id = d.id AND r.status = 'failed') AS failedPageCount,
+            COALESCE(rs.completedPageCount, 0) AS completedPageCount,
+            COALESCE(rs.failedPageCount, 0) AS failedPageCount,
             j.status AS jobStatus,
-            (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id) AS questionCount,
-            (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id AND q.status = 'approved') AS approvedCount
-       FROM documents d
+            COALESCE(qs.questionCount, 0) AS questionCount,
+            COALESCE(qs.approvedCount, 0) AS approvedCount
+       FROM owner_docs d
        LEFT JOIN document_jobs j ON j.document_id = d.id
-      WHERE d.owner_id = ? AND d.source_removed_at IS NULL
+       LEFT JOIN run_stats rs ON rs.documentId = d.id
+       LEFT JOIN q_stats qs ON qs.documentId = d.id
       ORDER BY d.created_at, CASE WHEN COALESCE(d.source_role, 'paper') = 'paper' THEN 0 ELSE 1 END, d.id`,
   ).all(ownerId) as DocumentRow[];
   const setIds = new Set(sets.map((set) => set.id));

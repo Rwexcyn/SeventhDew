@@ -3,7 +3,7 @@ import { useUndoDelete } from "./UndoDelete";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { CalendarPlus, ChevronRight, ClipboardList, FilePlus2, FileText, Files, Folder, FolderPlus, Inbox, MoreHorizontal, Pencil, Plus, Search, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { isEducationStage, stageLabel } from "../lib/education-taxonomy";
@@ -27,8 +27,15 @@ const statusLabels: Record<string, string> = {
   failed: "识别失败", complete: "已入库", saved: "已保存", unrecognized: "未识别", source_removed: "原文件已删除",
 };
 
+const PAPER_TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function formatTime(value: string) {
-  return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+  return PAPER_TIME_FORMATTER.format(new Date(value));
 }
 
 /** 套内单份文件的状态：解析文件「完成」的标志是答案已对齐，不是有没有题。 */
@@ -90,10 +97,13 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
   // 展开显示套内「原卷 / 解析」文件；refresh 或切页返回后仍按 id 保持展开
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   useEffect(() => {
-    try {
-      const saved = JSON.parse(window.sessionStorage.getItem("jianti-paper-library-expanded") ?? "[]");
-      if (Array.isArray(saved)) setExpandedKeys(saved.filter((item): item is string => typeof item === "string"));
-    } catch {}
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = JSON.parse(window.sessionStorage.getItem("jianti-paper-library-expanded") ?? "[]");
+        if (Array.isArray(saved)) setExpandedKeys(saved.filter((item): item is string => typeof item === "string"));
+      } catch {}
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
   const selectionScope = JSON.stringify([requestedFolderId, search, kind, sortMode, gradeFilter, subjectFilter, yearFilter]);
   const [previousScope, setPreviousScope] = useState(selectionScope);
@@ -149,9 +159,22 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
     return path;
   }, [currentFolder, folders]);
 
+  const folderPath = useCallback((folder: PaperFolderRecord) => {
+    const names = [folder.name];
+    let parent = folders.find((item) => item.id === folder.parentId);
+    const visited = new Set([folder.id]);
+    while (parent && !visited.has(parent.id)) {
+      visited.add(parent.id);
+      names.unshift(parent.name);
+      const pid = parent.parentId;
+      parent = folders.find((item) => item.id === pid);
+    }
+    return names.join(" / ");
+  }, [folders]);
+
   const deferredSearch = useDeferredValue(search);
   const normalizedSearch = deferredSearch.trim().toLocaleLowerCase("zh-CN");
-  const { locationPapers, visibleFolders, gradeOptions, subjectOptions, yearOptions, visiblePapers, sets, fileCount, assembledCount } = useMemo(() => {
+  const { visibleFolders, gradeOptions, subjectOptions, yearOptions, visiblePapers, sets, fileCount, assembledCount } = useMemo(() => {
     const locFolders = allPapersView ? [] : folders.filter((folder) => folder.parentId === currentFolderId);
     const locPapers = allPapersView ? papers : papers.filter((paper) => paper.folderId === currentFolderId);
     const visFolders = (normalizedSearch
@@ -171,7 +194,6 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
     const uploadedSets = papers.filter((paper) => paper.kind === "uploaded");
     const totalFiles = uploadedSets.reduce((sum, paper) => sum + paper.files.filter((file) => !file.removed).length, 0);
     return {
-      locationPapers: locPapers,
       visibleFolders: visFolders,
       gradeOptions: grades,
       subjectOptions: subjects,
@@ -537,16 +559,6 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
 
   function beginRename(target: NonNullable<RenameTarget>) {
     setRenameTarget(target); setRenameValue(target.name); setOpenMenu(null); setError("");
-  }
-
-  function folderPath(folder: PaperFolderRecord) {
-    const names = [folder.name];
-    let parent = folders.find((item) => item.id === folder.parentId);
-    const visited = new Set([folder.id]);
-    while (parent && !visited.has(parent.id)) {
-      visited.add(parent.id); names.unshift(parent.name); parent = folders.find((item) => item.id === parent?.parentId);
-    }
-    return names.join(" / ");
   }
 
   function treeChildren(parentId: string | null, depth = 0): React.ReactNode {

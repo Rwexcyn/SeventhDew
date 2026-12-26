@@ -9,15 +9,19 @@ import { AlertCircle, FolderOpen, LibraryBig, FileText, LoaderCircle, Plus, Uplo
 import { educationStages, gradesByStage, stageFromGrade, stageLabel } from "../lib/education-taxonomy";
 import { createDynamicConcurrencyController, DEFAULT_UPLOAD_CONCURRENCY, MAX_UPLOAD_CONCURRENCY } from "../lib/upload-concurrency";
 import { useEducationScope } from "./AppShell";
+import dynamic from "next/dynamic";
 import { fetchUploadJson } from "../lib/upload-request";
-import { uploadResponseSchema } from "../lib/api-contracts";
+import { MAX_IMPORT_BATCH_SIZE, parseUploadResponse } from "../lib/client-contracts";
 import { persistPendingUploads, readPendingUploads, removePendingUpload, type PendingUpload } from "../lib/pending-uploads";
 import { WorkbenchDialog } from "./WorkbenchDialog";
-import { MAX_IMPORT_BATCH_SIZE } from "../lib/import-paper-name";
 import { browserPdfConcurrency, renderPdfPages, PDF_RESOURCE_OPTIONS, type RenderedPage } from "../lib/pdf-render";
 import { reportBrowserRuntime, changeActivePdfCount } from "../lib/browser-runtime";
-import { ImagePaperInput } from "./ImagePaperInput";
 import { imagePaperFile, type PreparedImagePage } from "../lib/client-image-paper";
+
+const ImagePaperInput = dynamic(
+  () => import("./ImagePaperInput").then((m) => m.ImagePaperInput),
+  { ssr: false },
+);
 
 type Stage = "idle" | "rendering" | "uploading" | "error";
 const PAPER_ACCEPT = ".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.doc,application/msword";
@@ -319,7 +323,7 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
       const chosenRole = activeBatchRolesRef.current[fileRoleKey(file)];
       if (chosenRole === "paper" || chosenRole === "answer") provisional.append("sourceRole", chosenRole);
       Object.entries(metadata).forEach(([key, value]) => provisional.append(key, value));
-      const provisionalResult = uploadResponseSchema.parse(await fetchUploadJson(uploadUrl, { method: "POST", body: provisional }));
+      const provisionalResult = parseUploadResponse(await fetchUploadJson(uploadUrl, { method: "POST", body: provisional }));
       if (!provisionalResult.id) throw new Error("原卷预登记失败");
       if (provisionalResult.namingWarning) setNamingWarnings(previous => [...previous, `${file.name}：${provisionalResult.namingWarning}`]);
       if (provisionalResult.name) patchTask(taskId, { fileName: provisionalResult.name });
@@ -541,10 +545,17 @@ export function UploadWorkbench({ open, onOpenChange: setOpen }: { open: boolean
 
   // 选中的文件变了就更新套名建议（用户改过的套名不覆盖）
   useEffect(() => {
-    if (selectedFiles.length === 0) { setGroupName(""); lastGroupSuggestionRef.current = ""; return; }
-    const next = suggestGroupName(selectedFiles);
-    setGroupName((current) => (!current || current === lastGroupSuggestionRef.current ? next : current));
-    lastGroupSuggestionRef.current = next;
+    const timer = window.setTimeout(() => {
+      if (selectedFiles.length === 0) {
+        setGroupName("");
+        lastGroupSuggestionRef.current = "";
+        return;
+      }
+      const next = suggestGroupName(selectedFiles);
+      setGroupName((current) => (!current || current === lastGroupSuggestionRef.current ? next : current));
+      lastGroupSuggestionRef.current = next;
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [selectedFiles]);
 
   return <>
