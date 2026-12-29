@@ -21,6 +21,13 @@ test('switching subjects and stages isolates all three libraries and survives re
   }
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  async function navigateViaDrawer(hubName, tabName) {
+    await page.getByRole('button', { name: '打开柒墨导航菜单' }).click();
+    await page.locator('.qm-hub-drawer-nav').getByRole('link', { name: new RegExp(hubName) }).click();
+    if (tabName) {
+      await page.locator('.qm-hub-tabs').getByRole('link', { name: tabName, exact: true }).click();
+    }
+  }
   async function check(scope) {
     await expect(page.locator('.scope-trigger')).toContainText(`${scope.label} · ${scope.subject}`);
     await expect(page.locator('.wb-table tbody tr')).toHaveCount(1);
@@ -32,14 +39,14 @@ test('switching subjects and stages isolates all three libraries and survives re
     await expect(dialog.getByLabel('学科',{exact:true})).toHaveCount(0);
     await expect(dialog.getByLabel('年级',{exact:true})).toHaveValue(scope.grade);
     await dialog.getByRole('button',{name:'关闭导入',exact:true}).click();
-    await page.getByRole('link', { name: '题库', exact: true }).click();
+    await navigateViaDrawer('题库中心');
     await expect(page.locator('.question-card')).toHaveCount(1);
     await expect(page.locator('.question-card')).toContainText(`${scope.label}${scope.subject}独立题目`);
-    await page.getByRole('link', { name: '试卷库', exact: true }).click();
+    await navigateViaDrawer('组卷与批改', '试卷库');
     await expect(page.locator('.asset-table tbody tr')).toHaveCount(2);
     await expect(page.locator('.asset-table')).toContainText(`${scope.label}${scope.subject}原卷`);
     await expect(page.locator('.asset-table')).toContainText(`${scope.label}${scope.subject}组卷`);
-    await page.getByRole('link', { name: '工作台', exact: true }).click();
+    await navigateViaDrawer('工作台');
     await expect(page).toHaveURL('http://127.0.0.1:3189/');
     await expect(page.locator('.wb-table tbody tr')).toHaveCount(1);
   }
@@ -55,7 +62,7 @@ test('switching subjects and stages isolates all three libraries and survives re
     await check(scopes[2]);
     await page.reload();
     await check(scopes[2]);
-    await page.getByRole('link', {name:'题库',exact:true}).click();
+    await navigateViaDrawer('题库中心');
     await page.locator('.scope-trigger').click();
     await page.locator('.subject-trigger').click();
     await page.getByRole('option',{name:'数学',exact:true}).click();

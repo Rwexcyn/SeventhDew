@@ -67,10 +67,25 @@ function generateBackgroundStars(count: number): BgStar[] {
 
 const BG_STARS = generateBackgroundStars(130);
 
-export function KnowledgeStarMap() {
+export function KnowledgeStarMap({
+  initialView = "starmap",
+  initialLessonParam = null,
+}: {
+  initialView?: "starmap" | "mindmap";
+  initialLessonParam?: string | null;
+} = {}) {
   const { subject, stage } = useEducationScope();
-  const [viewMode, setViewMode] = useState<"starmap" | "mindmap">("starmap");
-  const [initialLessonId, setInitialLessonId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"starmap" | "mindmap">(initialView);
+  const [initialLessonId, setInitialLessonId] = useState<string | null>(initialLessonParam);
+  const [prevInitialProps, setPrevInitialProps] = useState({ initialView, initialLessonParam });
+  if (
+    prevInitialProps.initialView !== initialView ||
+    prevInitialProps.initialLessonParam !== initialLessonParam
+  ) {
+    setPrevInitialProps({ initialView, initialLessonParam });
+    setViewMode(initialView);
+    if (initialLessonParam) setInitialLessonId(initialLessonParam);
+  }
   const [data, setData] = useState<KnowledgeStarMapData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -109,17 +124,24 @@ export function KnowledgeStarMap() {
     }
   }, [subject, stage]);
 
-  // Sync initial view/lesson from URL query params on mount
+  // Keep viewMode & lesson selection synchronized with client URL changes
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const syncFromUrl = () => {
       const sp = new URLSearchParams(window.location.search);
       const lessonParam = sp.get("lesson");
-      if (sp.get("view") === "mindmap" || sp.get("view") === "outline" || lessonParam) {
-        setViewMode("mindmap");
-        if (lessonParam) setInitialLessonId(lessonParam);
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
+      const wantsMindmap =
+        sp.get("view") === "mindmap" ||
+        sp.get("view") === "outline" ||
+        Boolean(lessonParam);
+      setViewMode(wantsMindmap ? "mindmap" : "starmap");
+      if (lessonParam) setInitialLessonId(lessonParam);
+    };
+    window.addEventListener("popstate", syncFromUrl);
+    window.addEventListener("qimo:url-change", syncFromUrl);
+    return () => {
+      window.removeEventListener("popstate", syncFromUrl);
+      window.removeEventListener("qimo:url-change", syncFromUrl);
+    };
   }, []);
 
   const switchView = useCallback((next: "starmap" | "mindmap") => {
@@ -132,6 +154,7 @@ export function KnowledgeStarMap() {
         url.searchParams.delete("lesson");
       }
       window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+      window.dispatchEvent(new Event("qimo:url-change"));
     } catch {
       // Ignore history API errors
     }

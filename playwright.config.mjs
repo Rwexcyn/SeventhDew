@@ -5,7 +5,13 @@ import path from "node:path";
 const dataDir = path.resolve(process.env.JIANTI_E2E_DATA_DIR ?? `tmp/browser-${crypto.randomUUID()}`);
 mkdirSync(dataDir, { recursive: true });
 process.env.JIANTI_E2E_DATA_DIR = dataDir;
-const browsers = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"];
+const browsers = [
+  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+];
 const executablePath = browsers.find(candidate => candidate && existsSync(candidate));
 
 export default defineConfig({
