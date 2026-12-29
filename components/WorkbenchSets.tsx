@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronRight, Compass, Ellipsis, FilePlus2, FileStack, FileText, LoaderCircle, PenTool, RefreshCw, ScanText, Search, Sparkles, Trash2, TriangleAlert, WandSparkles } from "lucide-react";
+import { ArrowUpRight, Camera, Check, ChevronRight, Compass, Ellipsis, FilePlus2, FileStack, FileText, LoaderCircle, PenTool, RefreshCw, ScanText, Search, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { gradeMismatch } from "../lib/grade-from-filename";
 import type { WorkbenchSetRecord } from "../lib/workbench-sets";
 import { AutomaticAiReviewToggle } from "./AutomaticAiReviewToggle";
@@ -145,6 +145,7 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
         </div>
         <div className="wb-header-cta-group">
           <Link className="wb-button wb-quiet" href="/bank"><FileStack size={15} />打开题库</Link>
+          <Link className="wb-button" href="/papers/new?master=1"><Compass size={15} />整卷命题 (8+3+3+5)</Link>
           <Link className="wb-button" href="/papers/new"><FilePlus2 size={15} />出一份周测</Link>
           {nextReview?.primaryDocumentId && <Link className="wb-button" href={`/review/${nextReview.primaryDocumentId}`}><ScanText size={15} />继续审核</Link>}
           <UploadWorkbench open={importDialogOpen} onOpenChange={setImportDialogOpen} />
@@ -189,9 +190,9 @@ export function WorkbenchSets({ initialSets, importOpen = false }: { initialSets
     <section className="wb-quick-dock" aria-label="高频教研直达">
       {([
         { href: "/question-studio", title: "AI 原创命题", desc: "蓝图原创 · 盲解校验", tone: "sky", Icon: PenTool },
-        { href: "/knowledge-map", title: "知识星图", desc: "题库分布 · 薄弱定位", tone: "indigo", Icon: Sparkles },
-        { href: "/topic-factory", title: "讲义工厂", desc: "微专题学案与 PPT", tone: "emerald", Icon: WandSparkles },
-        { href: "/math-lab", title: "动态画板", desc: "几何轨迹 · 3D 截面", tone: "amber", Icon: Compass },
+        { href: "/handwriting-grade", title: "手写步骤批改", desc: "逐行给分 · 漏解揪错", tone: "indigo", Icon: Camera },
+        { href: "/knowledge-map?view=mindmap", title: "40 节新课讲义", desc: "翻书目录 · 知识星图", tone: "emerald", Icon: Sparkles },
+        { href: "/math-lab", title: "动态画板 2.0", desc: "几何轨迹 · 3D 截面", tone: "amber", Icon: Compass },
       ] as const).map(({ href, title, desc, tone, Icon }) => (
         <Link key={href} href={href} className={`wb-dock-card tone-${tone}`}>
           <span className="wb-dock-icon" aria-hidden="true"><Icon size={18} strokeWidth={2} /></span>

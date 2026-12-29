@@ -298,7 +298,11 @@
           <h1 class="page-title">知识星图</h1>
           <div class="page-sub">题库每录入一题或采纳变式，对应星域实时点亮；拖拽平移、滚轮缩放，点哪颗星直达题库 / 讲义 / 画板</div>
         </div>
-        <div class="header-actions">
+        <div class="header-actions" style="align-items:center;">
+          <div class="km-mode-tabs">
+            <button type="button" class="km-mode-tab" data-km-switch="lessons">📖 新课目录 (40节)</button>
+            <button type="button" class="km-mode-tab active" data-km-switch="starmap">✨ 复习知识星图</button>
+          </div>
           <span class="tag type">已点亮 ${litCount} / ${stars.length} 星体</span>
           <span class="tag diff-easy">共 ${totalCount} 道样题联动</span>
         </div>
@@ -562,6 +566,12 @@
       cam.tx = 0; cam.ty = -15; cam.tz = 0.8;
       updateZoomLabel();
     });
+    document.querySelectorAll("[data-km-switch]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.view = btn.dataset.kmSwitch;
+        render();
+      })
+    );
     document.querySelectorAll("[data-sm-filter]").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.starMapFilter = btn.dataset.smFilter;
@@ -1774,12 +1784,17 @@
     const commands = [
       { group: "页面跳转", icon: "🏠", label: "工作台", sub: "按套导入", action: () => { ctx.state.view = "workbench"; ctx.render(); } },
       { group: "页面跳转", icon: "📚", label: "我的题库", sub: "筛选与变式", action: () => { ctx.state.view = "bank"; ctx.render(); } },
+      { group: "页面跳转", icon: "📸", label: "AI 手写解题批改与步骤诊断", sub: "逐行步骤分 + 配题", action: () => { ctx.state.view = "grading"; ctx.render(); } },
+      { group: "页面跳转", icon: "📖", label: "翻书式新课目录讲义（初高中 40 节）", sub: "五册+六篇全目录", action: () => { ctx.state.view = "lessons"; ctx.render(); } },
+      { group: "页面跳转", icon: "✒️", label: "AI 原创命题工坊", sub: "盲解 + Python 验算", action: () => { ctx.state.view = "studio"; ctx.render(); } },
       { group: "页面跳转", icon: "✨", label: "知识星图", sub: "星域联动", action: () => { ctx.state.view = "starmap"; ctx.render(); } },
       { group: "页面跳转", icon: "🪄", label: "微专题讲义工厂", sub: "学案/讲义/PPT", action: () => { ctx.state.view = "factory"; ctx.render(); } },
       { group: "页面跳转", icon: "🧭", label: "动态数学画板 2.0", sub: "5 大模型", action: () => { ctx.state.view = "mathlab"; ctx.render(); } },
+      { group: "页面跳转", icon: "📝", label: "智能组卷 & 8+3+3+5 命题大师", sub: "A4 + 难度曲线", action: () => { ctx.state.view = "builder"; ctx.render(); } },
       { group: "页面跳转", icon: "🗂", label: "试卷库", sub: "归档管理", action: () => { ctx.state.view = "papers"; ctx.render(); } },
-      { group: "页面跳转", icon: "📝", label: "智能组卷", sub: "A4 实时预览", action: () => { ctx.state.view = "builder"; ctx.render(); } },
       { group: "页面跳转", icon: "🛡", label: "一键备份时光机", sub: "SHA-256 快照", action: () => { ctx.state.view = "backups"; ctx.render(); } },
+      { group: "双风格切换", icon: "✨", label: "切换为「炫彩风格」", sub: "UI 2.0 Vivid", action: () => ctx.setVisualStyle?.("vivid") },
+      { group: "双风格切换", icon: "—", label: "切换为「简约风格」", sub: "UI 2.0 Minimal", action: () => ctx.setVisualStyle?.("minimal") },
       { group: "画板直达", icon: "⭕", label: "打开「隐圆 / 阿氏圆」", sub: "画板 2.0", action: () => { ctx.state.mathLabModule = "hidden_circle"; ctx.state.view = "mathlab"; ctx.render(); } },
       { group: "画板直达", icon: "🧊", label: "打开「3D 外接球与截面」", sub: "画板 2.0", action: () => { ctx.state.mathLabModule = "solid3d"; ctx.state.view = "mathlab"; ctx.render(); } },
       { group: "画板直达", icon: "📊", label: "打开「正态分布」", sub: "画板 2.0", action: () => { ctx.state.mathLabModule = "normal"; ctx.state.view = "mathlab"; ctx.render(); } },

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookMarked, Download, FileText, LoaderCircle, Plus, Presentation, RefreshCcw, Sparkles, Tag, Users } from "lucide-react";
+import { BookMarked, Camera, Download, FileText, LoaderCircle, Plus, Presentation, RefreshCcw, Sparkles, Tag, Users } from "lucide-react";
 import { useEducationScope } from "./AppShell";
 import { typeLabels } from "../lib/question-labels";
 import type { QuestionDifficulty } from "../lib/types";
@@ -270,6 +270,9 @@ export function WrongBook({ initialTag }: { initialTag?: string } = {}) {
         </p>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Link href="/handwriting-grade" className="boost-btn subtle sm">
+          <Camera size={13} /> 手写步骤批改
+        </Link>
         <Link href="/question-studio?mode=weakness" className="boost-btn primary sm">
           <Sparkles size={13} /> AI 原创巩固题
         </Link>

@@ -2,11 +2,14 @@
 
 import { TeachingDraft } from "./TeachingDraft";
 import { analyzePaperBlueprint } from "../lib/paper-blueprint";
+import { computePaperDifficultyCurve } from "../lib/paper-master";
+import { DifficultyCurveChart } from "./DifficultyCurveChart";
+import { ExamPaperMasterModal } from "./ExamPaperMasterModal";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Clock, Code2, Download, Eye, GripVertical, History, ImageIcon, LayoutTemplate, ListPlus, LoaderCircle, Plus, Presentation, Save, Settings2, StickyNote, Table2, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Clock, Code2, Compass, Download, Eye, GripVertical, History, ImageIcon, LayoutTemplate, ListPlus, LoaderCircle, Plus, Presentation, Save, Settings2, StickyNote, Table2, Trash2, X } from "lucide-react";
 import type { QuestionWithSource } from "../lib/types";
 import { stageFromGrade, stageLabel } from "../lib/education-taxonomy";
 import { defaultAssetLayout, defaultHandoutConfig, paperStyleFromTemplate, paperStyleToLatex, sectionsFromTemplate, type PaperAssetLayout, type PaperHandoutConfig, type PaperSection, type PaperSettings, type PaperStyleConfig, type PaperTemplate } from "../lib/paper-templates";
@@ -94,9 +97,19 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const currentFingerprint = useRef(draftFingerprint);
   const saveInFlight = useRef(false);
   const blueprint = useMemo(() => analyzePaperBlueprint(selected, sections, { currentPaperId: paperId }), [paperId, sections, selected]);
+  const difficultyCurve = useMemo(() => computePaperDifficultyCurve({ questions: selected, sections }), [sections, selected]);
   const [blueprintTableOpen, setBlueprintTableOpen] = useState(false);
+  const [masterOpen, setMasterOpen] = useState(false);
   const typeCount = blueprint.types.length;
   const subtitleError = validatePaperSubtitle(subtitle);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("master") === "1") setMasterOpen(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     currentFingerprint.current = draftFingerprint;
@@ -317,7 +330,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
       <header className="paper-topbar no-print">
         <div><Link href={initialPaper ? "/papers" : "/bank"} className="icon-btn"><ArrowLeft size={17} /></Link><span><strong>{initialPaper ? "编辑试卷" : "组卷"}</strong><small>{stageLabel(paperStage)} · {paperSubject}</small></span></div>
         <span className={`paper-save-state ${saveState}`}>{saveState === "saved" ? <Check size={13} /> : <Save size={13} />} {saveState === "idle" ? "尚未选择题目" : saveState === "dirty" ? "有未保存修改" : saveState === "saving" ? "正在保存…" : saveState === "error" ? "保存失败" : "已保存"}</span>
-        <div className="header-actions"><button type="button" className="btn btn-primary btn-small" disabled={!ids.length || saveState === "saving"} onClick={() => void savePaper()}>{saveState === "saving" ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} {saveState === "saving" ? "保存中…" : "保存试卷"}</button><label className={`answer-toggle${showAnswers ? " on" : ""}`} title="开启后，预览和下载的试卷都会带上答案与解析">
+        <div className="header-actions"><button type="button" className="btn btn-small qm-master-trigger-btn" onClick={() => setMasterOpen(true)} title="8+3+3+5 标准结构 · 题库优选 + 缺口考点 AI 补题 + 难度曲线"><Compass size={14} /> 整卷命题大师 (8+3+3+5)</button><button type="button" className="btn btn-primary btn-small" disabled={!ids.length || saveState === "saving"} onClick={() => void savePaper()}>{saveState === "saving" ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} {saveState === "saving" ? "保存中…" : "保存试卷"}</button><label className={`answer-toggle${showAnswers ? " on" : ""}`} title="开启后，预览和下载的试卷都会带上答案与解析">
               <input type="checkbox" checked={showAnswers} onChange={(event) => setShowAnswers(event.target.checked)} />
               <span>{showAnswers ? "已配上解析" : "配上解析"}</span>
             </label>
@@ -481,6 +494,9 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
                 {blueprint.difficulty.tierPercents.middle > 0 && <i className="diff-seg-middle" style={{ width: `${blueprint.difficulty.tierPercents.middle}%` }} />}
                 {blueprint.difficulty.tierPercents.advanced > 0 && <i className="diff-seg-advanced" style={{ width: `${blueprint.difficulty.tierPercents.advanced}%` }} />}
               </div>
+              {difficultyCurve.points.length >= 2 && (
+                <DifficultyCurveChart curve={difficultyCurve} compact />
+              )}
               <div className="blueprint-alerts">
                 {blueprint.alerts.map((alert, idx) => (
                   <p key={idx} className={`blueprint-alert is-${alert.level}`}>
@@ -539,8 +555,34 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
           </div>
           <Link href="/bank" className="btn add-from-bank">＋ 从题库继续选题</Link>
         </aside>
-        <main className={`paper-preview-wrap${selected.length ? "" : " empty"}`}>{selected.length ? <PaperPrintable title={deferredTitle} subtitle={deferredSubtitle} questions={selected} settings={deferredSettings} includeAnswers={showAnswers} /> : <section className="paper-empty-state no-print"><div><ListPlus size={28} /></div><h2>还没有选择题目</h2><p>先去题库勾选需要的题目，再回来调整题序、分值和版式。未点击“保存试卷”前，不会写入试卷库。</p><Link className="btn btn-primary" href="/bank">去题库选题</Link></section>}</main>
+        <main className={`paper-preview-wrap${selected.length ? "" : " empty"}`}>{selected.length ? <PaperPrintable title={deferredTitle} subtitle={deferredSubtitle} questions={selected} settings={deferredSettings} includeAnswers={showAnswers} /> : <section className="paper-empty-state no-print"><div><ListPlus size={28} /></div><h2>还没有选择题目</h2><p>先去题库勾选需要的题目，或直接启动「整卷智能命题大师（8+3+3+5）」按考点范围自动优选好题 + 缺口 AI 补题一键成套。</p><div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}><button type="button" className="btn btn-primary" onClick={() => setMasterOpen(true)}><Compass size={15} /> 启动整卷智能命题大师 (8+3+3+5)</button><Link className="btn" href="/bank">去题库选题</Link></div></section>}</main>
       </div>
+      <ExamPaperMasterModal
+        open={masterOpen}
+        onClose={() => setMasterOpen(false)}
+        pool={inScope}
+        availableTags={tags}
+        subject={paperSubject}
+        stage={paperStage}
+        onApplyMasterPaper={({ title: nextTitle, subtitle: nextSubtitle, templateId: nextTplId, sections: nextSections, newQuestions, summaryMessage }) => {
+          if (newQuestions.length) {
+            setDraftQuestions((prev) => [...prev, ...newQuestions]);
+          }
+          const matchedTpl = templates.find((t) => t.id === nextTplId);
+          if (matchedTpl) {
+            setTemplateId(matchedTpl.id);
+            setNotice(matchedTpl.config.notice);
+            setInfoFields(matchedTpl.config.infoFields);
+            setCompact(matchedTpl.config.compact);
+            setPaperStyle(paperStyleFromTemplate(matchedTpl));
+          }
+          setLayoutMode("exam");
+          setTitle(nextTitle);
+          setSubtitle(nextSubtitle);
+          setSections(nextSections);
+          setDraftNotice(summaryMessage);
+        }}
+      />
       {presenterOpen && selected.length > 0 && (
         <ClassroomPresenter
           title={title || "试卷课堂讲评"}

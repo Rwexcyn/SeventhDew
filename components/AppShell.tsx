@@ -8,6 +8,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import {BarChart3,
   BookOpen,
   BookMarked,
+  Camera,
   Check,
   ChevronDown,
   Compass,
@@ -90,6 +91,7 @@ const navigation: Array<{
 }> = [
   { href: "/", label: "工作台", icon: House, group: "daily" },
   { href: "/bank", label: "题库", icon: LibraryBig, group: "daily" },
+  { href: "/handwriting-grade", label: "手写批改", icon: Camera, group: "daily" },
   { href: "/wrong-book", label: "错题本", icon: BookMarked, group: "daily" },
   { href: "/question-studio", label: "原创命题", icon: PenTool, group: "studio" },
   { href: "/topic-factory", label: "讲义工厂", icon: WandSparkles, group: "studio" },
@@ -805,6 +807,7 @@ export function AppShell({ children, initialMode, initialScope, branding }: { ch
           }));
         const quickActions = [
           { id: "nav:mindmap", label: "新课目录与讲义（翻书式配例题）", hint: "页面", icon: GitBranch, run: () => { router.push("/knowledge-map?view=mindmap"); setCmdOpen(false); setMobileNavOpen(false); } },
+          { id: "nav:paper-master", label: "整卷智能命题大师（8+3+3+5 难度曲线）", hint: "组卷", icon: Compass, run: () => { router.push("/papers/new?master=1"); setCmdOpen(false); setMobileNavOpen(false); } },
           { id: "style:minimal", label: "切换到简约风格", hint: "风格", icon: Minus, run: () => { setVisualStyle("minimal"); setCmdOpen(false); } },
           { id: "style:vivid", label: "切换到炫彩风格", hint: "风格", icon: Sparkles, run: () => { setVisualStyle("vivid"); setCmdOpen(false); } },
           { id: "sidebar:toggle", label: sidebarCollapsed ? "展开侧边栏" : "收起侧边栏", hint: "布局", icon: sidebarCollapsed ? PanelLeftOpen : PanelLeftClose, run: () => { setSidebarCollapsed(!sidebarCollapsed); setCmdOpen(false); } },

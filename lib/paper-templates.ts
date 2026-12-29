@@ -224,6 +224,27 @@ export const presetPaperTemplates: PaperTemplate[] = [
     },
   },
   {
+    id: "preset-gaokao-8335",
+    name: "新高考数学标准卷（8+3+3+5）",
+    subject: "数学",
+    stage: "high",
+    kind: "exam",
+    description: "150 分新高考全国卷标准结构：8 单选 + 3 多选 + 3 填空 + 5 解答（19 题）。",
+    isPreset: true,
+    config: {
+      style: { ...examPaperStyle },
+      notice: "1. 答卷前，考生务必将自己的姓名、班级、准考证号填写在答题卡上。\n2. 回答选择题时，选出每小题答案后用铅笔把答题卡对应题目的答案标号涂黑；回答非选择题时，将答案写在答题卡上。",
+      infoFields: ["姓名", "班级", "准考证号"],
+      compact: false,
+      sections: [
+        { id: "single", title: "一、单选题", scoreDetail: "本题共 8 小题，每小题 5 分，共 40 分", acceptedTypes: ["single"], defaultScore: 5 },
+        { id: "multiple", title: "二、多选题", scoreDetail: "本题共 3 小题，每小题 6 分，共 18 分", acceptedTypes: ["multiple"], defaultScore: 6 },
+        { id: "fill", title: "三、填空题", scoreDetail: "本题共 3 小题，每小题 5 分，共 15 分", acceptedTypes: ["fill"], defaultScore: 5 },
+        { id: "answer", title: "四、解答题", scoreDetail: "本题共 5 小题，共 77 分", acceptedTypes: ["answer"], defaultScore: 15, scoreSequence: [13, 15, 15, 17, 17] },
+      ],
+    },
+  },
+  {
     id: "preset-high-math-exam",
     name: "高考数学标准卷",
     subject: "数学",

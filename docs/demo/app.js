@@ -2,8 +2,10 @@
   const DATA = window.JIANTI_DEMO_DATA;
   const FX = window.DemoEffects;
   const FEATURES = window.DemoFeatures;
+  const V2 = window.QimoDemoV2;
   const state = {
-    view: "bank",
+    view: "lessons",
+    visualStyle: "vivid",
     theme: "light",
     paperSets: structuredClone(DATA.paperSets),
     savedPapers: structuredClone(DATA.savedPapers),
@@ -171,6 +173,41 @@
     renderPresentation();
   }
 
+  function applyVisualStyle(vstyle) {
+    state.visualStyle = vstyle === "minimal" ? "minimal" : "vivid";
+    document.documentElement.setAttribute("data-visual-style", state.visualStyle);
+    $$("[data-vstyle]").forEach((b) => b.classList.toggle("active", b.dataset.vstyle === state.visualStyle));
+  }
+
+  function setVisualStyle(vstyle, triggerEvent) {
+    if (
+      vstyle === state.visualStyle ||
+      !FX?.isEnabled() ||
+      typeof document.startViewTransition !== "function" ||
+      !triggerEvent
+    ) {
+      applyVisualStyle(vstyle);
+      showToast(vstyle === "minimal" ? "— 已切换为「简约风格」（克制扁平，专注阅题）" : "✨ 已切换为「炫彩风格」（清透毛玻璃与晨露微光）");
+      return;
+    }
+    const x = triggerEvent.clientX ?? window.innerWidth / 2;
+    const y = triggerEvent.clientY ?? window.innerHeight / 2;
+    const endRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = document.startViewTransition(() => {
+      applyVisualStyle(vstyle);
+    });
+    transition.updateCallbackDone?.catch(() => applyVisualStyle(vstyle));
+    transition.ready.then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${endRadius.toFixed(1)}px at ${x}px ${y}px)`],
+        },
+        { duration: 480, easing: "cubic-bezier(0.22, 1, 0.36, 1)", pseudoElement: "::view-transition-new(root)" }
+      );
+    }).catch(() => {});
+    showToast(vstyle === "minimal" ? "— 已切换为「简约风格」" : "✨ 已切换为「炫彩风格」");
+  }
+
   function getFeatureCtx() {
     return {
       state,
@@ -180,6 +217,7 @@
       showToast,
       render,
       setTheme,
+      setVisualStyle,
       openPresentationForQuestions,
       FX,
     };
@@ -194,6 +232,9 @@
     const fCtx = getFeatureCtx();
     if (state.view === "workbench") main.innerHTML = renderWorkbench();
     else if (state.view === "bank") main.innerHTML = renderBank();
+    else if (state.view === "lessons" && V2) main.innerHTML = V2.renderLessons(fCtx);
+    else if (state.view === "studio" && V2) main.innerHTML = V2.renderStudio(fCtx);
+    else if (state.view === "grading" && V2) main.innerHTML = V2.renderGrading(fCtx);
     else if (state.view === "starmap" && FEATURES) main.innerHTML = FEATURES.renderStarMap(fCtx);
     else if (state.view === "factory" && FEATURES) main.innerHTML = FEATURES.renderFactory(fCtx);
     else if (state.view === "mathlab" && FEATURES) main.innerHTML = FEATURES.renderMathLab(fCtx);
@@ -202,7 +243,7 @@
     else if (state.view === "backups" && FEATURES) main.innerHTML = FEATURES.renderBackups(fCtx);
 
     main.classList.remove("view-enter");
-    if (animate && (!FX || FX.isEnabled())) {
+    if (animate && state.visualStyle !== "minimal" && (!FX || FX.isEnabled())) {
       const staggerNodes = main.querySelectorAll(".q-card, .kpi-card, .data-table tbody tr.main-row, .tf-topic-card, .bk-stat-card");
       staggerNodes.forEach((el, idx) => {
         el.style.setProperty("--stagger-i", String(Math.min(idx, 8)));
@@ -212,8 +253,11 @@
       FX?.animateNumbers(main);
     }
 
-    FX?.attachCardSpotlights(main);
-    if (state.view === "starmap" && FEATURES) FEATURES.mountStarMap(fCtx);
+    if (state.visualStyle !== "minimal") FX?.attachCardSpotlights(main);
+    if (state.view === "lessons" && V2) V2.mountLessons(fCtx);
+    else if (state.view === "studio" && V2) V2.mountStudio(fCtx);
+    else if (state.view === "grading" && V2) V2.mountGrading(fCtx);
+    else if (state.view === "starmap" && FEATURES) FEATURES.mountStarMap(fCtx);
     else if (state.view === "factory" && FEATURES) FEATURES.mountFactory(fCtx);
     else if (state.view === "mathlab" && FEATURES) FEATURES.mountMathLab(fCtx);
     else if (state.view === "backups" && FEATURES) FEATURES.mountBackups(fCtx);
@@ -603,6 +647,7 @@
           <div class="page-sub">所见即所得 A4 排版预览 · 完整本地版支持导出原生可编辑 Word（OMML 公式）与 PDF</div>
         </div>
         <div class="header-actions">
+          <button class="btn btn-soft" id="btn-master-8335">📐 8+3+3+5 智能成套 + AI 补缺口</button>
           <button class="btn ${state.paperMode === "student" ? "btn-soft" : ""}" data-paper-mode="student">📄 学生卷预览</button>
           <button class="btn ${state.paperMode === "teacher" ? "btn-soft" : ""}" data-paper-mode="teacher">📝 教师解析卷</button>
           <button class="btn btn-primary" id="btn-export-demo">⬇ 导出 Word / PDF</button>
@@ -657,6 +702,7 @@
               .join("")}
           </div>
 
+          ${V2 ? V2.renderDifficultyCurveSvg(picked) : ""}
           <button class="btn btn-soft" id="btn-add-more-from-bank">＋ 前往题库继续选题</button>
         </aside>
 
@@ -995,6 +1041,9 @@
       state.view = "bank";
       render();
     });
+    $("#btn-master-8335")?.addEventListener("click", () => {
+      V2?.assembleMaster8335(getFeatureCtx());
+    });
     $("#btn-export-demo")?.addEventListener("click", () => {
       showToast("演示版仅作在线交互体验；克隆本地版即可一键导出原生 OMML 公式 Word / PDF！");
     });
@@ -1008,6 +1057,7 @@
     })
   );
   $$(".theme-btn").forEach((btn) => btn.addEventListener("click", (e) => setTheme(btn.dataset.theme, e)));
+  $$("[data-vstyle]").forEach((btn) => btn.addEventListener("click", (e) => setVisualStyle(btn.dataset.vstyle, e)));
 
   $("#btn-toggle-fx")?.addEventListener("click", () => {
     if (!FX) return;
@@ -1194,6 +1244,7 @@
   // Initialize command palette, laser pointer, and seed initial snapshot SHA-256
   FEATURES?.initCommandPalette(getFeatureCtx());
   FEATURES?.initPresenterLaser();
+  V2?.initPresenterToolboxDemo(getFeatureCtx());
   if (FEATURES?.computeSha256 && state.backups[0]) {
     FEATURES.computeSha256(JSON.stringify({
       questions: state.backups[0].questions,

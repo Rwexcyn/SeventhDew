@@ -43,6 +43,7 @@ export const routes = [
   { path: "/api/paper-sets/[setId]/ai-analyze", methods: ["POST"], load: () => import("./handlers/paper-sets/[setId]/ai-analyze/route") },
   { path: "/api/paper-sets/[setId]/normalize-answers", methods: ["POST"], load: () => import("./handlers/paper-sets/[setId]/normalize-answers/route") },
   { path: "/api/paper-templates", methods: ["GET", "POST"], load: () => import("./handlers/paper-templates/route") },
+  { path: "/api/papers/master-fill-gaps", methods: ["POST"], load: () => import("./handlers/papers/master-fill-gaps/route") },
   { path: "/api/papers/[paperId]/docx", methods: ["GET"], load: () => import("./handlers/papers/[paperId]/docx/route") },
   { path: "/api/papers/[paperId]/pptx", methods: ["GET"], load: () => import("./handlers/papers/[paperId]/pptx/route") },
   { path: "/api/papers/[paperId]/pdf", methods: ["GET"], load: () => import("./handlers/papers/[paperId]/pdf/route") },
@@ -88,4 +89,6 @@ export const routes = [
   { path: "/api/question-studio/generate", methods: ["POST"], load: () => import("./handlers/question-studio/generate/route") },
   { path: "/api/question-studio/figure", methods: ["POST"], load: () => import("./handlers/question-studio/figure/route") },
   { path: "/api/question-studio/adopt", methods: ["POST"], load: () => import("./handlers/question-studio/adopt/route") },
+  { path: "/api/handwriting-grade/remedial", methods: ["POST"], load: () => import("./handlers/handwriting-grade/remedial/route") },
+  { path: "/api/handwriting-grade", methods: ["GET", "POST"], load: () => import("./handlers/handwriting-grade/route") },
 ];

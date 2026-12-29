@@ -5,8 +5,10 @@ import dynamic from "next/dynamic";
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
   Compass,
   Crosshair,
+  Dices,
   Eraser,
   Eye,
   EyeOff,
@@ -18,11 +20,21 @@ import {
   PenTool,
   Plus,
   Presentation,
+  Star,
   StickyNote,
   Sun,
   Undo2,
   X,
 } from "lucide-react";
+import { formatCountdownClock } from "../lib/presenter-toolbox";
+import {
+  PresenterFloatingTimerBar,
+  PresenterFullscreenExamClock,
+  PresenterMistakeDrawer,
+  PresenterRollCallModal,
+  PresenterTimerPopover,
+  usePresenterCountdown,
+} from "./PresenterToolboxOverlays";
 import type { QuestionDifficulty, QuestionType } from "../lib/types";
 import { difficultyLabels, typeLabels } from "../lib/question-labels";
 import { stripLeadingQuestionNumber } from "../lib/question-text.js";
@@ -90,6 +102,23 @@ export function ClassroomPresenter({
   const [mathLabOpen, setMathLabOpen] = useState(false);
   const [palmRejection, setPalmRejection] = useState(false);
 
+  // 课堂互动工具箱状态：倒计时、趣味抽签点名、当堂易错勾选与汇评
+  const timer = usePresenterCountdown();
+  const [timerMenuOpen, setTimerMenuOpen] = useState(false);
+  const [rollCallOpen, setRollCallOpen] = useState(false);
+  const [mistakeIds, setMistakeIds] = useState<string[]>([]);
+  const [mistakeDrawerOpen, setMistakeDrawerOpen] = useState(false);
+  const [mistakeReviewRequested, setMistakeReviewRequested] = useState(false);
+
+  const mistakeReviewMode = mistakeReviewRequested && mistakeIds.length > 0;
+  const activeDeck = useMemo(() => {
+    if (!mistakeReviewMode) return questions;
+    const filtered = questions.filter((q) => mistakeIds.includes(q.id));
+    return filtered.length > 0 ? filtered : questions;
+  }, [mistakeIds, mistakeReviewMode, questions]);
+
+  const safeIndex = Math.min(index, Math.max(0, activeDeck.length - 1));
+
   const rootRef = useRef<HTMLDivElement>(null);
   const questionPaneRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -100,12 +129,19 @@ export function ClassroomPresenter({
   const laserRafRef = useRef(0);
   const canvasSizeRef = useRef({ width: 1, height: 1 });
   const strokesByIndexRef = useRef<Record<number, InkStroke[]>>({});
-  const indexRef = useRef(index);
-  useEffect(() => { indexRef.current = index; }, [index]);
+  const indexRef = useRef(safeIndex);
+  useEffect(() => { indexRef.current = safeIndex; }, [safeIndex]);
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const recordedRef = useRef(false);
 
-  const current = questions[index];
+  const toggleCurrentMistake = useCallback((targetId?: string) => {
+    const qid = targetId ?? activeDeck[indexRef.current]?.id;
+    if (!qid) return;
+    setMistakeIds((prev) => (prev.includes(qid) ? prev.filter((x) => x !== qid) : [...prev, qid]));
+  }, [activeDeck]);
+
+  const current = activeDeck[safeIndex];
+  const isCurrentMistake = Boolean(current && mistakeIds.includes(current.id));
   const analysisSteps = useMemo(() => splitAnalysisSteps(current?.analysis), [current?.analysis]);
   const maxRevealStep = 1 + Math.max(1, analysisSteps.length);
   const drawEnabled = toolMode === "draw";
@@ -280,7 +316,7 @@ export function ClassroomPresenter({
   }, []);
 
   const goTo = useCallback((nextIdx: number) => {
-    const bounded = Math.min(Math.max(0, nextIdx), Math.max(0, questions.length - 1));
+    const bounded = Math.min(Math.max(0, nextIdx), Math.max(0, activeDeck.length - 1));
     if (bounded !== indexRef.current) {
       setSlideDir(bounded > indexRef.current ? "next" : "prev");
     }
@@ -291,7 +327,7 @@ export function ClassroomPresenter({
     clearLaser();
     setStrokeCount((strokesByIndexRef.current[bounded] ?? []).length);
     redrawStrokes(bounded);
-  }, [clearLaser, questions.length, redrawStrokes]);
+  }, [activeDeck.length, clearLaser, redrawStrokes]);
 
   const stepReveal = useCallback(() => {
     setRevealStep((step) => (step < maxRevealStep ? step + 1 : 0));
@@ -358,6 +394,10 @@ export function ClassroomPresenter({
           target.isContentEditable);
       if (event.key === "Escape") {
         event.preventDefault();
+        if (timer.fullscreenClock) { timer.setFullscreenClock(false); return; }
+        if (rollCallOpen) { setRollCallOpen(false); return; }
+        if (timerMenuOpen) { setTimerMenuOpen(false); return; }
+        if (mistakeDrawerOpen) { setMistakeDrawerOpen(false); return; }
         if (mathLabOpen) { setMathLabOpen(false); return; }
         if (noteOpen) { setNoteOpen(false); return; }
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
@@ -400,6 +440,16 @@ export function ClassroomPresenter({
       } else if (event.key.toLowerCase() === "n") {
         event.preventDefault();
         setNoteOpen((value) => !value);
+      } else if (event.key.toLowerCase() === "t") {
+        event.preventDefault();
+        setTimerMenuOpen((value) => !value);
+        setMistakeDrawerOpen(false);
+      } else if (event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        setRollCallOpen((value) => !value);
+      } else if (event.key.toLowerCase() === "w") {
+        event.preventDefault();
+        toggleCurrentMistake();
       } else if (event.key.toLowerCase() === "f") {
         event.preventDefault();
         void toggleFullscreen();
@@ -407,7 +457,7 @@ export function ClassroomPresenter({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearCanvas, clearLaser, goTo, index, mathLabOpen, noteOpen, onClose, stepReveal, toggleFullscreen, undoStroke]);
+  }, [clearCanvas, clearLaser, goTo, index, mathLabOpen, mistakeDrawerOpen, noteOpen, onClose, rollCallOpen, stepReveal, timer, timerMenuOpen, toggleCurrentMistake, toggleFullscreen, undoStroke]);
 
   function normPos(event: React.PointerEvent<HTMLCanvasElement>): InkPoint {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -526,7 +576,23 @@ export function ClassroomPresenter({
         <div className="presenter-brand">
           <Presentation size={18} />
           <strong>{title}</strong>
-          <span className="presenter-counter">第 {index + 1} / {questions.length} 题</span>
+          <span className="presenter-counter">
+            {mistakeReviewMode ? `易错讲评 ${index + 1} / ${activeDeck.length}` : `第 ${index + 1} / ${activeDeck.length} 题`}
+          </span>
+          {mistakeReviewMode && (
+            <button
+              type="button"
+              className="presenter-btn active"
+              onClick={() => {
+                setMistakeReviewRequested(false);
+                indexRef.current = 0;
+                setIndex(0);
+              }}
+              title="退出仅讲易错模式，返回完整题组"
+            >
+              返回全卷 ({questions.length})
+            </button>
+          )}
           {current.sourceLabel && <small className="presenter-source">{current.sourceLabel}</small>}
         </div>
         <div className="presenter-controls">
@@ -565,6 +631,55 @@ export function ClassroomPresenter({
             </button>
             <button type="button" disabled={strokeCount === 0} onClick={undoStroke} title="撤销上一笔 (Z)"><Undo2 size={14} /></button>
             <button type="button" disabled={strokeCount === 0} onClick={clearCanvas} title="清空批注 (C)"><Eraser size={14} /></button>
+          </div>
+          <div className="presenter-group" aria-label="课堂互动工具箱">
+            <button
+              type="button"
+              className={timerMenuOpen || timer.active ? "active" : ""}
+              onClick={() => {
+                setTimerMenuOpen((v) => !v);
+                setMistakeDrawerOpen(false);
+              }}
+              title="全屏考试 / 随堂练倒计时（快捷键 T）"
+            >
+              <Clock size={14} />
+              <span>{timer.active ? formatCountdownClock(timer.remainingSeconds).display : "计时"}</span>
+            </button>
+            <button
+              type="button"
+              className={rollCallOpen ? "active" : ""}
+              onClick={() => {
+                setRollCallOpen((v) => !v);
+                setTimerMenuOpen(false);
+                setMistakeDrawerOpen(false);
+              }}
+              title="课堂趣味随机抽签点名（快捷键 R）"
+            >
+              <Dices size={14} />
+              <span>抽签</span>
+            </button>
+            <button
+              type="button"
+              className={isCurrentMistake ? "active" : ""}
+              onClick={() => toggleCurrentMistake()}
+              title="勾选本题为当堂全班易错题（快捷键 W）"
+            >
+              <Star size={14} fill={isCurrentMistake ? "currentColor" : "none"} />
+              <span>{isCurrentMistake ? "已标易错" : "当堂易错"}</span>
+            </button>
+            {mistakeIds.length > 0 && (
+              <button
+                type="button"
+                className={`qm-pt-mistake-count-btn${mistakeDrawerOpen ? " active" : ""}`}
+                onClick={() => {
+                  setMistakeDrawerOpen((v) => !v);
+                  setTimerMenuOpen(false);
+                }}
+                title="查看当堂勾选易错题，一键汇入错题本或集中讲评"
+              >
+                <span>易错 {mistakeIds.length}</span>
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -624,6 +739,30 @@ export function ClassroomPresenter({
             className="presenter-laser-dot"
             aria-hidden="true"
           />
+
+          <PresenterFloatingTimerBar timer={timer} />
+          {timerMenuOpen && <PresenterTimerPopover timer={timer} onClose={() => setTimerMenuOpen(false)} />}
+          <PresenterMistakeDrawer
+            open={mistakeDrawerOpen}
+            onClose={() => setMistakeDrawerOpen(false)}
+            allQuestions={questions}
+            mistakeIds={mistakeIds}
+            onToggleMistake={(id) => toggleCurrentMistake(id)}
+            mistakeReviewMode={mistakeReviewMode}
+            onToggleMistakeReviewMode={(next) => {
+              setMistakeReviewRequested(next);
+              indexRef.current = 0;
+              setIndex(0);
+              setRevealStep(0);
+            }}
+            onJumpToQuestion={(qid) => {
+              const targetList = mistakeReviewMode ? activeDeck : questions;
+              const found = targetList.findIndex((q) => q.id === qid);
+              if (found >= 0) goTo(found);
+            }}
+          />
+          <PresenterFullscreenExamClock timer={timer} />
+          <PresenterRollCallModal open={rollCallOpen} onClose={() => setRollCallOpen(false)} />
 
           {noteOpen && (
             <aside className="presenter-note-drawer" aria-label="老师私房批注">
@@ -735,24 +874,24 @@ export function ClassroomPresenter({
             <ChevronLeft size={16} /> 上一题
           </button>
           <div className="presenter-dots" role="tablist" aria-label="题目导航">
-            {questions.map((item, idx) => (
+            {activeDeck.map((item, idx) => (
               <button
                 key={item.id}
                 type="button"
                 role="tab"
                 aria-selected={idx === index}
-                className={idx === index ? "active" : ""}
+                className={`${idx === index ? "active" : ""}${mistakeIds.includes(item.id) ? " is-mistake" : ""}`}
                 onClick={() => goTo(idx)}
               >{idx + 1}</button>
             ))}
           </div>
-          <button type="button" className="presenter-btn" disabled={index >= questions.length - 1} onClick={() => goTo(index + 1)}>
+          <button type="button" className="presenter-btn" disabled={index >= activeDeck.length - 1} onClick={() => goTo(index + 1)}>
             下一题 <ChevronRight size={16} />
           </button>
         </div>
 
         <div className="presenter-reveal-bar">
-          <span className="presenter-shortcut-hint">←/→ 切题 · 空格解析 · D 圈画 · L 激光 · M 画板 · Z 撤销 · N 批注 · F 全屏</span>
+          <span className="presenter-shortcut-hint">←/→ 切题 · 空格解析 · T 计时 · R 抽签 · W 易错 · D 圈画 · L 激光 · M 画板</span>
           {revealStep < maxRevealStep && analysisSteps.length > 1 && (
             <button type="button" className="presenter-btn" onClick={() => setRevealStep(maxRevealStep)}>
               全部展开

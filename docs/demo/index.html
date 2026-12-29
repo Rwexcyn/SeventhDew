@@ -1,20 +1,21 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-visual-style="vivid">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>柒墨 · 晴空蓝增强版 | 在线交互体验站</title>
+  <title>柒墨 UI 2.0 · 晴空蓝教师智能工作台 | 在线交互体验站</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./features.css" />
+  <link rel="stylesheet" href="./v2.css" />
 </head>
 <body>
   <canvas id="dew-canvas" aria-hidden="true"></canvas>
   <div class="demo-banner">
     <div class="demo-banner-left">
-      <span class="demo-pill-badge"><span class="live-dot" aria-hidden="true"></span>LIVE DEMO</span>
-      <span>柒墨 · 晴空蓝增强版在线体验（知识星图 · 动态画板 2.0 · 讲义工厂 · 备份时光机，纯前端零 API 消耗）</span>
+      <span class="demo-pill-badge"><span class="live-dot" aria-hidden="true"></span>LIVE DEMO 2.0</span>
+      <span>柒墨 UI 2.0 在线交互体验（40 节翻书式新课讲义 · 简约/炫彩双风格 · 原创命题工坊 · 手写步骤批改 · 8+3+3+5 命题大师）</span>
     </div>
     <div class="demo-banner-links">
       <button type="button" class="demo-fx-toggle" id="btn-toggle-fx" title="开启或关闭页面动态特效">✨ 动效开</button>
@@ -27,69 +28,98 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand" id="brand-logo">
-        <img src="./favicon.svg" alt="柒墨图标" />
+        <img src="./favicon.svg" alt="柒墨徽标" />
         <div>
           <div class="brand-name">柒墨</div>
-          <div class="brand-sub">晴空蓝增强版 · 演示</div>
+          <div class="brand-sub">教师智能工作台 · UI 2.0</div>
         </div>
       </div>
 
       <div class="scope-box">
         <div>
           <div class="scope-label">教学范围</div>
-          <div class="scope-value">高中 · 数学</div>
+          <div class="scope-value" id="demo-scope-label">初高中 · 数学</div>
         </div>
         <span class="scope-tag">演示库</span>
       </div>
 
-      <button type="button" class="cmd-trigger" id="btn-open-cmd" title="快速跳转或切换主题 (⌘K)">
+      <button type="button" class="cmd-trigger" id="btn-open-cmd" title="快速跳转或切换风格 (⌘K)">
         <span class="cmd-trigger-left"><span>🔍</span><span>快速跳转…</span></span>
         <kbd>⌘K</kbd>
       </button>
 
-      <div>
-        <div class="nav-section-title">教学工作</div>
-        <nav class="nav-list">
-          <button class="nav-item" data-view="workbench">
-            <span class="nav-left"><span>🏠</span><span>工作台</span></span>
-            <span class="nav-count" id="nav-count-workbench">5</span>
-          </button>
-          <button class="nav-item active" data-view="bank">
-            <span class="nav-left"><span>📚</span><span>我的题库</span></span>
-            <span class="nav-count" id="nav-count-bank">10</span>
-          </button>
-          <button class="nav-item" data-view="starmap">
-            <span class="nav-left"><span>✨</span><span>知识星图</span></span>
-            <span class="nav-count" id="nav-count-starmap">7</span>
-          </button>
-          <button class="nav-item" data-view="factory">
-            <span class="nav-left"><span>🪄</span><span>讲义工厂</span></span>
-            <span class="nav-count" id="nav-count-factory">6</span>
-          </button>
-          <button class="nav-item" data-view="mathlab">
-            <span class="nav-left"><span>🧭</span><span>动态画板</span></span>
-            <span class="nav-count">2.0</span>
-          </button>
-          <button class="nav-item" data-view="papers">
-            <span class="nav-left"><span>🗂</span><span>试卷库</span></span>
-            <span class="nav-count" id="nav-count-papers">7</span>
-          </button>
-          <button class="nav-item" data-view="builder">
-            <span class="nav-left"><span>📝</span><span>智能组卷</span></span>
-            <span class="nav-count" id="nav-count-builder">4</span>
-          </button>
-          <button class="nav-item" data-view="backups">
-            <span class="nav-left"><span>🛡</span><span>备份时光机</span></span>
-            <span class="nav-count" id="nav-count-backups">1</span>
-          </button>
-        </nav>
+      <div class="nav-group-wrap">
+        <div>
+          <div class="nav-section-title">日常备课</div>
+          <nav class="nav-list">
+            <button class="nav-item" data-view="workbench">
+              <span class="nav-left"><span>🏠</span><span>工作台</span></span>
+              <span class="nav-count" id="nav-count-workbench">5</span>
+            </button>
+            <button class="nav-item active" data-view="bank">
+              <span class="nav-left"><span>📚</span><span>我的题库</span></span>
+              <span class="nav-count" id="nav-count-bank">10</span>
+            </button>
+            <button class="nav-item" data-view="grading">
+              <span class="nav-left"><span>📸</span><span>手写批改</span></span>
+              <span class="nav-count">NEW</span>
+            </button>
+          </nav>
+        </div>
+
+        <div>
+          <div class="nav-section-title">AI 教研工坊</div>
+          <nav class="nav-list">
+            <button class="nav-item" data-view="lessons">
+              <span class="nav-left"><span>📖</span><span>新课讲义</span></span>
+              <span class="nav-count">40节</span>
+            </button>
+            <button class="nav-item" data-view="studio">
+              <span class="nav-left"><span>✒️</span><span>原创命题</span></span>
+              <span class="nav-count">三关</span>
+            </button>
+            <button class="nav-item" data-view="starmap">
+              <span class="nav-left"><span>✨</span><span>知识星图</span></span>
+              <span class="nav-count" id="nav-count-starmap">7</span>
+            </button>
+            <button class="nav-item" data-view="factory">
+              <span class="nav-left"><span>🪄</span><span>讲义工厂</span></span>
+              <span class="nav-count" id="nav-count-factory">6</span>
+            </button>
+            <button class="nav-item" data-view="mathlab">
+              <span class="nav-left"><span>🧭</span><span>动态画板</span></span>
+              <span class="nav-count">2.0</span>
+            </button>
+          </nav>
+        </div>
+
+        <div>
+          <div class="nav-section-title">试卷与整理</div>
+          <nav class="nav-list">
+            <button class="nav-item" data-view="builder">
+              <span class="nav-left"><span>📝</span><span>智能组卷</span></span>
+              <span class="nav-count" id="nav-count-builder">4</span>
+            </button>
+            <button class="nav-item" data-view="papers">
+              <span class="nav-left"><span>🗂</span><span>试卷库</span></span>
+              <span class="nav-count" id="nav-count-papers">7</span>
+            </button>
+            <button class="nav-item" data-view="backups">
+              <span class="nav-left"><span>🛡</span><span>备份时光机</span></span>
+              <span class="nav-count" id="nav-count-backups">1</span>
+            </button>
+          </nav>
+        </div>
       </div>
 
       <div class="sidebar-spacer"></div>
 
-      <div>
-        <div class="nav-section-title">界面外观（实时切换）</div>
-        <div class="theme-switcher">
+      <div class="style-control-card" aria-label="界面风格与护眼主题">
+        <div class="visual-style-row" role="group" aria-label="简约与炫彩双风格">
+          <button type="button" class="style-pill-btn active" data-vstyle="vivid" title="清透毛玻璃、微光粒子与流畅动效">✨ 炫彩</button>
+          <button type="button" class="style-pill-btn" data-vstyle="minimal" title="克制极简扁平外观，零背景粒子干扰">— 简约</button>
+        </div>
+        <div class="theme-switcher" role="group" aria-label="界面护眼主题">
           <button class="theme-btn active" data-theme="light">☀ 清透</button>
           <button class="theme-btn" data-theme="eyecare">📖 护眼</button>
           <button class="theme-btn" data-theme="dark">🌙 夜间</button>
@@ -97,8 +127,8 @@
       </div>
 
       <div class="sidebar-foot">
-        <span>Sky Blue Edition</span>
-        <span>v0.2 Fork</span>
+        <span>柒墨 UI 2.0</span>
+        <span>晴空淡蓝</span>
       </div>
     </aside>
 
@@ -205,12 +235,31 @@
     </div>
   </div>
 
-  <!-- 课堂投屏讲题全屏模式 -->
+  <!-- 课堂投屏讲题全屏模式（含倒计时、抽签点名、当堂易错互动工具箱） -->
   <div class="present-overlay" id="present-overlay">
     <canvas class="present-laser-canvas" id="present-laser-canvas" aria-hidden="true"></canvas>
+    <div class="demo-present-float-timer" id="demo-present-timer-bar">
+      <span>⏱ 随堂倒计时</span>
+      <span id="demo-timer-digits" style="font-size:19px;">05:00</span>
+      <button type="button" class="btn btn-sm" id="demo-timer-plus">+1分</button>
+      <button type="button" class="btn btn-sm" id="demo-timer-close">×</button>
+    </div>
+    <div class="demo-roll-card" id="demo-roll-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>🎲 课堂趣味随机抽签</strong>
+        <button type="button" class="btn btn-sm" id="demo-roll-close">×</button>
+      </div>
+      <div id="demo-roll-winner" style="padding:18px 10px;border-radius:10px;background:var(--primary-soft);text-align:center;font-size:22px;font-weight:800;color:var(--primary);">
+        点击下方抽点同学
+      </div>
+      <button type="button" class="btn btn-primary" id="demo-roll-go" style="justify-content:center;">🎲 随机抽 1 人回答（不重复）</button>
+    </div>
     <div class="present-top">
       <div style="font-weight:700;" id="present-progress">课堂投屏讲题</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;gap:7px;flex-wrap:wrap;">
+        <button class="btn btn-sm" id="btn-present-timer" title="开启随堂练倒计时">⏱ 计时</button>
+        <button class="btn btn-sm" id="btn-present-roll" title="课堂随机抽签点名">🎲 抽签</button>
+        <button class="btn btn-sm" id="btn-present-mistake" title="勾选全班易错题一键汇入错题讲评">☆ 当堂易错 (0)</button>
         <button class="btn btn-sm" id="btn-present-laser" title="开启课堂激光笔尾迹">🔴 激光笔</button>
         <button class="btn btn-sm" id="btn-present-mathlab" title="打开对应动态数学画板">🧭 去画板演示</button>
         <button class="btn btn-sm" id="btn-present-smaller">A-</button>
@@ -230,7 +279,7 @@
     <div class="cmd-modal">
       <div class="cmd-head">
         <span>🔍</span>
-        <input id="cmd-input" type="text" placeholder="搜索页面、画板模型或切换主题…" autocomplete="off" />
+        <input id="cmd-input" type="text" placeholder="搜索页面（如 新课讲义、原创命题、手写批改）或切换简约/炫彩风格…" autocomplete="off" />
         <button type="button" class="cmd-esc" id="cmd-close">ESC</button>
       </div>
       <div class="cmd-list" id="cmd-list"></div>
@@ -246,8 +295,10 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" onload="window.__katexReady=true;document.dispatchEvent(new Event('katex-ready'));"></script>
   <script defer src="./data.js"></script>
+  <script defer src="./lessons-data.js"></script>
   <script defer src="./effects.js"></script>
   <script defer src="./features.js"></script>
+  <script defer src="./v2.js"></script>
   <script defer src="./app.js"></script>
   <script>
     document.addEventListener("katex-ready", () => {
