@@ -2,12 +2,13 @@
 import { useUndoDelete } from "./UndoDelete";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import "./review/review-workspace.css";
 import { ReviewContentField } from "./review/ReviewContentField";
 import { ReviewEditorSection } from "./review/ReviewEditorSection";
-import { CropRecognizePanel } from "./review/CropRecognizePanel";
+import { ReviewSetSwitcher } from "./review/ReviewSetSwitcher";
 import NextImage from "next/image";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   AlertTriangle,
@@ -34,7 +35,7 @@ import {
 import { remapAnalysisImages } from "../lib/analysis-images";
 import { AnalysisWithImages } from "./AnalysisWithImages";
 import { MathText } from "./MathText";
-import type { BoundingBox, Question, QuestionType, QuestionWithSource, ReviewDocument, ReviewPage } from "../lib/types";
+import type { BoundingBox, Question, QuestionType, QuestionWithSource, ReviewDocument, ReviewPage, ReviewSetContext } from "../lib/types";
 import { typeLabels } from "../lib/question-labels";
 import { stageFromGrade } from "../lib/education-taxonomy";
 import { gradeMismatch } from "../lib/grade-from-filename";
@@ -48,6 +49,10 @@ import { DocumentModelLogsButton } from "./review/DocumentModelLogsButton";
 import { AiAnalyzePanel } from "./review/AiAnalyzePanel";
 import { persistDirtyQuestionDrafts } from "../lib/review-draft-persistence";
 
+const CropRecognizePanel = dynamic(
+  () => import("./review/CropRecognizePanel").then((m) => m.CropRecognizePanel),
+  { ssr: false },
+);
 const FigureRedraw = dynamic(
   () => import("./FigureRedraw").then((m) => m.FigureRedraw),
   { ssr: false },
@@ -67,7 +72,54 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
-function CropPreview({ bbox, imageUrl }: { bbox: BoundingBox; imageUrl: string }) {
+function ReviewKeyboardShortcuts({
+  disabled,
+  drawMode,
+  onExitDraw,
+  onMove,
+  onApproveAndAdvance,
+}: {
+  disabled: boolean;
+  drawMode: boolean;
+  onExitDraw: () => void;
+  onMove: (delta: -1 | 1) => void;
+  onApproveAndAdvance: () => void;
+}) {
+  const callbacksRef = useRef({ onExitDraw, onMove, onApproveAndAdvance });
+  useEffect(() => {
+    callbacksRef.current = { onExitDraw, onMove, onApproveAndAdvance };
+  });
+  useEffect(() => {
+    function onShortcut(event: KeyboardEvent) {
+      if (disabled) return;
+      const target = event.target as HTMLElement | null;
+      const isEditingField = Boolean(target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable));
+      if (event.key === "Escape" && drawMode) {
+        event.preventDefault();
+        callbacksRef.current.onExitDraw();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        callbacksRef.current.onApproveAndAdvance();
+        return;
+      }
+      if (isEditingField || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        callbacksRef.current.onMove(-1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        callbacksRef.current.onMove(1);
+      }
+    }
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [disabled, drawMode]);
+  return null;
+}
+
+const CropPreview = memo(function CropPreview({ bbox, imageUrl }: { bbox: BoundingBox; imageUrl: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<{ url: string; img: HTMLImageElement } | null>(null);
   useEffect(() => {
@@ -99,7 +151,7 @@ function CropPreview({ bbox, imageUrl }: { bbox: BoundingBox; imageUrl: string }
     return () => { cancelled = true; };
   }, [bbox, imageUrl]);
   return <canvas ref={canvasRef} className="crop-preview-canvas" />;
-}
+});
 
 export function ReviewWorkspace({
   sourceDocument: initialDocument,
@@ -107,6 +159,7 @@ export function ReviewWorkspace({
   initialQuestions,
   initialActiveId,
   answerPages,
+  setContext,
 }: {
   sourceDocument: ReviewDocument;
   pages: ReviewPage[];
@@ -118,8 +171,12 @@ export function ReviewWorkspace({
     documentName: string;
     pages: Array<{ id: string; pageNumber: number; imageUrl: string; width: number; height: number }>;
   }>;
+  /** 同套/同导入文件夹里的全部试卷：支持在审核页内直接切换 */
+  setContext?: ReviewSetContext | null;
 }) {
+  const router = useRouter();
   const requestDelete = useUndoDelete();
+  const [switchingPaper, setSwitchingPaper] = useState(false);
   const [questions, setQuestions] = useState(initialQuestions);
   const { sourceDocument, pageStates, setPageStates, job, setJob, recognition, setRecognition, newResultsAvailable, processorAvailable } = useReviewProgress(initialDocument, pages);
   const initialActive = initialQuestions.find((question) => question.id === initialActiveId)
@@ -173,7 +230,7 @@ export function ReviewWorkspace({
   const [currentPage, setCurrentPage] = useState(initialActive?.page ?? pages[0]?.pageNumber ?? 1);
   const [zoom, setZoom] = useState(ZOOM_DEFAULT);
   const zoomRef = useRef(ZOOM_DEFAULT);
-  zoomRef.current = zoom;
+  useEffect(() => { zoomRef.current = zoom; }, [zoom]);
   const pinchTimerRef = useRef<number | null>(null);
   const [saved, setSaved] = useState<false | "draft" | "approved">(false);
   const [saving, setSaving] = useState(false);
@@ -303,10 +360,15 @@ export function ReviewWorkspace({
   }, [showAnswerPages]);
   const pageRefs = useRef(new Map<number, HTMLDivElement>());
   const scrollUnlockTimerRef = useRef<number | null>(null);
+  const scrollSyncRafRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
   const dragRef = useRef<null | { mode: "move" | "resize"; page: number; x: number; y: number; box: BoundingBox }>(null);
-  const reviewBusy = saving || Boolean(bulkAction) || addingQuestion || deletingQuestion;
-  const active = questions.find((question) => question.id === activeId) ?? questions[0];
+  const reviewBusy = saving || Boolean(bulkAction) || addingQuestion || deletingQuestion || switchingPaper;
+  const activeIndex = useMemo(() => {
+    const idx = questions.findIndex((question) => question.id === activeId);
+    return idx >= 0 ? idx : 0;
+  }, [questions, activeId]);
+  const active = questions[activeIndex];
   const activeAsset = boxMode === "asset"
     ? active?.assets.find((asset) => asset.id === activeAssetId)
     : undefined;
@@ -316,17 +378,69 @@ export function ReviewWorkspace({
   const activeAssetPageInfo = activeAsset
     ? pageStates.find((page) => page.pageNumber === activeAsset.page)
     : undefined;
-  const { approvedCount, unapprovedQuestions, missingQuestionNumbers, invalidQuestionNumbers } = useMemo(() => {
-    const approved = questions.filter((question) => question.status === "approved").length;
-    const unapproved = questions.filter((question) => question.status !== "approved");
-    const numbers = questions.map((question) => question.number);
+  const {
+    approvedCount,
+    unapprovedQuestions,
+    needReviewCount,
+    answeredUnapprovedCount,
+    missingQuestionNumbers,
+    invalidQuestionNumbers,
+  } = useMemo(() => {
+    let approved = 0;
+    let needReview = 0;
+    let answeredUnapproved = 0;
+    const unapproved: QuestionWithSource[] = [];
+    const numbers: string[] = [];
+    const invalid: string[] = [];
+    for (const question of questions) {
+      numbers.push(question.number);
+      if (!isValidQuestionNumber(question.number)) invalid.push(question.number);
+      if (question.status === "approved") {
+        approved += 1;
+      } else {
+        unapproved.push(question);
+        if (
+          question.answer.trim().length > 0
+          && !question.extractionIssues?.length
+          && !question.missingImages?.length
+        ) {
+          answeredUnapproved += 1;
+        }
+      }
+      if (question.status !== "approved" || question.needsHumanReview) {
+        needReview += 1;
+      }
+    }
     return {
       approvedCount: approved,
       unapprovedQuestions: unapproved,
+      needReviewCount: needReview,
+      answeredUnapprovedCount: answeredUnapproved,
       missingQuestionNumbers: missingPositiveNumbers(numbers),
-      invalidQuestionNumbers: numbers.filter((number) => !isValidQuestionNumber(number)),
+      invalidQuestionNumbers: invalid,
     };
   }, [questions]);
+  const navigableQuestions = useMemo(
+    () => (onlyNeedsReview
+      ? questions.filter((question) => question.status !== "approved" || question.needsHumanReview)
+      : questions),
+    [onlyNeedsReview, questions],
+  );
+  const answerPageTotal = useMemo(
+    () => (answerPages ?? []).reduce((sum, doc) => sum + doc.pages.length, 0),
+    [answerPages],
+  );
+  const cropRecognizePages = useMemo(
+    () => [
+      ...pageStates.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: sourceDocument.name, documentId: sourceDocument.id, isPrimaryPaper: true })),
+      ...(answerPages ?? []).flatMap((doc) => doc.pages.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: doc.documentName, documentId: doc.documentId }))),
+    ],
+    [pageStates, sourceDocument.name, sourceDocument.id, answerPages],
+  );
+  useEffect(() => () => {
+    if (scrollSyncRafRef.current !== null) window.cancelAnimationFrame(scrollSyncRafRef.current);
+    if (scrollUnlockTimerRef.current !== null) window.clearTimeout(scrollUnlockTimerRef.current);
+  }, []);
   const questionsByPage = useMemo(() => {
     const map = new Map<number, QuestionWithSource[]>();
     for (const question of questions) {
@@ -411,41 +525,6 @@ export function ReviewWorkspace({
     window.addEventListener("keydown", deleteSelectedBox);
     return () => window.removeEventListener("keydown", deleteSelectedBox);
   }, [active, activeAsset, activeRegion, currentPage, reviewBusy, correctionsOpen]);
-
-  const shortcutActionsRef = useRef<{
-    move: (delta: -1 | 1) => void;
-    approveAndAdvance: () => void;
-  } | null>(null);
-
-  useEffect(() => {
-    function onShortcut(event: KeyboardEvent) {
-      if (reviewBusy || bigEditOpen || imageStudioOpen || requeueConfirmOpen) return;
-      const target = event.target as HTMLElement | null;
-      const isEditingField = Boolean(target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable));
-      if (event.key === "Escape" && drawMode) {
-        event.preventDefault();
-        setDrawMode(false);
-        setDrawBox(null);
-        drawRef.current = null;
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-        event.preventDefault();
-        shortcutActionsRef.current?.approveAndAdvance();
-        return;
-      }
-      if (isEditingField || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        shortcutActionsRef.current?.move(-1);
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        shortcutActionsRef.current?.move(1);
-      }
-    }
-    window.addEventListener("keydown", onShortcut);
-    return () => window.removeEventListener("keydown", onShortcut);
-  }, [reviewBusy, bigEditOpen, imageStudioOpen, requeueConfirmOpen, drawMode]);
 
   async function addManualQuestion(pageNumber = currentPage) {
     if (reviewBusy) return;
@@ -579,7 +658,7 @@ export function ReviewWorkspace({
               : "正在准备识别";
 
   if (!active || !currentPageInfo || recognitionInProgress) {
-    return <ReviewPending sourceDocument={sourceDocument} currentPageInfo={currentPageInfo} recognition={recognition} job={job} recognitionPhaseLabel={recognitionPhaseLabel} retrying={retrying} retryExtraction={retryExtraction} addManualQuestion={addManualQuestion} saveError={saveError} processorAvailable={processorAvailable} preparePages={preparePages} />;
+    return <ReviewPending sourceDocument={sourceDocument} currentPageInfo={currentPageInfo} recognition={recognition} job={job} recognitionPhaseLabel={recognitionPhaseLabel} retrying={retrying} retryExtraction={retryExtraction} addManualQuestion={addManualQuestion} saveError={saveError} processorAvailable={processorAvailable} preparePages={preparePages} setContext={setContext} />;
   }
 
   const displayReview = reconcileAiReview(active.aiReview, active);
@@ -698,20 +777,24 @@ export function ReviewWorkspace({
   }
 
   function syncCurrentPageFromScroll() {
-    if (programmaticScrollRef.current) return;
-    const stage = sourceStageRef.current;
-    if (!stage) return;
-    const top = stage.getBoundingClientRect().top + 24;
-    let nearest = currentPage;
-    let distance = Number.POSITIVE_INFINITY;
-    for (const [pageNumber, element] of pageRefs.current) {
-      const candidateDistance = Math.abs(element.getBoundingClientRect().top - top);
-      if (candidateDistance < distance) {
-        distance = candidateDistance;
-        nearest = pageNumber;
+    if (programmaticScrollRef.current || scrollSyncRafRef.current !== null) return;
+    scrollSyncRafRef.current = window.requestAnimationFrame(() => {
+      scrollSyncRafRef.current = null;
+      if (programmaticScrollRef.current) return;
+      const stage = sourceStageRef.current;
+      if (!stage) return;
+      const top = stage.getBoundingClientRect().top + 24;
+      let nearest = -1;
+      let distance = Number.POSITIVE_INFINITY;
+      for (const [pageNumber, element] of pageRefs.current) {
+        const candidateDistance = Math.abs(element.getBoundingClientRect().top - top);
+        if (candidateDistance < distance) {
+          distance = candidateDistance;
+          nearest = pageNumber;
+        }
       }
-    }
-    if (nearest !== currentPage) setCurrentPage(nearest);
+      if (nearest >= 0) setCurrentPage((prev) => (prev === nearest ? prev : nearest));
+    });
   }
 
   function beginDrag(event: React.PointerEvent, mode: "move" | "resize") {
@@ -935,28 +1018,15 @@ export function ReviewWorkspace({
     if (firstQuestion && firstQuestion.id !== active.id) selectQuestion(firstQuestion, next.pageNumber);
   }
 
-  const answeredUnapprovedCount = questions.filter((question) =>
-    question.status !== "approved"
-    && question.answer.trim().length > 0
-    && !question.extractionIssues?.length
-    && !question.missingImages?.length,
-  ).length;
-
-  const navigableQuestions = onlyNeedsReview
-    ? questions.filter((question) => question.status !== "approved" || question.needsHumanReview)
-    : questions;
-
-  shortcutActionsRef.current = {
-    move: (delta) => {
-      const list = navigableQuestions.length ? navigableQuestions : questions;
-      const index = list.findIndex((item) => item.id === active.id);
-      const next = index >= 0 ? list[index + delta] : list[0];
-      if (next && next.id !== active.id) selectQuestion(next);
-    },
-    approveAndAdvance: () => {
-      if (!documentReadyForReview) { setSaveError(integrityMessage); return; }
-      void saveQuestion(true, { advanceNext: true });
-    },
+  const moveByShortcut = (delta: -1 | 1) => {
+    const list = navigableQuestions.length ? navigableQuestions : questions;
+    const index = list.findIndex((item) => item.id === active.id);
+    const next = index >= 0 ? list[index + delta] : list[0];
+    if (next && next.id !== active.id) selectQuestion(next);
+  };
+  const approveAndAdvanceByShortcut = () => {
+    if (!documentReadyForReview) { setSaveError(integrityMessage); return; }
+    void saveQuestion(true, { advanceNext: true });
   };
 
   async function runBulkAction(action: "approve_without_review" | "approve_with_answers" | "remove_all_from_bank") {
@@ -1060,12 +1130,39 @@ export function ReviewWorkspace({
     finally { setAnswerImporting(false); if (answerInputRef.current) answerInputRef.current.value = ""; }
   }
 
+  async function switchSiblingPaper(targetDocumentId: string) {
+    if (reviewBusy || targetDocumentId === sourceDocument.id) return;
+    setSwitchingPaper(true);
+    setSaveError("");
+    try {
+      if (dirtyQuestionIds.size > 0) {
+        const persistedIds = await persistDirtyQuestionDrafts({
+          questions,
+          dirtyQuestionIds,
+          persist: async (question) => { await persistQuestionDraft(question); },
+        });
+        clearPersistedDraftFlags(persistedIds);
+      }
+      router.push(`/review/${targetDocumentId}`);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "切换试卷前保存草稿失败，请先保存后再切换");
+      setSwitchingPaper(false);
+    }
+  }
+
   return (
     <div className="review-layout review-workspace">
+      <ReviewKeyboardShortcuts
+        disabled={reviewBusy || bigEditOpen || imageStudioOpen || requeueConfirmOpen}
+        drawMode={drawMode}
+        onExitDraw={() => { setDrawMode(false); setDrawBox(null); drawRef.current = null; }}
+        onMove={moveByShortcut}
+        onApproveAndAdvance={approveAndAdvanceByShortcut}
+      />
       <header className="review-topbar no-print">
         <div className="review-title">
           <Link href="/" className="icon-btn" aria-label="返回"><ArrowLeft size={18} /></Link>
-          <div><strong title={sourceDocument.name}>{sourceDocument.name}</strong><span>已提取 {questions.length} 题 · 当前 {questions.findIndex(q => q.id === active.id) + 1} / {questions.length} · 已审核 {approvedCount} 题</span></div>
+          <div><strong title={sourceDocument.name}>{sourceDocument.name}</strong><span>已提取 {questions.length} 题 · 当前 {activeIndex + 1} / {questions.length} · 已审核 {approvedCount} 题</span></div>
         </div>
         <div className="review-progress"><span>审核进度</span><div className="progress"><i style={{ width: progress + "%" }} /></div><b>{approvedCount} / {questions.length}</b></div>
         <div className="header-actions">
@@ -1086,6 +1183,14 @@ export function ReviewWorkspace({
         </div>
       </header>
 
+      <ReviewSetSwitcher
+        setContext={setContext}
+        currentDocumentId={sourceDocument.id}
+        liveCounts={{ total: questions.length, approved: approvedCount }}
+        busy={reviewBusy}
+        onSwitch={switchSiblingPaper}
+      />
+
       {(detailsOpen || answerImportMessage || bulkNotice) && <div className="review-notice-panel no-print">
         {detailsOpen && <div className="document-detail-editor"><label>学科<input value={documentMeta.subject} onChange={(event) => setDocumentMeta({ ...documentMeta, subject: event.target.value })} /></label><label>年级<input value={documentMeta.grade} onChange={(event) => setDocumentMeta({ ...documentMeta, grade: event.target.value })} />{gradeSuggestion && <button type="button" className="grade-suggest" title={`文件名写的是${gradeSuggestion.expected}，当前标的是${gradeSuggestion.actual}。点一下填入${gradeSuggestion.expected}，再保存详情。`} onClick={() => setDocumentMeta({ ...documentMeta, grade: gradeSuggestion.expected })}>文件名是{gradeSuggestion.expected}</button>}</label><label>年份<input type="number" value={documentMeta.year} onChange={(event) => setDocumentMeta({ ...documentMeta, year: event.target.value })} /></label><label>考试类型<input placeholder="如：中考 / 二模" value={documentMeta.examType} onChange={(event) => setDocumentMeta({ ...documentMeta, examType: event.target.value })} /></label><label>地区<input value={documentMeta.region} onChange={(event) => setDocumentMeta({ ...documentMeta, region: event.target.value })} /></label><label>教材版本<input placeholder="如：人教版 / 北师大版" value={documentMeta.textbook} onChange={(event) => setDocumentMeta({ ...documentMeta, textbook: event.target.value })} /></label><label>学校<input value={documentMeta.school} onChange={(event) => setDocumentMeta({ ...documentMeta, school: event.target.value })} /></label><button type="button" className="btn btn-primary btn-small" onClick={() => void saveDocumentDetails()}>保存详情</button>{detailMessage && <span>{detailMessage}</span>}</div>}
         {answerImportMessage && <p className={/失败|超过|无效/.test(answerImportMessage) ? "form-error" : "form-note"}>{answerImportMessage}</p>}
@@ -1097,15 +1202,12 @@ export function ReviewWorkspace({
       <div className="review-body">
         <aside className="question-rail no-print">
           <div className="rail-title"><span>本卷题目</span><b>{questions.length}</b></div>
-          {(() => {
-            const needReview = questions.filter((question) => question.status !== "approved" || question.needsHumanReview).length;
-            return needReview > 0 && needReview < questions.length ? (
-              <label className="rail-filter">
-                <input type="checkbox" checked={onlyNeedsReview} onChange={(event) => setOnlyNeedsReview(event.target.checked)} />
-                <span>只看需确认 <b>{needReview}</b></span>
-              </label>
-            ) : null;
-          })()}
+          {needReviewCount > 0 && needReviewCount < questions.length && (
+            <label className="rail-filter">
+              <input type="checkbox" checked={onlyNeedsReview} onChange={(event) => setOnlyNeedsReview(event.target.checked)} />
+              <span>只看需确认 <b>{needReviewCount}</b></span>
+            </label>
+          )}
           {showUnapprovedSummary && (
             <div className="unapproved-summary">
               <small>{unapprovedQuestions.length ? `未入库 ${unapprovedQuestions.length} 道，点击题号定位（橙色需复核）` : "本试卷题目已全部入库"}</small>
@@ -1124,7 +1226,7 @@ export function ReviewWorkspace({
               )}
             </div>
           )}
-          {(onlyNeedsReview ? questions.filter((question) => question.status !== "approved" || question.needsHumanReview) : questions).map((question) => (
+          {navigableQuestions.map((question) => (
             <button type="button" key={question.id} aria-current={question.id === active.id ? "true" : undefined} aria-label={`第 ${question.number} 题 · ${typeLabels[question.type]} · ${question.status === "approved" ? "已入库" : question.needsHumanReview ? "待核查" : "待审核"}`} onClick={() => selectQuestion(question)} className={question.id === active.id ? "active" : ""}>
               <span className="question-number">{question.number}</span>
               <span><strong>{typeLabels[question.type]}</strong></span>
@@ -1146,7 +1248,7 @@ export function ReviewWorkspace({
               <button type="button" className={`source-locate${drawMode ? " active" : ""}`} onClick={() => { const next = !drawMode; setDrawMode(next); if (next) setCropPanelOpen(true); }}>
                 <Crop size={13} /> {drawMode ? "退出自由框选" : "自由框选题目"}
               </button>
-              {(answerPages?.length ?? 0) > 0 && <button type="button" className={`source-locate${showAnswerPages ? " active" : ""}`} onClick={() => setShowAnswerPages((open) => !open)}>{showAnswerPages ? "隐藏解析页" : `查看解析页（${answerPages!.reduce((sum, doc) => sum + doc.pages.length, 0)}）`}</button>}
+              {answerPageTotal > 0 && <button type="button" className={`source-locate${showAnswerPages ? " active" : ""}`} onClick={() => setShowAnswerPages((open) => !open)}>{showAnswerPages ? "隐藏解析页" : `查看解析页（${answerPageTotal}）`}</button>}
             </div>
             <div className="source-actions"><div className="zoom-control" aria-label="原卷缩放（支持触控板双指捏合）"><button type="button" aria-label="缩小原卷" disabled={zoom <= ZOOM_MIN} onClick={() => setZoom(clamp(Math.round(zoom) - 10, ZOOM_MIN, ZOOM_MAX))}><ZoomOut size={15} /></button><button type="button" className="zoom-reset" aria-live="polite" title="点击重置为默认大小（支持触控板双指捏合缩放）" onClick={() => setZoom(ZOOM_DEFAULT)}>{Math.round(zoom)}%</button><button type="button" aria-label="放大原卷" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom(clamp(Math.round(zoom) + 10, ZOOM_MIN, ZOOM_MAX))}><ZoomIn size={15} /></button></div></div>
           </div>
@@ -1217,7 +1319,7 @@ export function ReviewWorkspace({
                         onPointerUp={endDraw}
                         onPointerCancel={() => { setDrawBox(null); drawRef.current = null; }}
                       >
-                        <img src={page.imageUrl} alt={`${doc.documentName} 第 ${page.pageNumber} 页`} className="answer-page-image" draggable={false} loading="lazy" />
+                        <NextImage src={page.imageUrl} alt={`${doc.documentName} 第 ${page.pageNumber} 页`} width={page.width} height={page.height} className="answer-page-image" draggable={false} loading="lazy" unoptimized />
                         {drawBox?.page === page.pageNumber && drawBox.docId === doc.documentId && <div className="draw-box" style={{ left: drawBox.bbox.x + "%", top: drawBox.bbox.y + "%", width: drawBox.bbox.width + "%", height: drawBox.bbox.height + "%" }} />}
                         {cropRegions.filter((region) => region.page === page.pageNumber && region.docId === doc.documentId).map((region, index) => (
                           <div key={`crop-${index}`} className="draw-box saved" style={{ left: region.bbox.x + "%", top: region.bbox.y + "%", width: region.bbox.width + "%", height: region.bbox.height + "%" }}>
@@ -1295,11 +1397,7 @@ export function ReviewWorkspace({
               regions={cropRegions.length
                 ? cropRegions.map((region) => ({ page: region.page, docId: region.docId, bbox: region.bbox }))
                 : (active.regions ?? []).map((region) => ({ page: region.page, docId: "paper", bbox: region.bbox }))}
-              pages={[
-                ...pageStates.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: sourceDocument.name, documentId: sourceDocument.id, isPrimaryPaper: true })),
-                // 解析文档页面也列进来：跨页解析、或解析单独一页时可直接在解析上框选
-                ...(answerPages ?? []).flatMap((doc) => doc.pages.map((page) => ({ id: page.id, pageNumber: page.pageNumber, imageUrl: page.imageUrl, width: page.width, height: page.height, documentName: doc.documentName, documentId: doc.documentId }))),
-              ]}
+              pages={cropRecognizePages}
               onAdopt={(result) => {
                 const paperBoxes = cropRegions.filter((item) => item.docId === "paper").map((item) => ({ page: item.page, bbox: item.bbox }));
                 patchActive({
@@ -1361,7 +1459,26 @@ export function ReviewWorkspace({
               <button type="button" className="btn btn-small" onClick={() => patchActive({ options: [...(active.options ?? []), { key: String.fromCharCode(65 + (active.options?.length ?? 0)), content: "" }] })}><Plus size={12} /> 添加选项</button>
             </div>
           </ReviewContentField>}
-          <ReviewContentField disabled={reviewBusy} label="答案" editing={editingContent === "answer"} onEdit={() => setEditingContent("answer")} onDone={() => setEditingContent(null)} preview={<MathText text={active.answer || "暂无答案，点击补充"} />}>
+          <ReviewContentField
+            disabled={reviewBusy}
+            label="答案"
+            editing={editingContent === "answer"}
+            onEdit={() => setEditingContent("answer")}
+            onDone={() => setEditingContent(null)}
+            preview={
+              active.type === "answer"
+              && active.answer.trim().length >= 60
+              && active.analysis.trim().length >= 60
+              && active.answer.replace(/\s+/g, "") === active.analysis.replace(/\s+/g, "") ? (
+                <div className="review-answer-mirror-note">
+                  <span>解答题完整过程与下方「解析」一致（共 {active.answer.trim().length} 字），已折叠避免重复排版</span>
+                  <small>点击可单独编辑简略答案或评分要点</small>
+                </div>
+              ) : (
+                <MathText text={active.answer || "暂无答案，点击补充"} />
+              )
+            }
+          >
             <textarea aria-label="答案 LaTeX" rows={3} value={active.answer} onChange={(event) => patchActive({ answer: event.target.value })} />
           </ReviewContentField>
           <ReviewContentField disabled={reviewBusy} label="解析" editing={editingContent === "analysis"} onEdit={() => setEditingContent("analysis")} onDone={() => setEditingContent(null)} preview={<AnalysisWithImages text={active.analysis || "暂无解析，点击补充"} assets={active.assets} renderAsset={(asset) => { const page = pages.find(p => p.pageNumber === asset.page); return page ? <CropPreview bbox={asset.bbox} imageUrl={page.imageUrl} /> : null; }} />}>
@@ -1475,34 +1592,38 @@ export function ReviewWorkspace({
               <button type="button" className="btn btn-primary" disabled={saving || Boolean(bulkAction) || !documentReadyForReview} title={documentReadyForReview ? "保存修改并审核入库（⌘Enter / Ctrl+Enter 确认并下一题）" : integrityMessage} onClick={() => void saveQuestion(true)}>{saving ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />} 确认入库</button>
             </div>
             <div className="review-question-switch">
-              <button type="button" disabled={saving || Boolean(bulkAction) || questions[0]?.id === active.id} onClick={() => selectQuestion(questions[questions.findIndex(q => q.id === active.id) - 1])}><ChevronLeft size={14} /> 上一题</button>
-              <span title="快捷键：← / → 切换题目，⌘Enter / Ctrl+Enter 确认入库并跳下一题">{questions.findIndex(q => q.id === active.id) + 1} / {questions.length}</span>
-              <button type="button" disabled={saving || Boolean(bulkAction) || questions.at(-1)?.id === active.id} onClick={() => selectQuestion(questions[questions.findIndex(q => q.id === active.id) + 1])}>下一题 <ChevronRight size={14} /></button>
+              <button type="button" disabled={saving || Boolean(bulkAction) || activeIndex <= 0} onClick={() => selectQuestion(questions[activeIndex - 1])}><ChevronLeft size={14} /> 上一题</button>
+              <span title="快捷键：← / → 切换题目，⌘Enter / Ctrl+Enter 确认入库并跳下一题">{activeIndex + 1} / {questions.length}</span>
+              <button type="button" disabled={saving || Boolean(bulkAction) || activeIndex >= questions.length - 1} onClick={() => selectQuestion(questions[activeIndex + 1])}>下一题 <ChevronRight size={14} /></button>
             </div>
             <p className="review-shortcut-hint">快捷键：← / → 切题 · ⌘Enter 确认并跳下一题</p>
           </footer>
         </aside>
       </div>
-      <QuestionImageStudio
-        open={imageStudioOpen}
-        onClose={() => setImageStudioOpen(false)}
-        question={active}
-        pages={pageStates}
-        onInsert={(asset) => patchActive({ assets: [...active.assets.filter((item) => item.id !== asset.id), asset] })}
-        onDelete={(assetId) => patchActive({ assets: active.assets.filter((item) => item.id !== assetId) })}
-        onAdvancedCrop={() => {
-          setImageStudioOpen(false);
-          setCorrectionsOpen(true);
-          window.requestAnimationFrame(() => document.getElementById("review-image-corrections")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
-        }}
-      />
-      <QuestionEditDialog
-        open={bigEditOpen}
-        number={active.number}
-        initial={{ stem: active.stem, answer: active.answer, analysis: active.analysis }}
-        onClose={() => setBigEditOpen(false)}
-        onConfirm={(fields) => patchActive({ stem: fields.stem, answer: fields.answer, analysis: fields.analysis })}
-      />
+      {imageStudioOpen && (
+        <QuestionImageStudio
+          open={imageStudioOpen}
+          onClose={() => setImageStudioOpen(false)}
+          question={active}
+          pages={pageStates}
+          onInsert={(asset) => patchActive({ assets: [...active.assets.filter((item) => item.id !== asset.id), asset] })}
+          onDelete={(assetId) => patchActive({ assets: active.assets.filter((item) => item.id !== assetId) })}
+          onAdvancedCrop={() => {
+            setImageStudioOpen(false);
+            setCorrectionsOpen(true);
+            window.requestAnimationFrame(() => document.getElementById("review-image-corrections")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+          }}
+        />
+      )}
+      {bigEditOpen && (
+        <QuestionEditDialog
+          open={bigEditOpen}
+          number={active.number}
+          initial={{ stem: active.stem, answer: active.answer, analysis: active.analysis }}
+          onClose={() => setBigEditOpen(false)}
+          onConfirm={(fields) => patchActive({ stem: fields.stem, answer: fields.answer, analysis: fields.analysis })}
+        />
+      )}
     </div>
   );
 }

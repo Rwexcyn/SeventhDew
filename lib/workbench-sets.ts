@@ -1,7 +1,7 @@
 import "server-only";
 import { type EducationScope } from "./education-scope";
 import { stageFromGrade } from "./education-taxonomy";
-import { getSqlite } from "../db";
+import { getSqlite, prepareCached } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 
 export type WorkbenchSetFile = {
@@ -81,7 +81,18 @@ function buildFile(document: DocumentRow): WorkbenchSetFile {
 function buildSet(set: SetRow | null, documents: DocumentRow[]): WorkbenchSetRecord {
   const files = documents.map(buildFile);
   const paperFiles = files.filter((file) => file.role === "paper");
-  const primaryFile = paperFiles.slice().sort((left, right) => right.questionCount - left.questionCount)[0] ?? files[0];
+  // 主入口原卷优先级：有待审题的原卷 > 有题的原卷 > 已就绪原卷 > 按名称自然序，
+  // 确保点击套的「审核」直接进入真正待审的试卷，而不是 0 题空任务或已全部审完的卷。
+  const primaryFile = paperFiles.slice().sort((left, right) => {
+    const leftPending = left.questionCount > left.approvedCount ? 1 : 0;
+    const rightPending = right.questionCount > right.approvedCount ? 1 : 0;
+    if (leftPending !== rightPending) return rightPending - leftPending;
+    const leftHasQ = left.questionCount > 0 ? 1 : 0;
+    const rightHasQ = right.questionCount > 0 ? 1 : 0;
+    if (leftHasQ !== rightHasQ) return rightHasQ - leftHasQ;
+    return right.questionCount - left.questionCount
+      || left.name.localeCompare(right.name, "zh-CN", { numeric: true });
+  })[0] ?? files[0];
   const primaryDocument = documents.find((document) => document.id === primaryFile.id)!;
   const pageCount = documents.reduce((sum, document) => sum + document.pageCount, 0);
   // 解析文档没有 extraction_runs 时，只要识别状态已完成就算页数完成，
@@ -135,12 +146,14 @@ function buildSet(set: SetRow | null, documents: DocumentRow[]): WorkbenchSetRec
 export async function getWorkbenchSets(ownerId: string, scope?: EducationScope): Promise<WorkbenchSetRecord[]> {
   await ensureDatabase();
   const sqlite = getSqlite();
-  const sets = sqlite.prepare(
+  const sets = prepareCached(
+    sqlite,
     `SELECT id, name, subject, grade, created_at AS createdAt, updated_at AS updatedAt
        FROM paper_sets WHERE owner_id = ?`,
   ).all(ownerId) as SetRow[];
-  const documents = sqlite.prepare(
-    `WITH owner_docs AS (
+  const documents = prepareCached(
+    sqlite,
+    `WITH owner_docs AS MATERIALIZED (
        SELECT id, paper_set_id, name, source_role, status, page_count, subject, grade, created_at, updated_at
          FROM documents
         WHERE owner_id = ? AND source_removed_at IS NULL
@@ -149,8 +162,8 @@ export async function getWorkbenchSets(ownerId: string, scope?: EducationScope):
        SELECT r.document_id AS documentId,
               COUNT(DISTINCT CASE WHEN r.status = 'complete' THEN r.page_number END) AS completedPageCount,
               COUNT(DISTINCT CASE WHEN r.status = 'failed' THEN r.page_number END) AS failedPageCount
-         FROM extraction_runs r
-         JOIN owner_docs od ON od.id = r.document_id
+         FROM owner_docs od
+         CROSS JOIN extraction_runs r ON r.document_id = od.id
         WHERE r.status IN ('complete', 'failed')
         GROUP BY r.document_id
      ),
@@ -158,8 +171,8 @@ export async function getWorkbenchSets(ownerId: string, scope?: EducationScope):
        SELECT q.document_id AS documentId,
               COUNT(*) AS questionCount,
               SUM(CASE WHEN q.status = 'approved' THEN 1 ELSE 0 END) AS approvedCount
-         FROM questions q
-         JOIN owner_docs od ON od.id = q.document_id
+         FROM owner_docs od
+         CROSS JOIN questions q ON q.document_id = od.id
         GROUP BY q.document_id
      )
      SELECT d.id, d.paper_set_id AS setId, d.name, COALESCE(d.source_role, 'paper') AS role, d.status,

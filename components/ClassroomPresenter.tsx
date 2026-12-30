@@ -147,6 +147,16 @@ export function ClassroomPresenter({
   const drawEnabled = toolMode === "draw";
   const laserEnabled = toolMode === "laser";
 
+  // 通知全局背景画布暂停渲染，避免用 subtree MutationObserver 监听整个 document.body
+  useEffect(() => {
+    document.documentElement.dataset.presenter = "open";
+    window.dispatchEvent(new CustomEvent("qimo:presenter-change", { detail: { open: true } }));
+    return () => {
+      delete document.documentElement.dataset.presenter;
+      window.dispatchEvent(new CustomEvent("qimo:presenter-change", { detail: { open: false } }));
+    };
+  }, []);
+
   // 打开课堂投屏时自动记录一次讲评履历（服务端 20 分钟内自动去重）
   useEffect(() => {
     if (recordedRef.current || !questions.length) return;

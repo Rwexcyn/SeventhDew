@@ -1,5 +1,6 @@
 "use client";
 
+import "../app/math-lab.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,

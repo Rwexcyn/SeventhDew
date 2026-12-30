@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { getSqlite } from "../db";
+import { getSqlite, prepareCached } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 import { documentScopeSql, type EducationScope } from "./education-scope";
 
@@ -169,7 +169,8 @@ export async function findDuplicateQuestions(
     : null;
 
   if (kind === "exact") {
-    const scannedRow = sqlite.prepare(
+    const scannedRow = prepareCached(
+      sqlite,
       `SELECT COUNT(*) AS n
          FROM questions q JOIN documents d ON d.id = q.document_id
         WHERE d.owner_id = ? AND q.status = 'approved'
@@ -177,28 +178,29 @@ export async function findDuplicateQuestions(
     ).get(ownerId, ...filter.params) as { n: number };
     const limitClause = explicitLimit ? "\n        LIMIT ?" : "";
     const queryParams = explicitLimit
-      ? [ownerId, ...filter.params, ownerId, ...filter.params, explicitLimit]
-      : [ownerId, ...filter.params, ownerId, ...filter.params];
-    const rows = sqlite.prepare(
-      `SELECT ${selectFields}, q.content_hash AS hash
-         FROM questions q JOIN documents d ON d.id = q.document_id
-        WHERE d.owner_id = ? AND q.status = 'approved'
-          AND COALESCE(d.source_role, 'paper') = 'paper'${filter.sql}
-          AND q.content_hash IS NOT NULL AND q.content_hash <> ''
-          AND q.content_hash IN (
-            SELECT content_hash FROM questions q2 JOIN documents d2 ON d2.id = q2.document_id
-             WHERE d2.owner_id = ? AND q2.status = 'approved'
-               AND COALESCE(d2.source_role, 'paper') = 'paper'${documentScopeSql(options.scope, "d2").sql}
-               AND q2.content_hash IS NOT NULL AND q2.content_hash <> ''
-             GROUP BY q2.content_hash HAVING COUNT(*) > 1)
-        ORDER BY q.content_hash, d.created_at DESC, q.page_number, CAST(q.number AS INTEGER)${limitClause}`,
+      ? [ownerId, ...filter.params, explicitLimit]
+      : [ownerId, ...filter.params];
+    const rows = prepareCached(
+      sqlite,
+      `WITH candidates AS (
+         SELECT ${selectFields}, q.content_hash AS hash, d.created_at AS docCreatedAt,
+                COUNT(*) OVER (PARTITION BY q.content_hash) AS hashCount
+           FROM questions q JOIN documents d ON d.id = q.document_id
+          WHERE d.owner_id = ? AND q.status = 'approved'
+            AND COALESCE(d.source_role, 'paper') = 'paper'${filter.sql}
+            AND q.content_hash IS NOT NULL AND q.content_hash <> ''
+       )
+       SELECT id, number, type, stem, answer, documentId, pageNumber, status, createdAt, documentName, hash
+         FROM candidates
+        WHERE hashCount > 1
+        ORDER BY hash, docCreatedAt DESC, pageNumber, CAST(number AS INTEGER)${limitClause}`,
     ).all(...queryParams) as Array<DuplicateQuestion & { hash: string }>;
     const buckets = new Map<string, DuplicateQuestion[]>();
     for (const row of rows) {
-      const { hash, optionsJson: _optionsJson, ...question } = row;
-      const list = buckets.get(hash) ?? [];
-      list.push(question);
-      buckets.set(hash, list);
+      const { hash, ...question } = row;
+      const list = buckets.get(hash);
+      if (list) list.push(question);
+      else buckets.set(hash, [question]);
     }
     const groups: DuplicateGroup[] = [];
     for (const [hash, list] of buckets) {
@@ -213,7 +215,8 @@ export async function findDuplicateQuestions(
   // 近似：拉取当前学段全部已入库原卷题目，在内存里按形状分组。
   const nearLimitClause = explicitLimit ? "\n      LIMIT ?" : "";
   const nearParams = explicitLimit ? [ownerId, ...filter.params, explicitLimit] : [ownerId, ...filter.params];
-  const rows = sqlite.prepare(
+  const rows = prepareCached(
+    sqlite,
     `SELECT ${selectFields}
        FROM questions q JOIN documents d ON d.id = q.document_id
       WHERE d.owner_id = ? AND q.status = 'approved'
@@ -224,9 +227,9 @@ export async function findDuplicateQuestions(
   for (const row of rows) {
     const shape = shapeOf(row.stem, row.optionsJson);
     if (shape.length < 8) continue; // 太短的题干近似无意义
-    const list = buckets.get(shape) ?? [];
-    list.push(row);
-    buckets.set(shape, list);
+    const list = buckets.get(shape);
+    if (list) list.push(row);
+    else buckets.set(shape, [row]);
   }
   const groups: DuplicateGroup[] = [];
   for (const [shape, list] of buckets) {

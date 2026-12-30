@@ -689,16 +689,20 @@ html[data-motion="off"] .sidebar .side-nav.qm-hub-drawer-nav a.qm-hub-nav-item.a
   display: flex !important;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 2px 4px 0;
+  gap: 8px;
+  min-height: 24px;
+  padding: 4px 6px 2px;
 }
 
 .shell-ui .sidebar-footnote {
-  display: block !important;
-  flex: 0 1 auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 6px !important;
+  flex: 1 1 auto !important;
   min-width: 0;
-  font-size: 10px !important;
-  line-height: 1.2 !important;
+  font-size: 10.5px !important;
+  line-height: 1 !important;
   color: var(--qm-subtle) !important;
   padding: 0 !important;
   margin: 0 !important;
@@ -706,6 +710,25 @@ html[data-motion="off"] .sidebar .side-nav.qm-hub-drawer-nav a.qm-hub-nav-item.a
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.shell-ui .sidebar-footnote > span.qm-drawer-shortcut-hint {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  height: 18px !important;
+  min-width: 0 !important;
+  padding: 0 5px !important;
+  border-radius: 5px !important;
+  background: var(--qm-surface-soft) !important;
+  border: 1px solid var(--qm-border) !important;
+  color: var(--qm-muted) !important;
+  font-size: 10px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  flex: 0 0 auto !important;
 }
 
 /* ---------- 3b. Top Hub Bar &「柒墨菜单胶囊」(Zero transform, zero backdrop-filter) ---------- */
@@ -733,7 +756,8 @@ html[data-visual-style="vivid"]:not([data-appearance="dark"]):not([data-appearan
   gap: 10px;
   min-width: 0;
   flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .qm-hub-bar-right {
@@ -785,6 +809,9 @@ html[data-visual-style="vivid"]:not([data-appearance="dark"]):not([data-appearan
   letter-spacing: 0.02em;
   color: var(--qm-ink);
   white-space: nowrap;
+  max-width: min(190px, 34vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .qm-capsule-sep {
   width: 1px;
@@ -800,10 +827,10 @@ html[data-visual-style="vivid"]:not([data-appearance="dark"]):not([data-appearan
   color: var(--qm-accent-deep);
 }
 
-/* Review Workspace (/review/[documentId]): docked cleanly into leading slot of .review-topbar */
+/* Review Workspace (/review/[documentId]): docked cleanly into leading slot of .review-topbar & ReviewPending */
 .qm-menu-capsule.is-review-floating {
   position: fixed;
-  top: 15px;
+  top: 12px;
   left: 14px;
   z-index: 45;
   height: 34px;
@@ -813,7 +840,7 @@ html[data-visual-style="vivid"]:not([data-appearance="dark"]):not([data-appearan
     height: 100dvh !important;
   }
   .review-workspace .review-topbar {
-    padding-left: 142px !important;
+    padding-left: var(--qm-review-capsule-offset, 152px) !important;
   }
 }
 @media (min-width: 901px) and (max-width: 1280px) {
@@ -823,7 +850,7 @@ html[data-visual-style="vivid"]:not([data-appearance="dark"]):not([data-appearan
 }
 @media (max-width: 900px) {
   .qm-menu-capsule.is-review-floating {
-    top: 9px;
+    top: 10px;
     left: 10px;
     height: 32px;
     padding: 0 9px 0 4px;
@@ -832,7 +859,7 @@ html[data-visual-style="vivid"]:not([data-appearance="dark"]):not([data-appearan
     height: 100dvh !important;
   }
   .review-workspace .review-topbar .review-title {
-    padding-left: 126px !important;
+    padding-left: var(--qm-review-capsule-offset, 138px) !important;
   }
   .review-workspace .editor-resizer {
     display: none !important;
@@ -842,6 +869,29 @@ html[data-visual-style="vivid"]:not([data-appearance="dark"]):not([data-appearan
     max-width: 100% !important;
     flex: 0 0 auto !important;
   }
+}
+
+/* ReviewPending & ReviewError clearance for the fixed floating capsule
+   (higher specificity than `.app-main > .page-shell` so padding-top is never overridden) */
+.app-main > .page-shell.review-pending-shell {
+  padding-top: 12px !important;
+}
+.review-pending-topbar {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: max(0px, calc(var(--qm-review-capsule-offset, 152px) - max(42px, (100vw - 1440px) / 2 + 42px)));
+  margin-bottom: 14px;
+  box-sizing: border-box;
+}
+@media (max-width: 900px) {
+  .review-pending-topbar {
+    padding-left: max(0px, calc(var(--qm-review-capsule-offset, 138px) - 18px));
+  }
+}
+.app-main > .page-shell.review-error-shell {
+  padding-top: 64px !important;
 }
 
 /* In-Page Hub Tabs */
@@ -1106,9 +1156,9 @@ html[data-appearance="dark"] .shell-ui .qm-top-scope .scope-settings {
   padding: 14px 24px 0;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .qm-hub-bar {
-    padding: 6px 12px;
+    padding: 6px 14px;
     gap: 6px 8px;
   }
   .shell-ui .qm-top-scope .scope-trigger small,
@@ -1118,9 +1168,19 @@ html[data-appearance="dark"] .shell-ui .qm-top-scope .scope-settings {
   .qm-top-action-btn {
     padding: 0 8px;
   }
+  .qm-hub-tabs {
+    min-width: 0;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .qm-hub-tabs::-webkit-scrollbar {
+    display: none;
+  }
   .qm-hub-tab {
     padding: 0 9px;
     font-size: 12px;
+    flex: 0 0 auto;
   }
 }
 
@@ -1142,6 +1202,7 @@ html[data-appearance="dark"] .shell-ui .qm-top-scope .scope-settings {
 /* ---------- 4. Workbench 2.0 (驾驶舱 + 高频教研直达) ---------- */
 .workbench.workbench-sets {
   max-width: 1380px !important;
+  margin-inline: auto !important;
   padding-top: 24px !important;
 }
 
@@ -1399,13 +1460,31 @@ html[data-visual-style="minimal"] .wb-dock-card:hover .wb-dock-icon {
   }
 }
 
-/* Workbench table container */
-.wb-library {
+/* Workbench table container: never clip dropdowns; allow horizontal scroll cleanly on narrow viewports */
+.wb-library,
+html:not([data-appearance="dark"]) .wb-library {
   background: var(--qm-surface) !important;
   border: 1px solid var(--qm-border) !important;
   border-radius: var(--qm-radius-lg) !important;
   box-shadow: var(--qm-shadow-card) !important;
+  overflow: visible !important;
 }
+.wb-table-scroll {
+  overflow-x: auto !important;
+  overflow-y: visible !important;
+  border-radius: 0 0 var(--qm-radius-lg) var(--qm-radius-lg);
+}
+/* Uniform 7-column widths across ALL 6 themes (fixes dark-mode fallback to legacy 8-col widths) */
+.wb-set-table {
+  min-width: 900px !important;
+}
+.wb-set-table th:nth-child(1) { width: auto !important; }
+.wb-set-table th:nth-child(2) { width: 104px !important; }
+.wb-set-table th:nth-child(3),
+.wb-set-table th:nth-child(4) { width: 124px !important; }
+.wb-set-table th:nth-child(5) { width: 96px !important; }
+.wb-set-table th:nth-child(6) { width: 104px !important; }
+.wb-set-table th:nth-child(7) { width: 142px !important; }
 .wb-set-table th {
   background: var(--qm-surface-soft) !important;
   border-color: var(--qm-border) !important;
@@ -1418,9 +1497,161 @@ html[data-visual-style="minimal"] .wb-dock-card:hover .wb-dock-icon {
   background: var(--qm-surface-soft) !important;
 }
 
+/* Portaled Workbench row action menu: always above table & viewport-clamped */
+.wb-more-menu.is-portal {
+  position: fixed !important;
+  right: auto !important;
+  z-index: 140 !important;
+  min-width: 192px;
+  max-width: calc(100vw - 24px);
+  background: var(--qm-surface-raised);
+  border: 1px solid var(--qm-border-strong);
+  box-shadow: 0 14px 36px rgba(15, 35, 55, 0.16);
+}
+html[data-appearance="dark"] .wb-more-menu.is-portal {
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+}
+
+/* Clickable role badge inside expanded set file list (原卷 ⇄ 解析) */
+.wb-file-role-btn {
+  cursor: pointer;
+  border: 1px solid var(--qm-border);
+  background: var(--qm-surface-soft);
+  color: var(--qm-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.wb-file-role-btn.answer {
+  background: var(--qm-accent-soft);
+  border-color: var(--qm-accent-border);
+  color: var(--qm-accent-deep);
+}
+.wb-file-role-btn:hover:not(:disabled) {
+  border-color: var(--qm-accent);
+  color: var(--qm-accent-deep);
+}
+.wb-file-role-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+/* Workbench one-click batch role audit bar (suspected mislabeled paper/answer sets) */
+.wb-role-audit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 0 20px 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--qm-accent-border);
+  background: var(--qm-accent-soft);
+  color: var(--qm-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.wb-role-audit-bar.is-paused {
+  border-color: #f0c987;
+  background: linear-gradient(90deg, #fff9ec 0%, #fffdf8 100%);
+  color: #7c4d0f;
+}
+html[data-appearance="dark"] .wb-role-audit-bar.is-paused {
+  border-color: #7c5620;
+  background: rgba(124, 86, 32, 0.22);
+  color: #ffd79a;
+}
+
+.wb-role-audit-bar.is-done {
+  border-color: rgba(21, 148, 110, 0.35);
+  background: rgba(21, 148, 110, 0.08);
+}
+.wb-role-audit-bar.is-error {
+  border-color: rgba(217, 74, 58, 0.4);
+  background: rgba(217, 74, 58, 0.08);
+}
+.wb-role-audit-copy {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.wb-role-audit-copy svg {
+  flex: 0 0 auto;
+  color: var(--qm-accent-deep);
+}
+.wb-role-audit-copy strong {
+  color: var(--qm-accent-deep);
+  font-variant-numeric: tabular-nums;
+}
+.wb-role-audit-note {
+  color: var(--qm-muted);
+  font-size: 12px;
+}
+.wb-role-audit-err {
+  color: #c73f33;
+  font-size: 12px;
+}
+.wb-role-audit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wb-role-audit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--qm-accent-border);
+  background: var(--qm-surface);
+  color: var(--qm-accent-deep);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.wb-role-audit-btn:hover:not(:disabled) {
+  border-color: var(--qm-accent);
+  background: var(--qm-surface-raised);
+}
+.wb-role-audit-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.wb-role-audit-dismiss {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--qm-border);
+  background: transparent;
+  color: var(--qm-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.wb-role-audit-dismiss:hover {
+  color: var(--qm-ink);
+  border-color: var(--qm-border-strong);
+}
+html[data-appearance="dark"] .wb-role-audit-bar.is-error,
+html[data-appearance="dark"] .wb-role-audit-err {
+  color: #f38c82;
+}
+
 /* ---------- 5. Question Bank 2.0 (+100px Space & Decluttered Cards) ---------- */
 .bank-explorer-page {
   max-width: 1420px !important;
+  margin-inline: auto !important;
   padding: 20px 26px 40px !important;
 }
 
@@ -1483,6 +1714,7 @@ html[data-visual-style="minimal"] .wb-dock-card:hover .wb-dock-icon {
 
 /* Consolidated Import/Export menu */
 .bank-io-menu > div {
+  z-index: 60 !important;
   width: 210px !important;
   border-radius: 12px !important;
   border: 1px solid var(--qm-border) !important;
@@ -1656,8 +1888,117 @@ html[data-visual-style="vivid"] :is(.boost-panel, .boost-card, .model-profile-ca
 /* Review Workspace & Paper Builder topbars stay clean and cohesive */
 .review-topbar,
 .paper-topbar {
+  position: relative;
+  z-index: 35;
+  height: auto !important;
+  min-height: 58px !important;
+  flex: 0 0 auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: wrap !important;
+  gap: 8px 12px !important;
+  padding: 8px 16px !important;
+  box-sizing: border-box !important;
   background: var(--qm-surface) !important;
   border-bottom: 1px solid var(--qm-border) !important;
+}
+.review-workspace .review-topbar .review-title {
+  flex: 1 1 220px !important;
+  min-width: 0 !important;
+}
+.review-workspace .review-topbar .header-actions {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+.review-more-menu > div {
+  z-index: 50 !important;
+  right: 0 !important;
+  left: auto !important;
+  max-width: calc(100vw - 24px) !important;
+  background: var(--qm-surface-raised) !important;
+  border-color: var(--qm-border-strong) !important;
+  color: var(--qm-ink) !important;
+}
+.review-more-menu > div > button {
+  color: var(--qm-ink) !important;
+}
+.review-more-menu > div > button:hover {
+  background: var(--qm-surface-soft) !important;
+}
+.review-more-menu > div small {
+  color: var(--qm-muted) !important;
+}
+.asset-menu > div {
+  z-index: 120 !important;
+}
+.bank-explorer-page .bank-more-filters > div {
+  z-index: 55 !important;
+}
+html[data-appearance="dark"] .asset-menu > div,
+html[data-appearance="dark"] .bank-explorer-page .bank-more-filters > div {
+  background: #17202c !important;
+  border-color: #29384a !important;
+  color: #dbe8f5 !important;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48) !important;
+}
+html[data-appearance="dark"] .asset-menu > div a,
+html[data-appearance="dark"] .asset-menu > div button,
+html[data-appearance="dark"] .asset-menu > div label {
+  color: #dbe8f5 !important;
+}
+html[data-appearance="dark"] .asset-menu > div a:hover,
+html[data-appearance="dark"] .asset-menu > div button:hover {
+  background: #21344a !important;
+  color: #9ad0ff !important;
+}
+html[data-appearance="dark"] .asset-menu > div .danger {
+  color: #f38c82 !important;
+}
+html[data-appearance="dark"] .asset-menu > div select,
+html[data-appearance="dark"] .bank-explorer-page .bank-more-filters > div select {
+  background: #0f1722 !important;
+  border-color: #2c3e52 !important;
+  color: #dbe8f5 !important;
+}
+.paper-topbar > div:first-child {
+  flex: 1 1 200px !important;
+  min-width: 0 !important;
+}
+.paper-topbar .header-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+}
+.paper-topbar .header-actions .btn {
+  height: 32px !important;
+  padding: 0 10px !important;
+  font-size: 12.5px !important;
+}
+.paper-empty-state > div.paper-empty-actions {
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-wrap: wrap !important;
+  gap: 10px !important;
+}
+.paper-empty-state > div.paper-empty-actions .btn {
+  white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
 }
 .question-rail,
 .editor-panel {
@@ -1667,6 +2008,107 @@ html[data-visual-style="vivid"] :is(.boost-panel, .boost-card, .model-profile-ca
 .source-toolbar {
   background: var(--qm-surface-soft) !important;
   border-bottom-color: var(--qm-border) !important;
+}
+
+/* Review Workspace 6-theme harmonization & editorial math typography (overrides legacy theme-blue.css) */
+.review-workspace {
+  background: var(--qm-bg) !important;
+  color: var(--qm-ink) !important;
+}
+.review-workspace .question-rail {
+  padding: 14px 8px !important;
+  background: var(--qm-surface) !important;
+  border-right-color: var(--qm-border) !important;
+}
+.review-workspace .question-rail > button.active {
+  background: var(--qm-accent-soft) !important;
+  border-color: var(--qm-accent-border) !important;
+  color: var(--qm-accent-deep) !important;
+  box-shadow: none !important;
+}
+.review-workspace .source-toolbar {
+  min-height: 42px !important;
+  height: auto !important;
+  flex-basis: auto !important;
+  padding: 5px 12px !important;
+  background: var(--qm-surface-soft) !important;
+  border-bottom-color: var(--qm-border) !important;
+}
+.review-workspace .page-stage {
+  background: var(--qm-bg) !important;
+}
+.review-workspace .page-switch {
+  height: 40px !important;
+  flex-basis: 40px !important;
+  background: var(--qm-surface-soft) !important;
+  border-top-color: var(--qm-border) !important;
+  color: var(--qm-muted) !important;
+}
+.review-workspace .review-extraction h3 {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  margin: 0 0 10px !important;
+  color: var(--qm-accent-deep) !important;
+  font-size: 13.5px !important;
+  font-weight: 680 !important;
+}
+.review-workspace .review-content-preview {
+  position: relative !important;
+  min-height: 38px !important;
+  max-height: none !important;
+  border: 1px solid var(--qm-border) !important;
+  border-radius: 10px !important;
+  background: var(--qm-surface-soft) !important;
+  overflow: visible !important;
+  cursor: text !important;
+}
+.review-workspace .review-content-preview:hover {
+  border-color: var(--qm-border-strong) !important;
+  background: var(--qm-surface-raised) !important;
+}
+.review-workspace .review-formatted-content {
+  padding: 11px 14px !important;
+  font-size: inherit !important;
+  line-height: 1.82 !important;
+  letter-spacing: 0.01em !important;
+  color: var(--qm-ink) !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+}
+.review-workspace .review-content-editor textarea {
+  display: block !important;
+  width: 100% !important;
+  min-height: 64px !important;
+  resize: vertical !important;
+  padding: 10px 12px !important;
+  border: 1px solid var(--qm-accent-border) !important;
+  border-radius: 8px !important;
+  background: var(--qm-surface) !important;
+  color: var(--qm-ink) !important;
+  font: 12.5px/1.65 ui-monospace, SFMono-Regular, Consolas, "Microsoft YaHei", monospace !important;
+}
+.review-workspace .review-editor-section > summary {
+  min-height: 40px !important;
+  color: var(--qm-muted) !important;
+}
+.review-workspace .review-editor-tools {
+  flex: 0 0 auto !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 10px 18px 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--qm-border) !important;
+  background: var(--qm-surface) !important;
+}
+.review-workspace .review-tags-heading {
+  color: var(--qm-muted) !important;
+}
+.review-workspace .review-editor-footer {
+  flex-shrink: 0 !important;
+  padding: 12px 18px 10px !important;
+  border-top: 1px solid var(--qm-border) !important;
+  background: var(--qm-surface) !important;
 }
 
 /* Ensure dark-mode consistency on newly added controls */

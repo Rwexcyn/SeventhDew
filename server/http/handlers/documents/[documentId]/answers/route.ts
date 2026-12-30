@@ -1,5 +1,7 @@
 import { snapshotTeachingSkill } from "../../../../../../lib/teaching-skills";
 import { staleAiReviewSql } from "../../../../../../lib/question-ai-review";
+import { pruneResolvedExtractionIssues } from "../../../../../../lib/question-extraction";
+import type { ExtractionIssue } from "../../../../../../lib/types";
 import { getSqlite, sqliteTransaction } from "../../../../../../db";
 import { ensureDatabase } from "../../../../../../db/bootstrap";
 import { now, requestOwner } from "../../../../../../lib/server";
@@ -43,8 +45,8 @@ export async function POST(request: Request, context: { params: Promise<{ docume
   const document = sqlite.prepare("SELECT id, subject, grade FROM documents WHERE id = ? AND owner_id = ? AND source_removed_at IS NULL").get(documentId, ownerId) as { id: string; subject: string | null; grade: string | null } | undefined;
   if (!document) return Response.json({ error: "试卷不存在" }, { status: 404 });
   const questions = sqlite.prepare(
-    "SELECT id, number, stem, answer FROM questions WHERE document_id = ? AND status = 'approved' ORDER BY CAST(number AS INTEGER)",
-  ).all(documentId) as Array<{ id: string; number: string; stem: string; answer: string }>;
+    "SELECT id, number, stem, answer, COALESCE(analysis, '') AS analysis, extraction_issues_json AS extractionIssuesJson FROM questions WHERE document_id = ? AND status = 'approved' ORDER BY CAST(number AS INTEGER)",
+  ).all(documentId) as Array<{ id: string; number: string; stem: string; answer: string; analysis: string; extractionIssuesJson: string | null }>;
   if (!questions.length) return Response.json({ error: "请先审核并入库题目，再补录答案" }, { status: 409 });
   const questionByNumber = new Map(questions.map((question) => [question.number, question]));
   const importId = payload.importId?.trim() || crypto.randomUUID();
@@ -90,10 +92,18 @@ export async function POST(request: Request, context: { params: Promise<{ docume
     });
     sqliteTransaction((transaction) => {
       for (const match of matches) {
+        const target = questionByNumber.get(match.number);
+        let parsedIssues: ExtractionIssue[] = [];
+        try { parsedIssues = JSON.parse(target?.extractionIssuesJson || "[]") as ExtractionIssue[]; } catch { parsedIssues = []; }
+        const nextIssuesJson = JSON.stringify(pruneResolvedExtractionIssues(parsedIssues, {
+          answer: match.answer || target?.answer || "",
+          analysis: match.analysis || target?.analysis || "",
+        }));
         transaction.prepare(
           `UPDATE questions SET answer = CASE WHEN ? <> '' THEN ? ELSE answer END,
-             analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END, updated_at = ?, ${staleAiReviewSql()} WHERE id = ?`,
-        ).run(match.answer, match.answer, match.analysis, match.analysis, timestamp, match.id);
+             analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END,
+             extraction_issues_json = ?, updated_at = ?, ${staleAiReviewSql()} WHERE id = ?`,
+        ).run(match.answer, match.answer, match.analysis, match.analysis, nextIssuesJson, timestamp, match.id);
       }
       const previous = transaction.prepare("SELECT result_json AS resultJson FROM answer_imports WHERE id = ?").get(importId) as { resultJson: string | null };
       let accumulated: Array<{ number: string }> = [];

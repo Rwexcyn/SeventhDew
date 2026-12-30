@@ -3,6 +3,8 @@ import { ensureDatabase } from "../db/bootstrap";
 import { callTextModel } from "./text-model";
 import { now } from "./server";
 import { staleAiReviewSql } from "./question-ai-review";
+import { pruneResolvedExtractionIssues } from "./question-extraction";
+import type { ExtractionIssue } from "./types";
 
 /**
  * 按题型规整答案 + 判定能否自动入库。
@@ -136,7 +138,8 @@ export async function normalizeSetAnswers(ownerId: string, setId: string, profil
             COALESCE(q.analysis,'') AS analysis,
             COALESCE(q.reference_analysis,'') AS referenceAnalysis,
             COALESCE(q.reference_answer,'') AS referenceAnswer,
-            COALESCE(q.answer,'') AS answer
+            COALESCE(q.answer,'') AS answer,
+            q.extraction_issues_json AS extractionIssuesJson
        FROM questions q
        JOIN documents d ON d.id = q.document_id
       WHERE d.paper_set_id = ? AND d.owner_id = ? AND d.source_removed_at IS NULL
@@ -145,7 +148,9 @@ export async function normalizeSetAnswers(ownerId: string, setId: string, profil
   ).all(setId, ownerId) as Array<{
     id: string; number: string; type: string; stem: string; optionsJson: string | null;
     analysis: string; referenceAnalysis: string; referenceAnswer: string; answer: string;
+    extractionIssuesJson: string | null;
   }>;
+  const rowById = new Map(rows.map((row) => [row.id, row]));
 
   const outcomes = await runWithConcurrency(rows, 4, async (row): Promise<NormalizeOutcome> => {
     // 优先用解析原文；没有就用当前 analysis
@@ -220,19 +225,27 @@ export async function normalizeSetAnswers(ownerId: string, setId: string, profil
     }
   });
 
-  // 写回：答案统一替换；高把握的一步到位直接入库，其余留给人工
+  // 写回：答案统一替换并清除已解决的「原卷无答案/解析」陈旧警告；高把握的一步到位直接入库，其余留给人工
   const timestamp = now();
   sqliteTransaction((transaction) => {
     for (const outcome of outcomes) {
       if (!outcome.answer) continue;
+      const row = rowById.get(outcome.questionId);
+      let existingIssues: ExtractionIssue[] = [];
+      try { existingIssues = JSON.parse(row?.extractionIssuesJson || "[]") as ExtractionIssue[]; } catch { existingIssues = []; }
+      const nextIssues = pruneResolvedExtractionIssues(existingIssues, {
+        answer: outcome.answer,
+        analysis: row?.analysis || row?.referenceAnalysis || "",
+      });
+      const canAutoApprove = outcome.confident && nextIssues.length === 0;
       transaction.prepare(
-        // 高把握直接入库；原本已是 approved 的题目更新更完整答案/配图后保留 approved，避免重跑对齐把已审题目降级。
-        `UPDATE questions SET answer = ?, ${staleAiReviewSql()},
+        // 高把握且无实质异常直接入库；原本已是 approved 的题目更新更完整答案/配图后保留 approved，避免重跑对齐把已审题目降级。
+        `UPDATE questions SET answer = ?, extraction_issues_json = ?, ${staleAiReviewSql()},
            needs_human_review = CASE WHEN status = 'approved' THEN 0 ELSE ? END,
            status = CASE WHEN status = 'approved' OR ? = 1 THEN 'approved' ELSE 'needs_attention' END,
            updated_at = ?
          WHERE id = ?`,
-      ).run(outcome.answer, outcome.confident ? 0 : 1, outcome.confident ? 1 : 0, timestamp, outcome.questionId);
+      ).run(outcome.answer, JSON.stringify(nextIssues), canAutoApprove ? 0 : 1, canAutoApprove ? 1 : 0, timestamp, outcome.questionId);
     }
   });
   return outcomes;

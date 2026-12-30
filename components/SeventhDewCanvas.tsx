@@ -136,6 +136,7 @@ type AmbientGlyph = {
   x: number;
   y: number;
   size: number;
+  font: string;
   vx: number;
   vy: number;
   angle: number;
@@ -243,7 +244,16 @@ function drawFourPointStar(
   ctx.restore();
 }
 
-function projectPoint(v: Vec3, rx: number, ry: number, rz: number, cx: number, cy: number, scale: number): [number, number] {
+function projectPointInto(
+  v: Vec3,
+  rx: number,
+  ry: number,
+  rz: number,
+  cx: number,
+  cy: number,
+  scale: number,
+  out: [number, number],
+) {
   const [x0, y0, z0] = v;
   const cy1 = Math.cos(ry), sy1 = Math.sin(ry);
   const x1 = x0 * cy1 + z0 * sy1;
@@ -255,7 +265,8 @@ function projectPoint(v: Vec3, rx: number, ry: number, rz: number, cx: number, c
   const x3 = x1 * cz1 - y2 * sz1;
   const y3 = x1 * sz1 + y2 * cz1;
   const persp = 3.2 / (3.2 - z2 * 0.55);
-  return [cx + x3 * scale * persp, cy + y3 * scale * persp];
+  out[0] = cx + x3 * scale * persp;
+  out[1] = cy + y3 * scale * persp;
 }
 
 function popTargetBadge(el: Element | null) {
@@ -306,16 +317,22 @@ export function SeventhDewCanvas({
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     let rafId = 0;
     let lastTime = 0;
+    let resizeTimer = 0;
     let paused = document.hidden;
-    let presenterOpen = Boolean(document.querySelector(".presenter-overlay"));
+    let presenterOpen =
+      document.documentElement.dataset.presenter === "open" ||
+      Boolean(document.querySelector(".presenter-overlay"));
     let nextStarAt = performance.now() + 5500 + Math.random() * 5500;
     let shootingStar: ShootingStar | null = null;
     const pointer = { x: -9999, y: -9999, active: false };
     let cachedSpriteTheme = "";
     let orbSprites: HTMLCanvasElement[] = [];
+    // Pre-allocated projected vertex buffer (max 6 verts for octahedron) to avoid per-frame allocations
+    const projectedVerts: Array<[number, number]> = Array.from({ length: 6 }, () => [0, 0]);
+    const AMBIENT_FRAME_INTERVAL_MS = 32; // ~30fps: indistinguishable for slow background drift, 50-75% less GPU/CPU on 60-120Hz displays
 
     const ensureOrbSprites = (themeKey: string, pal: typeof PALETTES.light) => {
       if (cachedSpriteTheme === themeKey && orbSprites.length === pal.orbs.length) return orbSprites;
@@ -361,10 +378,17 @@ export function SeventhDewCanvas({
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    const onResize = () => {
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = 0;
+        resize();
+      }, 100);
     };
     resize();
 
@@ -386,18 +410,22 @@ export function SeventhDewCanvas({
       };
     });
 
-    const glyphs: AmbientGlyph[] = Array.from({ length: 10 }, () => ({
-      char: MATH_GLYPHS[Math.floor(Math.random() * MATH_GLYPHS.length)],
-      x: Math.random() * width,
-      y: Math.random() * height,
-      size: 14 + Math.random() * 14,
-      vx: (Math.random() - 0.5) * 0.11,
-      vy: -(0.09 + Math.random() * 0.15),
-      angle: (Math.random() - 0.5) * 0.65,
-      spin: (Math.random() - 0.5) * 0.0038,
-      alphaT: Math.random(),
-      phase: Math.random() * Math.PI * 2,
-    }));
+    const glyphs: AmbientGlyph[] = Array.from({ length: 10 }, () => {
+      const size = 14 + Math.random() * 14;
+      return {
+        char: MATH_GLYPHS[Math.floor(Math.random() * MATH_GLYPHS.length)],
+        x: Math.random() * width,
+        y: Math.random() * height,
+        size,
+        font: `600 ${size.toFixed(1)}px "Cambria Math", "Times New Roman", serif`,
+        vx: (Math.random() - 0.5) * 0.11,
+        vy: -(0.09 + Math.random() * 0.15),
+        angle: (Math.random() - 0.5) * 0.65,
+        spin: (Math.random() - 0.5) * 0.0038,
+        alphaT: Math.random(),
+        phase: Math.random() * Math.PI * 2,
+      };
+    });
 
     const polyhedra: Polyhedron[] = [
       { kind: "octa", fx: 0.9, fy: 0.16, size: 42, rx: 0.4, ry: 0.2, rz: 0.1, sx: 0.0032, sy: 0.0052, sz: 0.0014, bobPhase: 0.3 },
@@ -412,7 +440,11 @@ export function SeventhDewCanvas({
         rafId = 0;
         return;
       }
-      const dt = lastTime ? Math.min(48, now - lastTime) : 16.7;
+      if (lastTime && now - lastTime < AMBIENT_FRAME_INTERVAL_MS) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const dt = lastTime ? Math.min(64, now - lastTime) : 33.3;
       const dtFactor = dt / 16.67;
       lastTime = now;
 
@@ -433,11 +465,13 @@ export function SeventhDewCanvas({
         const cy = poly.fy * height + Math.sin(tSec * 0.65 + poly.bobPhase) * 9;
         const verts = poly.kind === "octa" ? OCTAHEDRON_VERTS : TETRAHEDRON_VERTS;
         const edges = poly.kind === "octa" ? OCTAHEDRON_EDGES : TETRAHEDRON_EDGES;
-        const pts = verts.map((v) => projectPoint(v, poly.rx, poly.ry, poly.rz, cx, cy, poly.size));
+        for (let i = 0; i < verts.length; i++) {
+          projectPointInto(verts[i], poly.rx, poly.ry, poly.rz, cx, cy, poly.size, projectedVerts[i]);
+        }
         ctx.beginPath();
         for (const [a, b] of edges) {
-          ctx.moveTo(pts[a][0], pts[a][1]);
-          ctx.lineTo(pts[b][0], pts[b][1]);
+          ctx.moveTo(projectedVerts[a][0], projectedVerts[a][1]);
+          ctx.lineTo(projectedVerts[b][0], projectedVerts[b][1]);
         }
         ctx.stroke();
       }
@@ -564,7 +598,7 @@ export function SeventhDewCanvas({
         ctx.save();
         ctx.translate(g.x, g.y);
         ctx.rotate(g.angle);
-        ctx.font = `600 ${g.size.toFixed(1)}px "Cambria Math", "Times New Roman", serif`;
+        ctx.font = g.font;
         ctx.fillStyle = rgba(pal.symbol, a);
         ctx.fillText(g.char, 0, 0);
         ctx.restore();
@@ -591,8 +625,7 @@ export function SeventhDewCanvas({
       paused = document.hidden;
       ensureRunning();
     };
-    const bodyObserver = new MutationObserver(() => {
-      const nextOpen = Boolean(document.querySelector(".presenter-overlay"));
+    const syncPresenter = (nextOpen: boolean) => {
       if (nextOpen !== presenterOpen) {
         presenterOpen = nextOpen;
         if (presenterOpen) {
@@ -601,22 +634,32 @@ export function SeventhDewCanvas({
           ensureRunning();
         }
       }
+    };
+    const onPresenterEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ open?: boolean }>).detail;
+      syncPresenter(Boolean(detail?.open));
+    };
+    const rootObserver = new MutationObserver(() => {
+      syncPresenter(document.documentElement.dataset.presenter === "open");
     });
-    bodyObserver.observe(document.body, { childList: true, subtree: true });
+    rootObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-presenter"] });
 
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerleave", onPointerLeave, { passive: true });
+    window.addEventListener("qimo:presenter-change", onPresenterEvent);
     document.addEventListener("visibilitychange", onVisibility);
 
     ensureRunning();
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      bodyObserver.disconnect();
-      window.removeEventListener("resize", resize);
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      rootObserver.disconnect();
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerleave", onPointerLeave);
+      window.removeEventListener("qimo:presenter-change", onPresenterEvent);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [mounted, motionMode, visualStyle]);
@@ -635,6 +678,7 @@ export function SeventhDewCanvas({
     let rafId = 0;
     let lastTime = 0;
     let lastTrailAt = 0;
+    let fxResizeTimer = 0;
 
     const ripples: Ripple[] = [];
     const droplets: Droplet[] = [];
@@ -651,6 +695,13 @@ export function SeventhDewCanvas({
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    const onFxResize = () => {
+      if (fxResizeTimer) window.clearTimeout(fxResizeTimer);
+      fxResizeTimer = window.setTimeout(() => {
+        fxResizeTimer = 0;
+        resize();
+      }, 100);
     };
     resize();
 
@@ -730,7 +781,6 @@ export function SeventhDewCanvas({
     };
 
     const tick = (now: number) => {
-      if (window.innerWidth !== width || window.innerHeight !== height) resize();
       const dt = lastTime ? Math.min(48, now - lastTime) : 16.7;
       const dtFactor = dt / 16.67;
       lastTime = now;
@@ -993,13 +1043,13 @@ export function SeventhDewCanvas({
 
     const onPointerDown = (e: PointerEvent) => {
       if (motionRef.current !== "full" || visualStyleRef.current !== "vivid") return;
-      if (document.querySelector(".presenter-overlay")) return;
+      if (document.documentElement.dataset.presenter === "open") return;
       spawnRipple(e.clientX, e.clientY, 1, false);
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (motionRef.current !== "full" || visualStyleRef.current !== "vivid") return;
-      if (document.querySelector(".presenter-overlay")) return;
+      if (document.documentElement.dataset.presenter === "open") return;
       const now = performance.now();
       if (now - lastTrailAt < 45) return;
       lastTrailAt = now;
@@ -1080,7 +1130,7 @@ export function SeventhDewCanvas({
       window.requestAnimationFrame(step);
     };
 
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", onFxResize, { passive: true });
     window.addEventListener("pointerdown", onPointerDown, { passive: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("seventhdew:easter", onEaster);
@@ -1089,7 +1139,8 @@ export function SeventhDewCanvas({
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener("resize", resize);
+      if (fxResizeTimer) window.clearTimeout(fxResizeTimer);
+      window.removeEventListener("resize", onFxResize);
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("seventhdew:easter", onEaster);

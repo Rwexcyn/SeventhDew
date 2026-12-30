@@ -1,5 +1,5 @@
 import "server-only";
-import { getSqlite } from "../db";
+import { getSqlite, prepareCached } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 import { documentScopeSql, type EducationScope } from "./education-scope";
 import {
@@ -46,7 +46,8 @@ export async function getKnowledgeMapData(
   const filter = documentScopeSql(scope);
   const thirtyDaysAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
 
-  const aggRows = sqlite.prepare(
+  const aggRows = prepareCached(
+    sqlite,
     `SELECT t.name AS name,
             COUNT(DISTINCT q.id) AS totalCount,
             SUM(CASE WHEN COALESCE(q.marked_wrong, 0) = 1 THEN 1 ELSE 0 END) AS wrongCount,
@@ -63,7 +64,8 @@ export async function getKnowledgeMapData(
   ).all(thirtyDaysAgo, ownerId, ...filter.params) as RawTagAggRow[];
 
   // Fetch up to 4 representative preview questions per tag using a window function
-  const sampleRows = sqlite.prepare(
+  const sampleRows = prepareCached(
+    sqlite,
     `WITH ranked AS (
        SELECT t.name AS tagName, q.id, q.number, q.type, q.stem, q.difficulty,
               COALESCE(q.marked_wrong, 0) AS markedWrong, d.name AS documentName,
@@ -84,8 +86,8 @@ export async function getKnowledgeMapData(
 
   const samplesByTag = new Map<string, StarSampleQuestion[]>();
   for (const row of sampleRows) {
-    const list = samplesByTag.get(row.tagName) ?? [];
-    list.push({
+    const list = samplesByTag.get(row.tagName);
+    const sample: StarSampleQuestion = {
       id: row.id,
       number: row.number,
       type: row.type,
@@ -93,12 +95,14 @@ export async function getKnowledgeMapData(
       difficulty: (row.difficulty as QuestionDifficulty | null) ?? null,
       markedWrong: Boolean(row.markedWrong),
       documentName: row.documentName,
-    });
-    samplesByTag.set(row.tagName, list);
+    };
+    if (list) list.push(sample);
+    else samplesByTag.set(row.tagName, [sample]);
   }
 
   // Co-occurrence links between tags appearing on the same question
-  const coRows = sqlite.prepare(
+  const coRows = prepareCached(
+    sqlite,
     `SELECT t1.name AS a, t2.name AS b, COUNT(*) AS count
        FROM question_tags qt1
        JOIN question_tags qt2 ON qt1.question_id = qt2.question_id AND qt1.tag_id < qt2.tag_id

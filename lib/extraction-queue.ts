@@ -4,7 +4,7 @@ import { getExtractionSpeed } from "./extraction-speed";
 import { automaticAiReviewEnabled } from "./ai-review-settings";
 
 import type Database from "better-sqlite3";
-import { getSqlite, sqliteTransaction } from "../db";
+import { getSqlite, prepareCached, sqliteTransaction } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 import { resolveModelProfile } from "./model-profiles";
 import { now } from "./server";
@@ -152,7 +152,8 @@ export async function enqueueDocumentExtraction(input: {
 }
 
 export function getDocumentJob(ownerId: string, documentId: string) {
-  return getSqlite().prepare(
+  return prepareCached(
+    getSqlite(),
     `SELECT document_id AS documentId, status, attempt, next_attempt_at AS nextAttemptAt,
        last_error AS lastError, queued_at AS queuedAt, started_at AS startedAt,
        finished_at AS finishedAt, updated_at AS updatedAt, question_total AS questionTotal,
@@ -193,7 +194,8 @@ export async function listDocumentJobs(ownerId: string) {
 }
 
 function getQueueSettingsRow(sqlite: Database.Database, ownerId: string) {
-  return sqlite.prepare(
+  return prepareCached(
+    sqlite,
     `SELECT extraction_concurrency AS concurrency, extraction_paused AS paused,
        extraction_pause_reason AS pauseReason, extraction_paused_at AS pausedAt,
        extraction_failure_streak AS failureStreak
@@ -282,7 +284,8 @@ export async function getExtractionQueueSettings(ownerId: string, scope?: Educat
   const sqlite = getSqlite();
   const settings = getQueueSettingsRow(sqlite, ownerId);
   const filter = documentScopeSql(scope);
-  const counts = sqlite.prepare(
+  const counts = prepareCached(
+    sqlite,
     `SELECT
        SUM(CASE WHEN status = 'processing' AND lease_expires_at >= ? THEN 1 ELSE 0 END) AS activeCount,
        SUM(CASE WHEN status IN ('queued', 'retry_wait') THEN 1 ELSE 0 END) AS queuedCount,

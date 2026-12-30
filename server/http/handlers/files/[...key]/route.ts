@@ -1,10 +1,11 @@
-import { and, eq } from "drizzle-orm";
-import { getDb, getSqlite } from "../../../../../db";
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
+import { getSqlite, prepareCached } from "../../../../../db";
 import { ensureDatabase } from "../../../../../db/bootstrap";
-import { documents } from "../../../../../db/schema";
-import { contentTypeForKey, getFile, statFile } from "../../../../../lib/file-storage";
+import { contentTypeForKey, getFile, resolveStorageKey, statFile } from "../../../../../lib/file-storage";
 import { requestOwner } from "../../../../../lib/server";
 
+const STREAM_THRESHOLD_BYTES = 256 * 1024;
 
 export async function GET(request: Request, context: { params: Promise<{ key: string[] }> }) {
   const { key } = await context.params;
@@ -12,26 +13,31 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
   await ensureDatabase();
   const ownerId = requestOwner(request);
   const storageKey = key.join("/");
+  const sqlite = getSqlite();
   let authorized = false;
   if (key[0] === "documents" && key[1]) {
-    authorized = Boolean(await getDb().query.documents.findFirst({
-      where: and(eq(documents.id, key[1]), eq(documents.ownerId, ownerId)),
-      columns: { id: true },
-    }));
+    authorized = Boolean(
+      prepareCached(sqlite, "SELECT 1 FROM documents WHERE id = ? AND owner_id = ? LIMIT 1").get(key[1], ownerId),
+    );
   } else if (key[0] === "imports" && key[1] && key[2]) {
-    authorized = Boolean(getSqlite().prepare(
-      `SELECT 1 FROM question_assets qa
-        JOIN questions q ON q.id = qa.question_id
-        JOIN documents d ON d.id = q.document_id
-       WHERE qa.crop_key = ? AND d.owner_id = ? LIMIT 1`,
-    ).get(storageKey, ownerId));
-  }
-  if (key[0] === "teaching-skills") {
-    authorized = Boolean(getSqlite().prepare("SELECT 1 FROM teaching_skills WHERE sample_key = ? AND owner_id = ?").get(storageKey, ownerId));
+    authorized = Boolean(
+      prepareCached(
+        sqlite,
+        `SELECT 1 FROM question_assets qa
+          JOIN questions q ON q.id = qa.question_id
+          JOIN documents d ON d.id = q.document_id
+         WHERE qa.crop_key = ? AND d.owner_id = ? LIMIT 1`,
+      ).get(storageKey, ownerId),
+    );
+  } else if (key[0] === "teaching-skills") {
+    authorized = Boolean(
+      prepareCached(sqlite, "SELECT 1 FROM teaching_skills WHERE sample_key = ? AND owner_id = ? LIMIT 1").get(storageKey, ownerId),
+    );
   }
   if (!authorized) return new Response("Not found", { status: 404 });
   try {
     const stats = await statFile(storageKey);
+    if (!stats.isFile()) return new Response("Not found", { status: 404 });
     const etag = `"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`;
     const lastModified = stats.mtime.toUTCString();
     const isImmutable =
@@ -51,17 +57,20 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
         },
       });
     }
+    const headers = {
+      "content-type": contentTypeForKey(storageKey),
+      "content-length": String(stats.size),
+      etag,
+      "last-modified": lastModified,
+      "cache-control": cacheControl,
+      "x-content-type-options": "nosniff",
+    };
+    if (stats.size >= STREAM_THRESHOLD_BYTES) {
+      const stream = Readable.toWeb(createReadStream(resolveStorageKey(storageKey))) as ReadableStream<Uint8Array>;
+      return new Response(stream, { headers });
+    }
     const bytes = await getFile(storageKey);
-    return new Response(bytes, {
-      headers: {
-        "content-type": contentTypeForKey(storageKey),
-        "content-length": String(bytes.byteLength),
-        etag,
-        "last-modified": lastModified,
-        "cache-control": cacheControl,
-        "x-content-type-options": "nosniff",
-      },
-    });
+    return new Response(bytes, { headers });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return new Response("Not found", { status: 404 });

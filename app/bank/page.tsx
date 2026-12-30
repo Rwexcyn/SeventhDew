@@ -8,11 +8,17 @@ export default async function BankPage({ searchParams }: { searchParams: Promise
   const query = await searchParams;
   const requestHeaders = await headers();
   const ownerId = requestHeaders.get("oai-authenticated-user-id") ?? "local-demo";
-  const data = await getBankData(ownerId);
-  return <QuestionBank key={`${query.documentId ?? "all"}::${query.tag ?? "all"}`}
+  const requestedDocumentId = query.documentId?.trim().slice(0, 200) || undefined;
+  const requestedTag = query.tag?.trim().slice(0, 500) || undefined;
+  const data = await getBankData(ownerId, {
+    pageSize: 50,
+    documentId: requestedDocumentId,
+    tag: requestedTag,
+  });
+  return <QuestionBank key={`${requestedDocumentId ?? "all"}::${requestedTag ?? "all"}`}
     ownerId={ownerId}
-    requestedDocumentId={query.documentId}
-    requestedTag={query.tag}
+    requestedDocumentId={requestedDocumentId}
+    requestedTag={requestedTag}
     initialQuestions={data.questions}
     initialPagination={data.pagination}
     stats={data.stats}

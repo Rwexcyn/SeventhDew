@@ -470,42 +470,12 @@ html[data-appearance="paper"] .math-lab-root:not(.theme-dark):not(.theme-light) 
   color: #3d3121;
 }
 
-/* Split-panel layout inside ClassroomPresenter */
-.presenter-stage-wrap.with-math-lab {
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(420px, 0.92fr);
-}
-.presenter-question-pane {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  flex: 1 1 auto;
-}
-.presenter-math-lab-pane {
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-  animation: presenterLabIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@keyframes presenterLabIn {
-  from { opacity: 0; transform: translateX(22px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
 @media (max-width: 980px) {
   .math-lab-body {
     grid-template-columns: 1fr;
   }
   .math-lab-stage {
     min-height: 360px;
-  }
-  .presenter-stage-wrap.with-math-lab {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 1fr;
   }
 }
 

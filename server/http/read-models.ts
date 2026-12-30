@@ -16,6 +16,9 @@ const querySchema = z.object({
   ids: z.array(z.string().min(1).max(100)).max(2000).optional(),
   subject: z.string().max(60).optional(),
   stage: z.enum(["primary", "middle", "high", "university"]).optional(),
+  pageSize: z.number().int().min(1).max(100).optional(),
+  documentId: z.string().min(1).max(200).optional(),
+  tag: z.string().min(1).max(500).optional(),
 }).strict();
 
 export async function readModel(request: Request) {
@@ -30,7 +33,11 @@ export async function readModel(request: Request) {
   switch (query.resource) {
     case "document-page": data = await questions.getDocumentPage(ownerId, { scope }); break;
     case "documents": data = (await questions.getDocumentPage(ownerId, { scope })).documents; break;
-    case "bank": data = await questions.getBankData(ownerId, scope); break;
+    case "bank": data = await questions.getBankData(ownerId, scope, {
+      pageSize: query.pageSize,
+      documentId: query.documentId,
+      tag: query.tag,
+    }); break;
     case "review": data = await questions.getReviewData(query.id!, ownerId); break;
     case "approved-questions": data = await questions.getApprovedQuestions(ownerId, query.ids, scope); break;
     case "paper": data = await questions.getPaperData(query.id!, ownerId); break;

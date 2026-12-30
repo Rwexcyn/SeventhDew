@@ -1,5 +1,5 @@
 import "server-only";
-import { getSqlite } from "../db";
+import { getSqlite, prepareCached } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 import {
   defaultEducationScope,
@@ -19,7 +19,8 @@ import {
 export function resolveInitialEducationScope(ownerId: string, cookie: string | null): EducationScope {
   if (hasEducationScopeCookie(cookie)) return scopeFromCookieHeader(cookie);
   const sqlite = getSqlite();
-  const rows = sqlite.prepare(
+  const rows = prepareCached(
+    sqlite,
     `SELECT COALESCE(NULLIF(d.subject, ''), '数学') AS subject,
             (${documentStageSql("d")}) AS stage,
             COUNT(q.id) AS questionCount,

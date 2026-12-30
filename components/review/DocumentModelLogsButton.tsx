@@ -1,10 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileText } from "lucide-react";
 import { WorkbenchDialog } from "../WorkbenchDialog";
-import { DocumentModelLogs } from "./DocumentModelLogs";
+
+const DocumentModelLogs = dynamic(
+  () => import("./DocumentModelLogs").then((m) => m.DocumentModelLogs),
+  { ssr: false },
+);
 
 export function DocumentModelLogsButton({ documentId, documentName, documentError, className = "btn btn-small", label = "识别日志", showIcon = true }: {
   documentId: string; documentName: string; documentError?: string | null;

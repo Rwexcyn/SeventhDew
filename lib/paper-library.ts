@@ -1,7 +1,7 @@
 import { documentScopeSql, documentStageSql, defaultEducationScope, type EducationScope } from "./education-scope";
 import "server-only";
 
-import { getSqlite, sqliteTransaction } from "../db";
+import { getSqlite, prepareCached, sqliteTransaction } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 import { stageFromGrade } from "./education-taxonomy";
 import { deleteDocuments } from "./document-bulk-actions";
@@ -263,11 +263,13 @@ export async function getPaperLibrary(ownerId: string, scope?: EducationScope) {
   await ensureDatabase();
   const sqlite = getSqlite();
   const filter = documentScopeSql(scope);
-  const folders = sqlite.prepare(
+  const folders = prepareCached(
+    sqlite,
     `SELECT id, parent_id AS parentId, name, created_at AS createdAt, updated_at AS updatedAt
        FROM paper_folders WHERE owner_id = ?${scope ? ' AND subject = ? AND stage = ?' : ''} ORDER BY name COLLATE NOCASE`,
   ).all(ownerId, ...filter.params) as PaperFolderRecord[];
-  const assembledRows = sqlite.prepare(
+  const assembledRows = prepareCached(
+    sqlite,
     `SELECT p.id, p.folder_id AS folderId, p.title, COALESCE(p.subtitle, '') AS subtitle,
        p.settings_json AS settingsJson, p.created_at AS createdAt, p.updated_at AS updatedAt,
        COUNT(pi.question_id) AS questionCount
@@ -288,12 +290,14 @@ export async function getPaperLibrary(ownerId: string, scope?: EducationScope) {
 
   // 上传原卷按套聚合。读全量后在内存里按「原卷文件」判学段：
   // 套的 subject/grade 历史上不准，只有文件上的元数据可信用。
-  const setRows = sqlite.prepare(
+  const setRows = prepareCached(
+    sqlite,
     `SELECT id, name, subject, grade, folder_id AS folderId, created_at AS createdAt, updated_at AS updatedAt
        FROM paper_sets WHERE owner_id = ?`,
   ).all(ownerId) as SetRow[];
-  const documentRows = sqlite.prepare(
-    `WITH uploaded_docs AS (
+  const documentRows = prepareCached(
+    sqlite,
+    `WITH uploaded_docs AS MATERIALIZED (
        SELECT id, paper_set_id, name, source_role, status, page_count, subject, grade,
               source_year, source_exam_type, source_region, source_textbook, source_school,
               original_key, source_removed_at, paper_folder_id, created_at, updated_at
@@ -306,8 +310,8 @@ export async function getPaperLibrary(ownerId: string, scope?: EducationScope) {
               SUM(CASE WHEN q.status = 'approved' THEN 1 ELSE 0 END) AS approvedCount,
               SUM(CASE WHEN q.answer = '' OR q.answer IS NULL THEN 1 ELSE 0 END) AS missingAnswerCount,
               SUM(CASE WHEN q.analysis = '' OR q.analysis IS NULL THEN 1 ELSE 0 END) AS missingAnalysisCount
-         FROM questions q
-         JOIN uploaded_docs ud ON ud.id = q.document_id
+         FROM uploaded_docs ud
+         CROSS JOIN questions q ON q.document_id = ud.id
         GROUP BY q.document_id
      )
      SELECT d.id, d.paper_set_id AS setId, d.name, COALESCE(d.source_role, 'paper') AS role, d.status,

@@ -240,8 +240,11 @@ export function KnowledgeStarMap({
     if (!canvas || !stage || !data) return;
 
     let rafId = 0;
+    let lastDrawAt = 0;
     let stageWidth = Math.max(200, stage.clientWidth);
     let stageHeight = Math.max(200, stage.clientHeight);
+    let cachedSkySize = "";
+    let cachedSkyGradient: CanvasGradient | null = null;
     const labelWidthCache = new Map<string, number>();
 
     const renderFrame = (now: number) => {
@@ -249,21 +252,33 @@ export function KnowledgeStarMap({
         rafId = 0;
         return;
       }
+      const ds = document.documentElement.dataset;
+      const reduced = ds.motion === "off";
+      const idleSettle = reduced || ds.motion === "subtle" || ds.visualStyle === "minimal";
+      const cam = camRef.current;
+      const cameraMovingBefore =
+        Math.abs(cam.targetX - cam.x) > 0.05 ||
+        Math.abs(cam.targetY - cam.y) > 0.05 ||
+        Math.abs(cam.targetZoom - cam.zoom) > 0.0004;
+      // Throttle steady-state idle twinkle to ~30fps while keeping camera pan/zoom at native refresh rate
+      if (!cameraMovingBefore && lastDrawAt && now - lastDrawAt < 32) {
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
+      lastDrawAt = now;
+
       const width = stageWidth;
       const height = stageHeight;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
+        cachedSkySize = "";
       }
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const ds = document.documentElement.dataset;
-      const reduced = ds.motion === "off";
-      const idleSettle = reduced || ds.motion === "subtle" || ds.visualStyle === "minimal";
-      const cam = camRef.current;
       // Smooth spring camera interpolation
       const lerp = reduced ? 1 : 0.14;
       cam.x += (cam.targetX - cam.x) * lerp;
@@ -284,12 +299,17 @@ export function KnowledgeStarMap({
         height / 2 + (wy - cam.y) * cam.zoom,
       ];
 
-      // Deep celestial observatory sky gradient
-      const sky = ctx.createRadialGradient(width * 0.48, height * 0.42, 30, width * 0.5, height * 0.5, Math.max(width, height) * 0.78);
-      sky.addColorStop(0, "#10203a");
-      sky.addColorStop(0.55, "#091326");
-      sky.addColorStop(1, "#050b16");
-      ctx.fillStyle = sky;
+      // Deep celestial observatory sky gradient (cached per canvas dimensions)
+      const skyKey = `${width}x${height}`;
+      if (cachedSkySize !== skyKey || !cachedSkyGradient) {
+        const sky = ctx.createRadialGradient(width * 0.48, height * 0.42, 30, width * 0.5, height * 0.5, Math.max(width, height) * 0.78);
+        sky.addColorStop(0, "#10203a");
+        sky.addColorStop(0.55, "#091326");
+        sky.addColorStop(1, "#050b16");
+        cachedSkyGradient = sky;
+        cachedSkySize = skyKey;
+      }
+      ctx.fillStyle = cachedSkyGradient;
       ctx.fillRect(0, 0, width, height);
 
       // Subtle nebula clouds per constellation

@@ -1,7 +1,7 @@
 import "server-only";
 import { getSqlite, sqliteTransaction } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
-import { callVisionModel, ModelCallError } from "./vision-model";
+import { callVisionModel } from "./vision-model";
 import { getFile } from "./file-storage";
 import { now } from "./server";
 import { snapshotTeachingSkill } from "./teaching-skills";
@@ -9,6 +9,9 @@ import { staleAiReviewSql } from "./question-ai-review";
 import { isWordDocument } from "./word-mime";
 import { loadWordParse, wordStorageKeys } from "./word-import";
 import { wordPlainTextWithFormulas } from "./word-text";
+import { classifyDocumentName, examPairScore, hasExamFacetConflict, hasPairedPurePaper, isExplicitPaperOnlyName, pairAnswersToPapers } from "./paper-pairing";
+import { pruneResolvedExtractionIssues } from "./question-extraction";
+import type { ExtractionIssue } from "./types";
 
 
 // 「按套识别」编排：一套 = 1 份原卷 + N 份解析。
@@ -16,8 +19,8 @@ import { wordPlainTextWithFormulas } from "./word-text";
 // 这里做「解析 → 答案对齐」这一步：把解析文档的页面喂给视觉模型，识别出
 // 每题 answer + analysis，再按题号对齐到原卷已识别的题目（含待审核的题）。
 
-type SetDocument = { id: string; name: string; role: string; mimeType?: string | null; pageCount: number; status: string; questionCount: number; answeredCount: number; createdAt: string };
-type PaperQuestion = { id: string; number: string; stem: string; type: string };
+type SetDocument = { id: string; name: string; role: string; pairedDocumentId?: string | null; mimeType?: string | null; checksum?: string | null; pageCount: number; status: string; questionCount: number; answeredCount: number; createdAt: string };
+type PaperQuestion = { id: string; number: string; stem: string; type: string; answer?: string; analysis?: string; extractionIssuesJson?: string | null };
 
 export type SetRecognitionResult = {
   setId: string;
@@ -83,7 +86,6 @@ function parseJsonContent(content: string) {
  *   17.  17． 17、 17:  (17)  第17题  第 17 题  17）
  * 小问标记「（1）」「(1)」「①」不算题号，不会被误切。
  */
-const QUESTION_NUMBER_RE = /^(?:第\s*)?(\d{1,3})\s*(?:题)?\s*[.．、:：)）]|^[(（]\s*(\d{1,3})\s*[)）]/;
 
 /**
  * 判断一行是不是「新的一题」的开头。
@@ -105,10 +107,10 @@ function parseQuestionNumber(line: string): string | null {
     return value >= 1 && value <= 200 ? String(value) : null;
   }
 
-  // 写法一之补充：`第20题` 后面不带标点、直接跟内容（「第20题 已知函数…」）
-  const withDi = /^第\s*(\d{1,3})\s*题/.exec(trimmed);
+  // 写法一之补充：`第20题` / `【第20题】` / `题目20` / `题20.`
+  const withDi = /^(?:[【\[]\s*)?(?:第\s*(\d{1,3})\s*题|题目\s*(\d{1,3})|题\s*(\d{1,3})\s*[.．、:：)）])/.exec(trimmed);
   if (withDi) {
-    const value = Number(withDi[1]);
+    const value = Number(withDi[1] ?? withDi[2] ?? withDi[3]);
     return value >= 1 && value <= 200 ? String(value) : null;
   }
 
@@ -125,11 +127,41 @@ function parseQuestionNumber(line: string): string | null {
 
 export type SplitAnswerSegment = { number: string; text: string };
 
+const SECTION_KIND_PATTERN = "(?:单项选择题|多项选择题|不定项选择题|非选择题|单选题|多选题|选择题|填空题|解答题|计算题|证明题|判断题|简答题|应用题|综合题|实验探究题|实验题|作图题|论述题|材料分析题|辨析题|阅读理解|阅读题|完形填空|短文填空|翻译题|改错题|写作题|作文|现代文阅读|古代诗文阅读|古诗文阅读|语言文字运用|名篇名句默写|客观题|主观题)";
+const CHINESE_SECTION_BANNER_RE = new RegExp(`^([一二三四五六七八九十]+)\\s*[、.．]\\s*(${SECTION_KIND_PATTERN})`);
+const CHINESE_STRUCTURAL_BANNER_RE = /^([一二三四五六七八九十]+)\s*[、.．]\s*[^，。！？\n]{1,20}(?:共\s*\d+\s*(?:小)?题|每(?:小)?题\s*\d+\s*分)/;
+const CHINESE_PROBLEM_RE = /^([一二三四五六七八九十]+)\s*[、.．]\s*(.*)$/;
+const SMALL_BRACKET_RE = /^[(（]\s*(\d{1,2})\s*[)）]/;
+
+function chineseNumeralToInt(cn: string): number | null {
+  const map: Record<string, number> = {
+    一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
+    十一: 11, 十二: 12, 十三: 13, 十四: 14, 十五: 15, 十六: 16, 十七: 17, 十八: 18, 十九: 19, 二十: 20,
+  };
+  return map[cn] ?? null;
+}
+
 export function splitAnswersByNumber(raw: string): SplitAnswerSegment[] {
   if (!raw.trim()) return [];
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
   const segments: SplitAnswerSegment[] = [];
   let current: { number: string; lines: string[] } | null = null;
+  // 竞赛/大学数学卷常见排版：「一、填空题」下用 (1)(2)(3)(4)(5) 列独立小题，
+  // 随后「二、」「三、」「四、」「五、」「六、」各自为一道独立大题。
+  let inIndependentSubItemSection = false;
+  let lastSubItemVal = 0;
+  let lastSequentialNumber = 0;
+  let lastChineseNumeral = 0;
+  let sawArabicTopLevel = false;
+
+  const commitCurrent = () => {
+    if (current) {
+      segments.push({ number: current.number, text: current.lines.join("\n").trim() });
+      const parsed = Number(current.number);
+      if (Number.isInteger(parsed) && parsed > lastSequentialNumber) lastSequentialNumber = parsed;
+      current = null;
+    }
+  };
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -137,15 +169,74 @@ export function splitAnswersByNumber(raw: string): SplitAnswerSegment[] {
       if (current) current.lines.push("");
       continue;
     }
+
+    const sectionBanner = CHINESE_SECTION_BANNER_RE.exec(trimmed);
+    if (sectionBanner) {
+      const cnVal = chineseNumeralToInt(sectionBanner[1]);
+      if (cnVal !== null && cnVal > lastChineseNumeral) lastChineseNumeral = cnVal;
+      const sectionKind = sectionBanner[2];
+      // 填空题/选择题/判断题节下的 (1)(2)(3) 往往是独立小题；解答题/证明题节下的 (1)(2) 是小问。
+      inIndependentSubItemSection = /填空题|选择题|单选题|多选题|单项选择题|多项选择题|不定项选择题|判断题/.test(sectionKind);
+      lastSubItemVal = 0;
+      continue;
+    }
+
+    const structuralBanner = CHINESE_STRUCTURAL_BANNER_RE.exec(trimmed);
+    if (structuralBanner) {
+      const cnVal = chineseNumeralToInt(structuralBanner[1]);
+      if (cnVal !== null && cnVal > lastChineseNumeral) lastChineseNumeral = cnVal;
+      inIndependentSubItemSection = /填空|选择|判断/.test(trimmed);
+      lastSubItemVal = 0;
+      continue;
+    }
+
+    // 独立小题节内的 (1)(2)(3)(4)(5) → 顺序编号为顶层题号（要求递增以防正文中穿插的 (1) 误切）
+    if (inIndependentSubItemSection) {
+      const sub = SMALL_BRACKET_RE.exec(trimmed);
+      if (sub) {
+        const subVal = Number(sub[1]);
+        if (subVal >= 1 && subVal <= 30 && (subVal === lastSubItemVal + 1 || (subVal === 1 && lastSubItemVal === 0))) {
+          commitCurrent();
+          const nextNum = String(lastSequentialNumber + 1);
+          current = { number: nextNum, lines: [trimmed] };
+          lastSubItemVal = subVal;
+          continue;
+        }
+      }
+    }
+
+    // 中文大题号直接引导独立解答/证明大题（如「二、」「三、」「四、」「五、」「六、」）：
+    // 仅在顺序递增时识别为新题，避免把常规阿拉伯编号解答过程中的「一、当a>0时」误切为新题。
+    const cnProblem = CHINESE_PROBLEM_RE.exec(trimmed);
+    if (cnProblem) {
+      const cnVal = chineseNumeralToInt(cnProblem[1]);
+      const isExpectedNextCn = cnVal !== null && (
+        (lastChineseNumeral > 0 && cnVal === lastChineseNumeral + 1)
+        || (lastChineseNumeral === 0 && cnVal === 1 && !sawArabicTopLevel)
+      );
+      if (isExpectedNextCn && cnVal !== null) {
+        inIndependentSubItemSection = false;
+        lastSubItemVal = 0;
+        lastChineseNumeral = cnVal;
+        commitCurrent();
+        const nextNum = String(lastSequentialNumber >= cnVal ? lastSequentialNumber + 1 : cnVal);
+        current = { number: nextNum, lines: [trimmed] };
+        continue;
+      }
+    }
+
     const matchedNumber = parseQuestionNumber(trimmed);
     if (matchedNumber) {
+      inIndependentSubItemSection = false;
+      lastSubItemVal = 0;
+      sawArabicTopLevel = true;
       // 题号与当前题相同 → 这是同一题的后半段（常见于「6. 结论：…」这种跨栏排版、
       // 或一题被分在两页时后半页又印了一次题号），直接并进当前题，不要另起一条。
       // 若不这样处理，一个题号会出现两条记录，后面整体错位。
       if (current && current.number === matchedNumber) {
         current.lines.push(trimmed);
       } else {
-        if (current) segments.push({ number: current.number, text: current.lines.join("\n").trim() });
+        commitCurrent();
         current = { number: matchedNumber, lines: [trimmed] };
       }
     } else if (current) {
@@ -154,7 +245,7 @@ export function splitAnswersByNumber(raw: string): SplitAnswerSegment[] {
       // 第一题之前的内容（文件标题、「参考答案」之类）先丢掉，不挂到任何题上
     }
   }
-  if (current) segments.push({ number: current.number, text: current.lines.join("\n").trim() });
+  commitCurrent();
   return segments.filter((segment) => segment.text.length > 0);
 }
 
@@ -177,30 +268,68 @@ export function splitAnswersByNumber(raw: string): SplitAnswerSegment[] {
 export function extractAnswerBody(segmentText: string): { answer: string; body: string } {
   const text = segmentText;
 
-  // 去掉开头的题号和可能的题干/选项：找到第一个「答案」或「解析」标记
-  // 1) 带括号标记（【答案】/[解析]/[分析]/【解】等）可出现在行内；
-  // 2) 不带括号的裸词（答案：/解析：/分析：/解：）必须出现在行首（或紧跟题号/空白）且带冒号，
-  //    避免误把正文里的「辅助分析：」「受力分析：」「解法一：」「求解」当成解析起点截断前文。
-  const markers: Array<{ index: number; kind: "answer" | "body"; length: number }> = [];
-  const globalRe = /([【\[])\s*(参考答案|答案|解析|详解|分析|解答|解)\s*[】\]]\s*[:：]?|(?<=^|[\n\r\s.．、)）])(参考答案|答案|解析|详解|分析|解答|解)\s*[:：]/g;
+  // 去掉开头的题号和可能的题干/选项：找到真正的「答案」或「解析/证明」标记。
+  // 关键防误切规则：
+  // 1) 带方括号标记（【答案】/【参考证明】/【解法一】/[解析]等）可出现在行内，语义极明确；
+  // 2) 不带括号的裸词（答案：/解析：/证明：/解：）必须位于「行首」或「紧跟开头题号之后」且带冒号，
+  //    绝不在题干句中（「…满足…，证明：$u^2+v^2 \le 1$」）被误当成解析起点，
+  //    彻底避免把题干结论残片混进解析开头；
+  // 3) 若后面存在显式方括号解答标记（如【参考证明】【解法一】【解析】），优先以它为正文起点，
+  //    跳过前面题干里残留的裸「证明：」。
+  type Marker = { index: number; kind: "answer" | "body"; length: number; bracketed: boolean; preserveTag: boolean };
+  const markers: Marker[] = [];
+  const bracketRe = /[【\[]\s*(参考答案|标准答案|参考解答|标准解答|参考证明|参考解|答案|解析|详解|分析|解答|证明|解|证|解法[一二三四五1-5]?|证法[一二三四五1-5]?|方法[一二三四五1-5]?|提示|思路)\s*[】\]]\s*[:：]?/g;
   let hit: RegExpExecArray | null;
-  while ((hit = globalRe.exec(text)) !== null) {
-    const word = hit[2] ?? hit[3];
-    const after = text.slice(hit.index + hit[0].length, hit.index + hit[0].length + 2);
-    if (after.startsWith("题") || after.startsWith("式") || after.startsWith("得") || after.startsWith("法")) continue;
+  while ((hit = bracketRe.exec(text)) !== null) {
+    const word = hit[1];
+    const isAnswer = word === "答案" || word === "参考答案" || word === "标准答案";
+    const preserveTag = /^(?:解法|证法|方法)[一二三四五1-5]/.test(word);
     markers.push({
       index: hit.index,
       length: hit[0].length,
-      kind: word === "答案" || word === "参考答案" ? "answer" : "body",
+      kind: isAnswer ? "answer" : "body",
+      bracketed: true,
+      preserveTag,
     });
   }
+
+  // 裸词仅匹配：行首（^ 或 \n 后允许空白），或整段最开头紧跟题号之后（如 `1. 答案：A`、`2. 解：...`）
+  const bareRe = /(?:^|[\n\r])[ \t]*(?:(?:(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]|[(（]\s*\d{1,2}\s*[)）]|[一二三四五六七八九十]+\s*[、.．])[ \t]*)?(参考答案|标准答案|参考解答|标准解答|参考证明|答案|解析|详解|分析|解答|证明|解|证|解法[一二三四五1-5]?|证法[一二三四五1-5]?)\s*[:：]/g;
+  while ((hit = bareRe.exec(text)) !== null) {
+    const word = hit[1];
+    const wordOffset = hit[0].lastIndexOf(word);
+    const startIndex = hit.index + wordOffset;
+    const endIndex = hit.index + hit[0].length;
+    const after = text.slice(endIndex, endIndex + 2);
+    if (after.startsWith("题") || after.startsWith("式") || after.startsWith("得") || after.startsWith("法")) continue;
+    // 跳过已被方括号标记覆盖的位置
+    if (markers.some((m) => startIndex >= m.index && startIndex < m.index + m.length)) continue;
+    const isAnswer = word === "答案" || word === "参考答案" || word === "标准答案";
+    const preserveTag = /^(?:解法|证法|方法)[一二三四五1-5]/.test(word);
+    markers.push({
+      index: startIndex,
+      length: endIndex - startIndex,
+      kind: isAnswer ? "answer" : "body",
+      bracketed: false,
+      preserveTag,
+    });
+  }
+
+  markers.sort((left, right) => left.index - right.index);
+
   if (!markers.length) {
-    const cleaned = stripPageFurniture(text).replace(/^(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]\s*/, "").trim();
+    const cleaned = stripPageFurniture(text)
+      .replace(/^(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]\s*/, "")
+      .replace(/^[(（]\s*\d{1,2}\s*[)）]\s*/, "")
+      .replace(/^[一二三四五六七八九十]+\s*[、.．]\s*/, "")
+      .trim();
     return { answer: "", body: cleaned };
   }
 
   const firstAnswer = markers.find((marker) => marker.kind === "answer");
-  const firstBody = markers.find((marker) => marker.kind === "body");
+  // 若有带括号的正文标记（如【参考证明】【解法一】【解析】），优先选它，防止题干里换行的「证明：结论」抢跑
+  const firstBracketedBody = markers.find((marker) => marker.kind === "body" && marker.bracketed);
+  const firstBody = firstBracketedBody ?? markers.find((marker) => marker.kind === "body");
 
   let answer = "";
   if (firstAnswer) {
@@ -209,9 +338,9 @@ export function extractAnswerBody(segmentText: string): { answer: string; body: 
     answer = stripPageFurniture(answer).replace(/^[。，,；;\s]+/, "").slice(0, 200);
   }
 
-  // 解析正文：从第一个「解析」类标记到段尾
+  // 解析正文：从第一个有效「解析/证明」标记开始到段尾（多解法标记如【解法一】保留标记头）
   const body = firstBody
-    ? stripPageFurniture(text.slice(firstBody.index + firstBody.length))
+    ? stripPageFurniture(text.slice(firstBody.preserveTag ? firstBody.index : firstBody.index + firstBody.length))
     : firstAnswer
       ? stripPageFurniture(text.slice(firstAnswer.index + firstAnswer.length))
       : stripPageFurniture(text);
@@ -249,6 +378,151 @@ export function stripPageFurniture(text: string): string {
     .trim();
 }
 
+export type AnswerDocExtractionGroup<TItem extends { printedNumber: string; answerHint: string; analysis: string }> = {
+  docId: string;
+  docName: string;
+  items: TItem[];
+};
+
+const COMMON_MATH_STOP_TERMS = new Set([
+  "因为", "所以", "证明", "可得", "已知", "于是", "存在", "任意", "如果", "那么",
+  "其中", "并且", "或者", "对于", "使得", "满足", "可以", "得到", "如下", "题目",
+  "参考", "解答", "答案", "解析", "小题", "我们", "容易", "显然", "注意到",
+]);
+
+function extractMathRelevanceTokens(text: string): Set<string> {
+  const tokens = new Set<string>();
+  const normalized = text.replace(/\s+/g, " ");
+  // 1. LaTeX 数学命令（忽略格式修饰符）
+  for (const match of normalized.matchAll(/\\([a-zA-Z]{2,16})/g)) {
+    const cmd = match[1];
+    if (!["left", "right", "text", "mathrm", "mathbf", "quad", "qquad", "displaystyle", "cdot", "cdots", "ldots", "frac", "dfrac", "begin", "end"].includes(cmd)) {
+      tokens.add(`\\${cmd}`);
+    }
+  }
+  // 2. 两位及以上数字（如 2021、14、13、24）与特征变量表达式（如 y''、f'(x)、x_k、a_n）
+  for (const match of normalized.matchAll(/\b\d{2,5}\b/g)) tokens.add(match[0]);
+  for (const match of normalized.matchAll(/[a-zA-Z](?:''|'|_\{?[a-zA-Z0-9]+\}?|\([a-zA-Z0-9,]+\))/g)) {
+    tokens.add(match[0].toLowerCase());
+  }
+  // 3. 中文 2-3 字数学特征片段（如 切线、重心、初值、偏导、级数、收敛、行列式、既约分数）
+  const cjkRuns = normalized.match(/[\u4e00-\u9fa5]{2,}/g) ?? [];
+  for (const run of cjkRuns) {
+    for (let i = 0; i < run.length - 1; i += 1) {
+      const bi = run.slice(i, i + 2);
+      if (!COMMON_MATH_STOP_TERMS.has(bi)) tokens.add(bi);
+    }
+  }
+  return tokens;
+}
+
+function normalizeQuestionNoKey(value: string): string {
+  return value.replace(/[^0-9]/g, "").replace(/^0+/, "");
+}
+
+/**
+ * 计算一份解析文档的提取结果与目标原卷各题的契合度分值。
+ * 用于单原卷同时挂了多份互斥解析（如补赛 2A 参考答案 + 2B 参考答案）时自动选出真正匹配的一份。
+ */
+export function scoreAnswerDocAgainstPaper(
+  questions: ReadonlyArray<{ number: string; stem: string; type: string }>,
+  items: ReadonlyArray<{ printedNumber: string; answerHint: string; analysis: string }>,
+): number {
+  if (!questions.length || !items.length) return -100;
+  const questionByNo = new Map(questions.map((q) => [normalizeQuestionNoKey(q.number), q]));
+  const stemTokensByNo = new Map(questions.map((q) => [normalizeQuestionNoKey(q.number), extractMathRelevanceTokens(q.stem)]));
+  const matchedNumbers = new Set<string>();
+  let totalScore = 0;
+
+  for (const item of items) {
+    const key = normalizeQuestionNoKey(item.printedNumber);
+    const target = questionByNo.get(key);
+    if (!target) continue;
+    matchedNumbers.add(key);
+
+    const stemTokens = stemTokensByNo.get(key) ?? new Set<string>();
+    const ansTokens = extractMathRelevanceTokens(`${item.answerHint} ${item.analysis}`);
+    let shared = 0;
+    for (const token of stemTokens) {
+      if (ansTokens.has(token)) shared += 1;
+    }
+    const overlapRatio = stemTokens.size > 0 ? shared / Math.min(stemTokens.size, 12) : 0;
+    totalScore += Math.min(3, shared * 0.45) + overlapRatio * 2;
+
+    // 题型契合度：填空/选择题配短答案明显加分；纯填空题却匹配到无短结论的纯证明段落则扣分
+    const hasShortHint = Boolean(item.answerHint.trim()) && item.answerHint.trim().length <= 100;
+    const looksLikePureProof = !hasShortHint
+      && /^(?:我们来证明|充分性|必要性|证[:：]|【参考证明】|证明[:：])/.test(item.analysis.trim());
+    if (target.type === "single" || target.type === "multiple") {
+      if (/^[A-H]{1,6}$/i.test(item.answerHint.replace(/[\s,，、]/g, ""))) totalScore += 2.5;
+      else if (looksLikePureProof) totalScore -= 2.0;
+    } else if (target.type === "fill") {
+      if (hasShortHint) totalScore += 2.0;
+      else if (looksLikePureProof) totalScore -= 2.0;
+    } else if (target.type === "answer" && /证明/.test(target.stem)) {
+      if (/证明|证得|故|综上|成立/.test(item.analysis)) totalScore += 0.6;
+    }
+  }
+
+  const coverage = matchedNumbers.size / questions.length;
+  return totalScore + coverage * 1.5;
+}
+
+function areAnswerGroupsCompeting<TItem extends { printedNumber: string; answerHint: string; analysis: string }>(
+  left: AnswerDocExtractionGroup<TItem>,
+  right: AnswerDocExtractionGroup<TItem>,
+): boolean {
+  if (hasExamFacetConflict(left.docName, right.docName)) return true;
+  const leftNums = new Set(left.items.map((item) => normalizeQuestionNoKey(item.printedNumber)).filter(Boolean));
+  const rightNums = new Set(right.items.map((item) => normalizeQuestionNoKey(item.printedNumber)).filter(Boolean));
+  if (!leftNums.size || !rightNums.size) return false;
+  let overlap = 0;
+  for (const num of leftNums) if (rightNums.has(num)) overlap += 1;
+  const threshold = Math.max(2, Math.ceil(Math.min(leftNums.size, rightNums.size) * 0.5));
+  return overlap >= threshold;
+}
+
+/**
+ * 筛选同一份原卷下可安全合并的解析组：
+ * - 互补型（如「小题解析」Q1-14 +「大题解析」Q15-19，题号不冲突且无卷别冲突）全部保留；
+ * - 互斥竞争型（如「2A 参考答案」与「2B 参考答案」同覆盖 Q1-6 或存在卷别冲突）仅保留内容契合度最高的一份。
+ */
+export function selectCompatibleAnswerGroups<TItem extends { printedNumber: string; answerHint: string; analysis: string }>(
+  questions: ReadonlyArray<{ number: string; stem: string; type: string }>,
+  groups: ReadonlyArray<AnswerDocExtractionGroup<TItem>>,
+): { selected: AnswerDocExtractionGroup<TItem>[]; skipped: AnswerDocExtractionGroup<TItem>[] } {
+  if (groups.length <= 1) return { selected: [...groups], skipped: [] };
+  let hasCompetition = false;
+  for (let i = 0; i < groups.length && !hasCompetition; i += 1) {
+    for (let j = i + 1; j < groups.length; j += 1) {
+      if (areAnswerGroupsCompeting(groups[i], groups[j])) {
+        hasCompetition = true;
+        break;
+      }
+    }
+  }
+  if (!hasCompetition) return { selected: [...groups], skipped: [] };
+
+  const ranked = groups
+    .map((group, index) => ({
+      group,
+      index,
+      score: scoreAnswerDocAgainstPaper(questions, group.items),
+    }))
+    .sort((left, right) => right.score - left.score || left.index - right.index);
+
+  const selected: AnswerDocExtractionGroup<TItem>[] = [];
+  const skipped: AnswerDocExtractionGroup<TItem>[] = [];
+  for (const candidate of ranked) {
+    if (selected.some((chosen) => areAnswerGroupsCompeting(chosen, candidate.group))) {
+      skipped.push(candidate.group);
+    } else {
+      selected.push(candidate.group);
+    }
+  }
+  return { selected, skipped };
+}
+
 /**
  * 纯参考答案（如「1．A」「9．ABD」「12．$-\frac{3}{5}$」）没有【答案】/【解析】前缀且长度很短。
  * 识别这类直接给出的简短答案，避免被「正文长度 < 12」规则误丢。
@@ -256,6 +530,8 @@ export function stripPageFurniture(text: string): string {
 export function extractDirectShortAnswer(segmentText: string): string {
   const cleaned = stripPageFurniture(segmentText)
     .replace(/^(?:第\s*)?\d{1,3}\s*(?:题)?\s*[.．、:：)）]\s*/, "")
+    .replace(/^[(（]\s*\d{1,2}\s*[)）]\s*/, "")
+    .replace(/^[一二三四五六七八九十]+\s*[、.．]\s*/, "")
     .trim();
   if (!cleaned || cleaned.includes("\n")) return "";
   if (cleaned.length > 160) return "";
@@ -288,14 +564,180 @@ export function answerHintFromText(text: string): string {
  * 比模型稳定得多——模型只负责把页面上的字原样转录出来。
  */
 const ANSWER_TRANSCRIBE_SYSTEM = [
-  "你在把一页「答案解析」图片原样转录成文字。只读取图片中明确可见的内容，不要总结、不要改写、不要补充。",
-  "按页面上原来的顺序逐行转录：题号、题干、答案、解析步骤、公式、结论全都要，一个字都不要漏。",
-  "题号必须保留页面上原本的写法（如「17.」「17．」「17、」「第17题」「(17)」），不要统一格式、不要补全、不要重新编号。",
-  "页面上有「参考答案」「解析」「解：」「（1）（2）」这些字样时也要原样保留，它们是后面切分题目用的依据。",
+  "你在把一页「答案解析/参考解答」图片原样转录成文字。只读取图片中明确可见的内容，不要总结、不要改写、不要补充。",
+  "按页面上原来的顺序逐行转录：大题标题、题号、题干、答案、解析或证明步骤、公式、结论全都要，一个字都不要漏。",
+  "题号必须保留页面上原本的写法（如「17.」「17．」「17、」「第17题」「(17)」「一、填空题」「(1)」「二、」「三、」），不要统一格式、不要补全、不要重新编号。",
+  "页面上有「参考答案」「参考解答」「【参考证明】」「解析」「解：」「证明：」「（1）（2）」这些字样时也要原样保留，它们是后面切分题目用的依据。",
   "数学表达式转为用单个 $ 包裹的 LaTeX，例如 $\\frac{3}{4}$、$\\sqrt{3}$、$\\triangle ABC$。",
   "看不清的字用 □ 代替，不要猜测。",
   "只返回严格 JSON，不要任何解释。格式：{\"text\":\"转录出来的全部文字\"}",
 ].join("\n");
+
+export type RoleReconcileResult = {
+  setId: string;
+  updatedCount: number;
+  paperCount: number;
+  answerCount: number;
+  pairedCount: number;
+  cancelledAnswerJobs: number;
+};
+
+/**
+ * 无损角色纠偏与套内原卷-解析配对：
+ * - 不删除任何题目或文件；
+ * - 依据文件名语义（参考解答 / 参考答案 / 合订版配套检测）+ 已有出题密度，
+ *   纠正误标为「原卷」的解析文档，并为多场考试混合套（如「07-第七届」「12-第十二届」）建立 1 对 1 配对；
+ * - 对 0 题且尚未完成识题的纯解析文档，停止其多余的整卷出题任务，释放队列。
+ */
+export async function reconcileSetRoles(ownerId: string, setId: string): Promise<RoleReconcileResult> {
+  await ensureDatabase();
+  const sqlite = getSqlite();
+  const set = sqlite.prepare("SELECT id FROM paper_sets WHERE id = ? AND owner_id = ?").get(setId, ownerId) as { id: string } | undefined;
+  if (!set) throw new Error("试卷套不存在");
+
+  const docs = sqlite.prepare(
+    `SELECT id, name, COALESCE(source_role,'paper') AS role, paired_document_id AS pairedDocumentId,
+            status, page_count AS pageCount, created_at AS createdAt,
+            (SELECT COUNT(*) FROM questions q WHERE q.document_id = documents.id) AS questionCount,
+            (SELECT COUNT(*) FROM questions q WHERE q.document_id = documents.id AND TRIM(COALESCE(q.answer, '')) <> '') AS answeredCount
+       FROM documents WHERE paper_set_id = ? AND owner_id = ? AND source_removed_at IS NULL`,
+  ).all(setId, ownerId) as SetDocument[];
+
+  if (docs.length < 2) {
+    return { setId, updatedCount: 0, paperCount: docs.filter((d) => d.role === "paper").length, answerCount: docs.filter((d) => d.role === "answer").length, pairedCount: 0, cancelledAnswerJobs: 0 };
+  }
+
+  const purePaperDocs = docs.filter((doc) => classifyDocumentName(doc.name) === "paper");
+  const hasNonPureAnswer = docs.some((doc) => classifyDocumentName(doc.name) !== "pure_answer");
+  const papers: SetDocument[] = [];
+  const answers: SetDocument[] = [];
+
+  for (const doc of docs) {
+    const kind = classifyDocumentName(doc.name);
+    if (kind === "pure_answer" && hasNonPureAnswer) {
+      answers.push(doc);
+    } else if (kind === "combined" && hasPairedPurePaper(doc.name, purePaperDocs, doc.id)) {
+      answers.push(doc);
+    } else if (doc.role === "answer" && doc.questionCount === 0 && !isExplicitPaperOnlyName(doc.name)) {
+      // 保留人工切换或内容识别兜底已标为「解析」的 0 题中性文档，避免批量纠偏覆盖用户/内容判定
+      answers.push(doc);
+    } else {
+      papers.push(doc);
+    }
+  }
+  if (!papers.length && docs.length) {
+    papers.push(docs[0]);
+    const idx = answers.findIndex((a) => a.id === docs[0].id);
+    if (idx >= 0) answers.splice(idx, 1);
+  }
+
+  const { pairs } = pairAnswersToPapers(papers, answers);
+  const targetPairByAnswer = new Map<string, string>();
+  for (const [paperId, matchedAnswers] of pairs) {
+    for (const ans of matchedAnswers) targetPairByAnswer.set(ans.id, paperId);
+  }
+
+  const timestamp = now();
+  let updatedCount = 0;
+  let cancelledAnswerJobs = 0;
+  sqliteTransaction((transaction) => {
+    for (const paper of papers) {
+      if (paper.role !== "paper" || paper.pairedDocumentId !== null) {
+        transaction.prepare("UPDATE documents SET source_role = 'paper', paired_document_id = NULL, updated_at = ? WHERE id = ? AND owner_id = ?")
+          .run(timestamp, paper.id, ownerId);
+        updatedCount += 1;
+      }
+    }
+    for (const ans of answers) {
+      const targetPaperId = targetPairByAnswer.get(ans.id) ?? null;
+      if (ans.role !== "answer" || (ans.pairedDocumentId ?? null) !== targetPaperId) {
+        transaction.prepare("UPDATE documents SET source_role = 'answer', paired_document_id = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+          .run(targetPaperId, timestamp, ans.id, ownerId);
+        updatedCount += 1;
+      }
+      // 尚未出题的纯解析文档若仍卡在队列/暂停态且分页图已备齐（且没有正在运行的 processing worker 租约），
+      // 直接收口为 complete（等待对齐），避免重复占用识题队列。
+      if (ans.questionCount === 0 && ["extracting", "failed", "awaiting_model"].includes(ans.status)) {
+        const activeProcessing = transaction.prepare(
+          "SELECT 1 FROM document_jobs WHERE document_id = ? AND status = 'processing' LIMIT 1",
+        ).get(ans.id);
+        const storedPages = (transaction.prepare("SELECT COUNT(*) AS count FROM pages WHERE document_id = ?").get(ans.id) as { count: number }).count;
+        if (!activeProcessing && storedPages > 0 && storedPages === ans.pageCount) {
+          const jobUpdate = transaction.prepare(
+            "UPDATE document_jobs SET status = 'complete', lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL, last_error = NULL, stream_phase = 'complete', stream_message = '已归类为解析文档，等待按套对齐', finished_at = ?, updated_at = ? WHERE document_id = ? AND status IN ('queued','retry_wait','paused','failed')",
+          ).run(timestamp, timestamp, ans.id);
+          transaction.prepare("UPDATE documents SET status = 'complete', error = NULL, updated_at = ? WHERE id = ? AND owner_id = ?")
+            .run(timestamp, ans.id, ownerId);
+          if (jobUpdate.changes > 0) cancelledAnswerJobs += 1;
+        }
+      }
+    }
+  });
+
+  return {
+    setId,
+    updatedCount,
+    paperCount: papers.length,
+    answerCount: answers.length,
+    pairedCount: targetPairByAnswer.size,
+    cancelledAnswerJobs,
+  };
+}
+
+export type BatchRoleReconcileResult = {
+  scannedSetCount: number;
+  reconciledSetCount: number;
+  updatedFileCount: number;
+  pairedCount: number;
+  cancelledAnswerJobs: number;
+  results: RoleReconcileResult[];
+};
+
+/**
+ * 批量无损角色纠偏：对当前用户的全部（或指定）试卷套依次执行 `reconcileSetRoles`。
+ * 不删除任何题目或文件，仅纠正误标的原卷/解析角色、建立多场次 1 对 1 配对并释放多余队列任务。
+ */
+export async function reconcileAllSetRoles(ownerId: string, setIds?: string[]): Promise<BatchRoleReconcileResult> {
+  await ensureDatabase();
+  const sqlite = getSqlite();
+  const allOwned = sqlite.prepare(
+    "SELECT id FROM paper_sets WHERE owner_id = ? ORDER BY created_at ASC",
+  ).all(ownerId) as Array<{ id: string }>;
+
+  let targetIds: string[];
+  if (setIds !== undefined) {
+    const ownedSet = new Set(allOwned.map((row) => row.id));
+    targetIds = Array.from(new Set(setIds)).filter((id) => ownedSet.has(id));
+  } else {
+    targetIds = allOwned.map((row) => row.id);
+  }
+
+  const results: RoleReconcileResult[] = [];
+  let reconciledSetCount = 0;
+  let updatedFileCount = 0;
+  let pairedCount = 0;
+  let cancelledAnswerJobs = 0;
+
+  for (const id of targetIds) {
+    const outcome = await reconcileSetRoles(ownerId, id);
+    results.push(outcome);
+    if (outcome.updatedCount > 0 || outcome.cancelledAnswerJobs > 0) {
+      reconciledSetCount += 1;
+    }
+    updatedFileCount += outcome.updatedCount;
+    pairedCount += outcome.pairedCount;
+    cancelledAnswerJobs += outcome.cancelledAnswerJobs;
+  }
+
+  return {
+    scannedSetCount: targetIds.length,
+    reconciledSetCount,
+    updatedFileCount,
+    pairedCount,
+    cancelledAnswerJobs,
+    results,
+  };
+}
 
 /**
  * 给一份文档打「它有多像解析」的分。
@@ -315,33 +757,22 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
   if (!set) throw new Error("试卷不存在");
 
   const docs = sqlite.prepare(
-    `SELECT id, name, COALESCE(source_role,'paper') AS role, mime_type AS mimeType, page_count AS pageCount, status, created_at AS createdAt,
+    `SELECT id, name, COALESCE(source_role,'paper') AS role, paired_document_id AS pairedDocumentId,
+            mime_type AS mimeType, checksum, page_count AS pageCount, status, created_at AS createdAt,
             (SELECT COUNT(*) FROM questions q WHERE q.document_id = documents.id) AS questionCount,
             (SELECT COUNT(*) FROM questions q WHERE q.document_id = documents.id AND TRIM(COALESCE(q.answer, '')) <> '') AS answeredCount
        FROM documents WHERE paper_set_id = ? AND owner_id = ? AND source_removed_at IS NULL`,
   ).all(setId, ownerId) as SetDocument[];
 
-  // ---- 定角色 ----
-  // 老师导入时已经把这批文件归到同一个套里，说明「它们是一套」。
-  // 所以这里优先相信这个分组，而不是导入时按文件名猜出来的 source_role：
-  // 猜错时会变成「两套各自的角色都不完整」，怎么都对不上。
-  //
-  // 判定顺序：
-  // 套内角色判定：不再依赖文件名。
-  //
-  // 规则（按优先级）：
-  //   1. 只有一份文档 → 它就是原卷，题目和答案都在里面，不需要对齐；
-  //   2. 多份 → 每份都按「答案密度」打分，得分最高的是解析（它负责提供答案），
-  //      其余都是原卷；各自识别出的题目都保留入库；
-  //   3. 分数分不出高下（比如两份都是纯试卷）→ 都当原卷，各自入库，
-  //      但此时没有答案可对齐，会提示「没有可对齐的解析」。
-  //
-  // 关键改动：**没有解析文档不再报错**。以前一旦套里只有原卷就直接 throw，
-  // 导致「只想识别一份试卷」也用不了。现在缺解析只是「对不上答案」，题目照常入库。
-  let paper: SetDocument | undefined;
+  // ---- 定角色 + 多场次精准配对 ----
+  // 支持单原卷套（1 原卷 + N 解析）与多场次文件夹套（如「07-第七届」含 5 份原卷 + 5 份参考解答）：
+  //   1. 只有一份文档 → 它就是原卷；
+  //   2. 多份文档 → 结合文件名语义（pure_answer / combined / paper）与出题/答案密度区分原卷与解析；
+  //   3. 通过 `pairAnswersToPapers` 为每份解析精准绑定到对应的原卷（不再把多场次的解析全部塞进同一份原卷）。
+  let papers: SetDocument[] = [];
   let answers: SetDocument[] = [];
   if (docs.length === 1) {
-    paper = docs[0];
+    papers = [docs[0]];
     answers = [];
   } else {
     if (docs.some((doc) => ["uploading", "awaiting_model", "extracting"].includes(doc.status))) {
@@ -355,28 +786,59 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
       throw new Error("这套里没有找到有题目的原卷，请检查文件是否都已识别完成");
     }
     const answerRatio = (doc: SetDocument) => doc.answeredCount / Math.max(1, doc.questionCount);
-    // 先选原卷：有题、且「答案占比最低」的那份。
-    // 不能只看答案密度——原卷自己也可能带答案（18/19），否则会被误判成解析。
-    paper = questionDocs.slice().sort((left, right) =>
-      answerRatio(left) - answerRatio(right)
-      || right.questionCount - left.questionCount
-      || left.createdAt.localeCompare(right.createdAt))[0];
-    // 解析文档：0 题（纯答案/纯解析），或大部分题都有答案的文档。
-    answers = docs.filter((doc) => doc.id !== paper!.id && (doc.questionCount === 0 || answerRatio(doc) >= 0.6));
+    const purePaperNames = docs.filter((doc) => classifyDocumentName(doc.name) === "paper");
+    const hasNonPureAnswer = docs.some((doc) => classifyDocumentName(doc.name) !== "pure_answer");
+    const lowAnswerQuestionDocs = questionDocs.filter((doc) => answerRatio(doc) < 0.6 && classifyDocumentName(doc.name) !== "pure_answer");
+
+    const answerIds = new Set<string>();
     for (const doc of docs) {
-      const role = answers.some((answer) => answer.id === doc.id) ? "answer" : "paper";
+      const kind = classifyDocumentName(doc.name);
+      if (doc.questionCount === 0) {
+        answerIds.add(doc.id);
+      } else if (kind === "pure_answer" && hasNonPureAnswer) {
+        answerIds.add(doc.id);
+      } else if (kind === "combined" && hasPairedPurePaper(doc.name, purePaperNames, doc.id)) {
+        answerIds.add(doc.id);
+      } else if (answerRatio(doc) >= 0.6 && lowAnswerQuestionDocs.some((p) => p.id !== doc.id && (lowAnswerQuestionDocs.length === 1 || examPairScore(doc.name, p.name) >= 0.42))) {
+        answerIds.add(doc.id);
+      }
+    }
+
+    papers = docs.filter((doc) => !answerIds.has(doc.id) && doc.questionCount > 0);
+    if (!papers.length) {
+      // 兜底：若所有有题文档都带高比例答案（例如原卷自己带答案，无其它纯原卷），选答案占比最低/题数最多者作原卷
+      const primary = questionDocs.slice().sort((left, right) =>
+        answerRatio(left) - answerRatio(right)
+        || right.questionCount - left.questionCount
+        || left.createdAt.localeCompare(right.createdAt))[0];
+      papers = [primary];
+      answerIds.delete(primary.id);
+    }
+    answers = docs.filter((doc) => answerIds.has(doc.id));
+
+    const { pairs } = pairAnswersToPapers(papers, answers);
+    const pairByAnswerId = new Map<string, string>();
+    for (const [paperId, matched] of pairs) {
+      for (const ans of matched) pairByAnswerId.set(ans.id, paperId);
+    }
+    for (const doc of docs) {
+      const role = answerIds.has(doc.id) ? "answer" : "paper";
+      const pairedId = role === "answer" ? (pairByAnswerId.get(doc.id) ?? null) : null;
       doc.role = role;
-      sqlite.prepare("UPDATE documents SET source_role = ? WHERE id = ? AND owner_id = ?").run(role, doc.id, ownerId);
+      doc.pairedDocumentId = pairedId;
+      sqlite.prepare("UPDATE documents SET source_role = ?, paired_document_id = ? WHERE id = ? AND owner_id = ?")
+        .run(role, pairedId, doc.id, ownerId);
     }
   }
-  if (!paper) throw new Error("这套没有任何可识别的文档");
-  // 没有解析文档不是错误：题目照常入库，只是没有答案可对齐。
-  // 这种情况在下方对齐环节记录提示即可。
+  const primaryPaper = papers[0];
+  if (!primaryPaper) throw new Error("这套没有任何可识别的文档");
+
+  const { pairs: pairedGroups, unpaired: unpairedAnswers } = pairAnswersToPapers(papers, answers);
 
   const result: SetRecognitionResult = {
     setId: set.id,
     setName: set.name,
-    paperName: paper.name,
+    paperName: papers.length > 1 ? `${primaryPaper.name} 等 ${papers.length} 份原卷` : primaryPaper.name,
     answerDocCount: answers.length,
     alignedQuestions: 0,
     totalQuestions: 0,
@@ -386,24 +848,8 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
     errors: [],
   };
 
-  // 原卷的题目（全部，含待审核；「对齐到全部题」）
-  const questions = sqlite.prepare(
-    "SELECT id, number, stem, type FROM questions WHERE document_id = ? ORDER BY CAST(number AS INTEGER)",
-  ).all(paper.id) as PaperQuestion[];
-  result.totalQuestions = questions.length;
-  if (!questions.length) {
-    throw new Error("原卷还没有识别出题目，请先识别原卷（或等待识别队列完成）再按套识别");
-  }
-  const questionByNumber = new Map(questions.map((question) => [question.number, question]));
-
-  // ---- 解析对齐：按顺序提取，再按顺序配给原卷题目 ----
-  // 不再让模型去「匹配题号」。解析文件里的题本来就和原卷一一对应、顺序一致，
-  // 直接按出现顺序取下来、按顺序填进题目，比让模型猜题号稳得多。
-  const subject = (sqlite.prepare("SELECT subject, grade FROM documents WHERE id = ?").get(paper.id) as { subject: string | null; grade: string | null }) ?? { subject: "数学", grade: "" };
-
   type AnswerImageRef = { marker: string; key: string; label: string };
   type ExtractedItem = { printedNumber: string; answerHint: string; analysis: string; sourceDoc: string; answerImages?: AnswerImageRef[] };
-  const extracted: ExtractedItem[] = [];
   let anyPageFailed = false;
 
   const collectSegments = (rawText: string, sourceDoc: string, imageMap?: Map<string, { key: string; label: string }>) => {
@@ -451,206 +897,258 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
     return added;
   };
 
-  for (const answerDoc of answers) {
-    // Word 解析文档如果已有本地精确解析结果（含 MathType/OMML 公式、答案表格、配图），优先直接提取，0 耗时且公式无损
-    if (answerDoc.mimeType && isWordDocument(answerDoc.mimeType)) {
-      const wordParse = await loadWordParse(answerDoc.id).catch(() => null);
-      if (wordParse && wordParse.report.layout !== "positioned") {
-        const keys = wordStorageKeys(answerDoc.id);
-        const imageMap = new Map<string, { key: string; label: string }>();
-        for (const asset of wordParse.assets) {
-          if (asset.role !== "image") continue;
-          const key = asset.key || keys.asset(asset.id, asset.mime);
-          imageMap.set(asset.id, { key, label: `解析配图 ${imageMap.size + 1}` });
-        }
-        const minWordHits = answers.length > 1 ? 2 : Math.max(2, Math.floor(questions.length * 0.5));
-        const wordExtracted = collectSegments(
-          wordPlainTextWithFormulas(wordParse, { keepImageMarkers: true }),
-          answerDoc.name,
-          imageMap,
-        );
-        if (wordExtracted.length >= minWordHits) {
-          extracted.push(...wordExtracted);
-          continue;
-        }
-      }
-    }
-
-    const pages = sqlite.prepare(
-      "SELECT page_number AS pageNumber, storage_key AS storageKey FROM pages WHERE document_id = ? ORDER BY page_number",
-    ).all(answerDoc.id) as Array<{ pageNumber: number; storageKey: string }>;
-    if (!pages.length) { result.errors.push(`${answerDoc.name}：没有已保存的页面`); continue; }
-
-    // 每批 3 页转录，但把整份解析文档所有批次的文字拼在一起后再统一按题号切分，
-    // 彻底避免「题干在上一批页底、解析在下一批页顶」导致的跨页断题丢失。
-    const BATCH = 3;
-    const docBatchTexts: string[] = [];
-    for (let start = 0; start < pages.length; start += BATCH) {
-      const batch = pages.slice(start, start + BATCH);
-      const images = await Promise.all(batch.map(async (page) => {
-        const bytes = await getFile(page.storageKey);
-        return { page: page.pageNumber, dataUrl: `data:image/jpeg;base64,${bytes.toString("base64")}` };
-      }));
-      try {
-        const teachingSkill = await snapshotTeachingSkill(ownerId, subject.subject || "数学", subject.grade || "", paper.id, `set-align:${setId}:${crypto.randomUUID()}`);
-        const call = await callVisionModel({
-          ownerId,
-          profileId,
-          purpose: "answer_import",
-          documentId: paper.id,
-          system: `${teachingSkill.content}\n${ANSWER_TRANSCRIBE_SYSTEM}`,
-          text: `这是解析文件 ${answerDoc.name} 的第 ${start + 1}–${Math.min(start + BATCH, pages.length)} 页（共 ${pages.length} 页）。请把这 ${batch.length} 页上的文字全部原样转录出来。`,
-          images,
-          jsonMode: true,
-          // 转录比切分输出更长，给足额度避免截断
-          maxOutputTokens: 16000,
-        });
-        if (process.env.JIANTI_DEBUG_ALIGN) {
-          console.log(`[align-debug] ${answerDoc.name} 第${start + 1}-${Math.min(start + BATCH, pages.length)}页 转录 ${call.content.length} 字`);
-        }
-        const parsed = parseJsonContent(call.content);
-        // 兼容：模型可能直接给 text 字符串，也可能给 items 数组（旧格式）
-        const rawText = typeof parsed.text === "string"
-          ? parsed.text
-          : Array.isArray(parsed.items)
-            ? (parsed.items as Array<Record<string, unknown>>).map((item) => String(item.analysis ?? item.text ?? "")).join("\n")
-            : "";
-        if (rawText.trim()) docBatchTexts.push(rawText.trim());
-      } catch (error) {
-        anyPageFailed = true;
-        result.errors.push(`${answerDoc.name} 第 ${start + 1}–${Math.min(start + BATCH, pages.length)} 页：${error instanceof Error ? error.message : "答案识别失败"}`);
-      }
-    }
-    if (docBatchTexts.length) {
-      extracted.push(...collectSegments(docBatchTexts.join("\n"), answerDoc.name));
-    }
-  }
-
-  // ---- 把提取到的段落配给题目 ----
-  // 策略：优先用「段落自己印出的题号」当锚点；同题号的多段合并成一条。
-  // 只有题号完全不可用时，才退回按出现顺序一一对应。
-  //
-  // 为什么不用纯顺序：模型切分段落时难免把一道题的小问拆成两条，
-  // 一旦多出一条，后面全部错位（第 4 题只有 40 字、第 7 题只有 28 字就是这么来的）。
-  // 题号是原文印着的硬信息，比顺序可靠得多。
   const normalizeNumber = (value: string) => {
     const digits = value.replace(/[^0-9]/g, "");
     return digits.replace(/^0+/, "");
   };
-  const usableItems = extracted.filter((item) => normalizeNumber(item.printedNumber));
 
-  // 题号锚点是否可信：大部分段落都带题号，且这些题号确实能对上原卷题目
-  const anchoredHits = usableItems.filter((item) => questionByNumber.has(normalizeNumber(item.printedNumber))).length;
-  const useAnchor = usableItems.length >= Math.max(2, Math.floor(extracted.length * 0.6))
-    && anchoredHits >= Math.max(2, Math.floor(usableItems.length * 0.7));
+  for (const paper of papers) {
+    const rawPaperAnswers = pairedGroups.get(paper.id) ?? [];
+    // 去重同一份原卷下重复上传的相同解析文件（同 checksum 或同名同页数），避免重复转录并把解析拼两遍
+    const seenAnswerKey = new Set<string>();
+    const paperAnswers = rawPaperAnswers.filter((doc) => {
+      const dedupKey = doc.checksum
+        ? `sha:${doc.checksum}`
+        : `name:${doc.name.trim().toLowerCase()}:${doc.pageCount}`;
+      if (seenAnswerKey.has(dedupKey)) return false;
+      seenAnswerKey.add(dedupKey);
+      return true;
+    });
+    const questions = sqlite.prepare(
+      `SELECT id, number, stem, type, COALESCE(answer, '') AS answer,
+              COALESCE(analysis, '') AS analysis, extraction_issues_json AS extractionIssuesJson
+         FROM questions WHERE document_id = ? ORDER BY CAST(number AS INTEGER)`,
+    ).all(paper.id) as PaperQuestion[];
+    result.totalQuestions += questions.length;
+    if (!questions.length) {
+      if (papers.length === 1) {
+        throw new Error("原卷还没有识别出题目，请先识别原卷（或等待识别队列完成）再按套识别");
+      }
+      continue;
+    }
+    if (!paperAnswers.length) continue;
 
-  const timestamp = now();
-  const appliedIds: Array<{ id: string; number: string; confidence: number }> = [];
-  const paperFirstPageId = (sqlite.prepare(
-    "SELECT id FROM pages WHERE document_id = ? ORDER BY page_number LIMIT 1",
-  ).get(paper.id) as { id: string } | undefined)?.id ?? null;
+    const questionByNumber = new Map(questions.map((question) => [question.number, question]));
+    const subject = (sqlite.prepare("SELECT subject, grade FROM documents WHERE id = ?").get(paper.id) as { subject: string | null; grade: string | null }) ?? { subject: "数学", grade: "" };
+    const docGroups: AnswerDocExtractionGroup<ExtractedItem>[] = [];
 
-  const attachAnswerImages = (transaction: ReturnType<typeof getSqlite>, questionId: string, images?: AnswerImageRef[]) => {
-    if (!images?.length || !paperFirstPageId) return;
-    const existingKeys = new Set(
-      (transaction.prepare("SELECT source_key AS sourceKey FROM question_assets WHERE question_id = ? AND role = 'answer'").all(questionId) as Array<{ sourceKey: string | null }>)
-        .map(row => row.sourceKey).filter((value): value is string => Boolean(value)),
-    );
-    let nextPosition = (transaction.prepare("SELECT COALESCE(MAX(position), -1) AS maxPos FROM question_assets WHERE question_id = ?").get(questionId) as { maxPos: number }).maxPos + 1;
-    for (const img of images) {
-      if (existingKeys.has(img.key)) continue;
-      existingKeys.add(img.key);
-      transaction.prepare(
-        `INSERT INTO question_assets
-          (id, question_id, page_id, kind, role, label, source_key, crop_key, bbox_json, position, created_at)
-         VALUES (?, ?, ?, 'figure', 'answer', ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        crypto.randomUUID(), questionId, paperFirstPageId, img.label, img.key, img.key,
-        JSON.stringify({ x: 0, y: 0, width: 1, height: 1 }), nextPosition++, timestamp,
+    for (const answerDoc of paperAnswers) {
+      // Word 解析文档如果已有本地精确解析结果（含 MathType/OMML 公式、答案表格、配图），优先直接提取，0 耗时且公式无损
+      if (answerDoc.mimeType && isWordDocument(answerDoc.mimeType)) {
+        const wordParse = await loadWordParse(answerDoc.id).catch(() => null);
+        if (wordParse && wordParse.report.layout !== "positioned") {
+          const keys = wordStorageKeys(answerDoc.id);
+          const imageMap = new Map<string, { key: string; label: string }>();
+          for (const asset of wordParse.assets) {
+            if (asset.role !== "image") continue;
+            const key = asset.key || keys.asset(asset.id, asset.mime);
+            imageMap.set(asset.id, { key, label: `解析配图 ${imageMap.size + 1}` });
+          }
+          const minWordHits = paperAnswers.length > 1 ? 2 : Math.max(2, Math.floor(questions.length * 0.5));
+          const wordExtracted = collectSegments(
+            wordPlainTextWithFormulas(wordParse, { keepImageMarkers: true }),
+            answerDoc.name,
+            imageMap,
+          );
+          if (wordExtracted.length >= minWordHits) {
+            docGroups.push({ docId: answerDoc.id, docName: answerDoc.name, items: wordExtracted });
+            continue;
+          }
+        }
+      }
+
+      const pages = sqlite.prepare(
+        "SELECT page_number AS pageNumber, storage_key AS storageKey FROM pages WHERE document_id = ? ORDER BY page_number",
+      ).all(answerDoc.id) as Array<{ pageNumber: number; storageKey: string }>;
+      if (!pages.length) { result.errors.push(`${answerDoc.name}：没有已保存的页面`); continue; }
+
+      // 每批 3 页转录，但把整份解析文档所有批次的文字拼在一起后再统一按题号切分，
+      // 彻底避免「题干在上一批页底、解析在下一批页顶」导致的跨页断题丢失。
+      const BATCH = 3;
+      const docBatchTexts: string[] = [];
+      for (let start = 0; start < pages.length; start += BATCH) {
+        const batch = pages.slice(start, start + BATCH);
+        const images = await Promise.all(batch.map(async (page) => {
+          const bytes = await getFile(page.storageKey);
+          return { page: page.pageNumber, dataUrl: `data:image/jpeg;base64,${bytes.toString("base64")}` };
+        }));
+        try {
+          const teachingSkill = await snapshotTeachingSkill(ownerId, subject.subject || "数学", subject.grade || "", paper.id, `set-align:${setId}:${crypto.randomUUID()}`);
+          const call = await callVisionModel({
+            ownerId,
+            profileId,
+            purpose: "answer_import",
+            documentId: paper.id,
+            system: `${teachingSkill.content}\n${ANSWER_TRANSCRIBE_SYSTEM}`,
+            text: `这是解析文件 ${answerDoc.name} 的第 ${start + 1}–${Math.min(start + BATCH, pages.length)} 页（共 ${pages.length} 页）。请把这 ${batch.length} 页上的文字全部原样转录出来。`,
+            images,
+            jsonMode: true,
+            // 转录比切分输出更长，给足额度避免截断
+            maxOutputTokens: 16000,
+          });
+          if (process.env.JIANTI_DEBUG_ALIGN) {
+            console.log(`[align-debug] ${answerDoc.name} 第${start + 1}-${Math.min(start + BATCH, pages.length)}页 转录 ${call.content.length} 字`);
+          }
+          const parsed = parseJsonContent(call.content);
+          const rawText = typeof parsed.text === "string"
+            ? parsed.text
+            : Array.isArray(parsed.items)
+              ? (parsed.items as Array<Record<string, unknown>>).map((item) => String(item.analysis ?? item.text ?? "")).join("\n")
+              : "";
+          if (rawText.trim()) docBatchTexts.push(rawText.trim());
+        } catch (error) {
+          anyPageFailed = true;
+          result.errors.push(`${answerDoc.name} 第 ${start + 1}–${Math.min(start + BATCH, pages.length)} 页：${error instanceof Error ? error.message : "答案识别失败"}`);
+        }
+      }
+      if (docBatchTexts.length) {
+        const items = collectSegments(docBatchTexts.join("\n"), answerDoc.name);
+        if (items.length) docGroups.push({ docId: answerDoc.id, docName: answerDoc.name, items });
+      }
+    }
+
+    // 竞争解析防串卷：若同一份单原卷挂了多份互斥卷别的解析（例如 2A 参考答案 + 2B 参考答案），
+    // 按题干关键词/公式/题型契合度只采用最匹配的一份，绝不把两套不同试卷的解析拼在一起或互相覆盖！
+    const selection = selectCompatibleAnswerGroups(questions, docGroups);
+    if (selection.skipped.length) {
+      result.errors.push(
+        `${papers.length > 1 ? `${paper.name}：` : ""}检测到多份互斥解析，已按内容自动采用最匹配的解析，跳过：${selection.skipped.map((g) => g.docName).join("、")}`,
       );
     }
-  };
+    const extracted = selection.selected.flatMap((group) => group.items);
+    if (!extracted.length) continue;
 
-  if (useAnchor) {
-    // 按题号归并：同一题号的多段按出现顺序拼接（小问拆开的会重新连起来）
-    const merged = new Map<string, { answerHint: string; analysis: string; answerImages: AnswerImageRef[] }>();
-    for (const item of usableItems) {
-      const key = normalizeNumber(item.printedNumber);
-      const existing = merged.get(key);
-      if (!existing) {
-        merged.set(key, { answerHint: item.answerHint, analysis: item.analysis, answerImages: [...(item.answerImages ?? [])] });
-      } else {
-        const offset = existing.answerImages.length;
-        const shiftedAnalysis = offset > 0 && item.answerImages?.length
-          ? item.analysis.replace(/\[\[image:(\d+)\]\]/g, (_m, n: string) => `[[image:${Number(n) + offset}]]`)
-          : item.analysis;
-        // 答案取第一个非空的，解析片段按顺序接上
-        merged.set(key, {
-          answerHint: existing.answerHint || item.answerHint,
-          analysis: [existing.analysis, shiftedAnalysis].filter(Boolean).join("\n"),
-          answerImages: [...existing.answerImages, ...(item.answerImages ?? [])],
-        });
-      }
-    }
-    sqliteTransaction((transaction) => {
-      for (const [key, value] of merged) {
-        const target = questionByNumber.get(key);
-        if (!target) { result.unmatchedNumbers.push(key); continue; }
+    const usableItems = extracted.filter((item) => normalizeNumber(item.printedNumber));
+    const anchoredHits = usableItems.filter((item) => questionByNumber.has(normalizeNumber(item.printedNumber))).length;
+    const useAnchor = usableItems.length >= Math.max(2, Math.floor(extracted.length * 0.6))
+      && anchoredHits >= Math.max(2, Math.floor(usableItems.length * 0.7));
+
+    const timestamp = now();
+    const appliedIds: Array<{ id: string; number: string; confidence: number }> = [];
+    const paperFirstPageId = (sqlite.prepare(
+      "SELECT id FROM pages WHERE document_id = ? ORDER BY page_number LIMIT 1",
+    ).get(paper.id) as { id: string } | undefined)?.id ?? null;
+
+    const attachAnswerImages = (transaction: ReturnType<typeof getSqlite>, questionId: string, images?: AnswerImageRef[]) => {
+      if (!images?.length || !paperFirstPageId) return;
+      const existingKeys = new Set(
+        (transaction.prepare("SELECT source_key AS sourceKey FROM question_assets WHERE question_id = ? AND role = 'answer'").all(questionId) as Array<{ sourceKey: string | null }>)
+          .map(row => row.sourceKey).filter((value): value is string => Boolean(value)),
+      );
+      let nextPosition = (transaction.prepare("SELECT COALESCE(MAX(position), -1) AS maxPos FROM question_assets WHERE question_id = ?").get(questionId) as { maxPos: number }).maxPos + 1;
+      for (const img of images) {
+        if (existingKeys.has(img.key)) continue;
+        existingKeys.add(img.key);
         transaction.prepare(
-          `UPDATE questions SET answer = CASE WHEN ? <> '' THEN ? ELSE answer END,
-             analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END,
-             reference_answer = CASE WHEN ? <> '' THEN ? ELSE reference_answer END,
-             reference_analysis = CASE WHEN ? <> '' THEN ? ELSE reference_analysis END,
-             needs_human_review = 1,
-             status = CASE WHEN status = 'approved' THEN 'approved' ELSE 'needs_attention' END,
-             updated_at = ?, ${staleAiReviewSql()} WHERE id = ?`,
+          `INSERT INTO question_assets
+            (id, question_id, page_id, kind, role, label, source_key, crop_key, bbox_json, position, created_at)
+           VALUES (?, ?, ?, 'figure', 'answer', ?, ?, ?, ?, ?, ?)`,
         ).run(
-          value.answerHint, value.answerHint, value.analysis, value.analysis,
-          value.answerHint, value.answerHint, value.analysis, value.analysis,
-          timestamp, target.id,
+          crypto.randomUUID(), questionId, paperFirstPageId, img.label, img.key, img.key,
+          JSON.stringify({ x: 0, y: 0, width: 1, height: 1 }), nextPosition++, timestamp,
         );
-        attachAnswerImages(transaction, target.id, value.answerImages);
-        appliedIds.push({ id: target.id, number: target.number, confidence: 0.95 });
       }
-    });
-    if (merged.size !== questions.length) {
-      const missing = questions.filter((question) => !merged.has(question.number)).length;
-      if (missing > 0) result.errors.push(`有 ${missing} 题在解析里没找到对应题号，请人工补全`);
-    }
-  } else {
-    // 题号不可用（解析是纯文字或编号混乱）→ 按出现顺序一一对应
-    if (extracted.length > questions.length) {
-      result.errors.push(`解析里识别到 ${extracted.length} 段，原卷 ${questions.length} 题，超出的部分已忽略；这种文件建议人工核对`);
-    } else if (extracted.length < questions.length) {
-      result.errors.push(`解析里只识别到 ${extracted.length} 段，原卷 ${questions.length} 题，后 ${questions.length - extracted.length} 题未配上答案`);
-    }
-    sqliteTransaction((transaction) => {
-      extracted.forEach((item, index) => {
-        const target = questions[index];
-        if (!target) return;
-        transaction.prepare(
-          `UPDATE questions SET answer = CASE WHEN ? <> '' THEN ? ELSE answer END,
-             analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END,
-             reference_answer = CASE WHEN ? <> '' THEN ? ELSE reference_answer END,
-             reference_analysis = CASE WHEN ? <> '' THEN ? ELSE reference_analysis END,
-             needs_human_review = 1,
-             status = CASE WHEN status = 'approved' THEN 'approved' ELSE 'needs_attention' END,
-             updated_at = ?, ${staleAiReviewSql()} WHERE id = ?`,
-        ).run(
-          item.answerHint, item.answerHint, item.analysis, item.analysis,
-          item.answerHint, item.answerHint, item.analysis, item.analysis,
-          timestamp, target.id,
-        );
-        attachAnswerImages(transaction, target.id, item.answerImages);
-        appliedIds.push({ id: target.id, number: target.number, confidence: 0.85 });
+    };
+
+    if (useAnchor) {
+      const merged = new Map<string, { answerHint: string; analysis: string; answerImages: AnswerImageRef[] }>();
+      for (const item of usableItems) {
+        const key = normalizeNumber(item.printedNumber);
+        const existing = merged.get(key);
+        if (!existing) {
+          merged.set(key, { answerHint: item.answerHint, analysis: item.analysis, answerImages: [...(item.answerImages ?? [])] });
+        } else {
+          const offset = existing.answerImages.length;
+          const shiftedAnalysis = offset > 0 && item.answerImages?.length
+            ? item.analysis.replace(/\[\[image:(\d+)\]\]/g, (_m, n: string) => `[[image:${Number(n) + offset}]]`)
+            : item.analysis;
+          merged.set(key, {
+            answerHint: existing.answerHint || item.answerHint,
+            analysis: [existing.analysis, shiftedAnalysis].filter(Boolean).join("\n"),
+            answerImages: [...existing.answerImages, ...(item.answerImages ?? [])],
+          });
+        }
+      }
+      const prunedIssuesJsonFor = (target: PaperQuestion, nextAnswer: string, nextAnalysis: string) => {
+        let parsedIssues: ExtractionIssue[] = [];
+        try { parsedIssues = JSON.parse(target.extractionIssuesJson || "[]") as ExtractionIssue[]; } catch { parsedIssues = []; }
+        return JSON.stringify(pruneResolvedExtractionIssues(parsedIssues, {
+          answer: nextAnswer || target.answer,
+          analysis: nextAnalysis || target.analysis,
+        }));
+      };
+      sqliteTransaction((transaction) => {
+        for (const [key, value] of merged) {
+          const target = questionByNumber.get(key);
+          if (!target) { result.unmatchedNumbers.push(key); continue; }
+          const nextIssuesJson = prunedIssuesJsonFor(target, value.answerHint, value.analysis);
+          transaction.prepare(
+            `UPDATE questions SET answer = CASE WHEN ? <> '' THEN ? ELSE answer END,
+               analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END,
+               reference_answer = CASE WHEN ? <> '' THEN ? ELSE reference_answer END,
+               reference_analysis = CASE WHEN ? <> '' THEN ? ELSE reference_analysis END,
+               extraction_issues_json = ?,
+               needs_human_review = 1,
+               status = CASE WHEN status = 'approved' THEN 'approved' ELSE 'needs_attention' END,
+               updated_at = ?, ${staleAiReviewSql()} WHERE id = ?`,
+          ).run(
+            value.answerHint, value.answerHint, value.analysis, value.analysis,
+            value.answerHint, value.answerHint, value.analysis, value.analysis,
+            nextIssuesJson, timestamp, target.id,
+          );
+          attachAnswerImages(transaction, target.id, value.answerImages);
+          appliedIds.push({ id: target.id, number: target.number, confidence: 0.95 });
+        }
       });
-    });
+      if (merged.size !== questions.length) {
+        const missing = questions.filter((question) => !merged.has(question.number)).length;
+        if (missing > 0) result.errors.push(`${papers.length > 1 ? `${paper.name}：` : ""}有 ${missing} 题在解析里没找到对应题号，请人工补全`);
+      }
+    } else {
+      if (extracted.length > questions.length) {
+        result.errors.push(`${papers.length > 1 ? `${paper.name}：` : ""}解析里识别到 ${extracted.length} 段，原卷 ${questions.length} 题，超出的部分已忽略；这种文件建议人工核对`);
+      } else if (extracted.length < questions.length) {
+        result.errors.push(`${papers.length > 1 ? `${paper.name}：` : ""}解析里只识别到 ${extracted.length} 段，原卷 ${questions.length} 题，后 ${questions.length - extracted.length} 题未配上答案`);
+      }
+      sqliteTransaction((transaction) => {
+        extracted.forEach((item, index) => {
+          const target = questions[index];
+          if (!target) return;
+          let parsedIssues: ExtractionIssue[] = [];
+          try { parsedIssues = JSON.parse(target.extractionIssuesJson || "[]") as ExtractionIssue[]; } catch { parsedIssues = []; }
+          const nextIssuesJson = JSON.stringify(pruneResolvedExtractionIssues(parsedIssues, {
+            answer: item.answerHint || target.answer,
+            analysis: item.analysis || target.analysis,
+          }));
+          transaction.prepare(
+            `UPDATE questions SET answer = CASE WHEN ? <> '' THEN ? ELSE answer END,
+               analysis = CASE WHEN ? <> '' THEN ? ELSE analysis END,
+               reference_answer = CASE WHEN ? <> '' THEN ? ELSE reference_answer END,
+               reference_analysis = CASE WHEN ? <> '' THEN ? ELSE reference_analysis END,
+               extraction_issues_json = ?,
+               needs_human_review = 1,
+               status = CASE WHEN status = 'approved' THEN 'approved' ELSE 'needs_attention' END,
+               updated_at = ?, ${staleAiReviewSql()} WHERE id = ?`,
+          ).run(
+            item.answerHint, item.answerHint, item.analysis, item.analysis,
+            item.answerHint, item.answerHint, item.analysis, item.analysis,
+            nextIssuesJson, timestamp, target.id,
+          );
+          attachAnswerImages(transaction, target.id, item.answerImages);
+          appliedIds.push({ id: target.id, number: target.number, confidence: 0.85 });
+        });
+      });
+    }
+
+    for (const applied of appliedIds) {
+      if (applied.confidence < 0.82) result.lowConfidenceNumbers.push(applied.number);
+    }
+    result.alignedQuestions += appliedIds.length;
   }
 
-  for (const applied of appliedIds) {
-    if (applied.confidence < 0.82) result.lowConfidenceNumbers.push(applied.number);
+  if (unpairedAnswers.length) {
+    result.errors.push(`有 ${unpairedAnswers.length} 份解析未匹配到明确对应的原卷：${unpairedAnswers.map((d) => d.name).join("、")}`);
   }
-  result.alignedQuestions = appliedIds.length;
   // 没有解析文档时明确提示，但不算失败——题目已经识别入库了
   if (!answers.length) {
     result.errors.push(
@@ -663,15 +1161,9 @@ export async function recognizeSet(ownerId: string, setId: string, profileId?: s
   result.unmatchedNumbers = Array.from(new Set(result.unmatchedNumbers)).sort((a, b) => Number(a) - Number(b));
   result.lowConfidenceNumbers = Array.from(new Set(result.lowConfidenceNumbers)).sort((a, b) => Number(a) - Number(b));
 
-  // 对齐完成后**保留**解析文档。
-  //
-  // 以前这里会软删除解析文档，理由是「答案已抄进题目，留着累赘」。但实际用下来
-  // 老师需要在审核页对照原始解析页核对，也需要在上面裁剪区域重新识别，
-  // 删掉就彻底失去参照。所以现在一律保留，只清理它名下残留的自动识别题目
-  // （解析文档不该有独立题目，题都在原卷上；有也是误识别出来的）。
+  // 对齐完成后保留解析文档，只清理它名下残留的自动识别题目
   const failedDocs = new Set(result.errors.map((error) => error.split(" 第 ")[0]));
-  const liveTotalQuestions = (sqlite.prepare("SELECT COUNT(*) AS n FROM questions WHERE document_id = ?").get(paper.id) as { n: number }).n;
-  const totalQuestions = liveTotalQuestions || result.totalQuestions || 0;
+  const totalQuestions = result.totalQuestions || 0;
   const coverage = totalQuestions > 0 ? result.alignedQuestions / totalQuestions : 0;
   const alignedSomething = result.alignedQuestions > 0 && coverage >= 0.8 && !anyPageFailed;
   if (result.alignedQuestions > 0 && !alignedSomething) {

@@ -1,7 +1,7 @@
 import { isWordDocument } from "../../lib/word-mime";
 import { loadWordParse, restoreWordFormulas, wordModelText, wordStorageKeys } from "../../lib/word-import";
 import { isWordAnswerOnlyDocument, isWordSolutionDocument } from "../../lib/word-text";
-import { roleFromName } from "../../lib/paper-pairing";
+import { classifyDocumentName, findBestPaperForAnswer, hasPairedPurePaper, roleFromName } from "../../lib/paper-pairing";
 import { result } from "../core/result";
 import { extractionInputSchema } from "../../lib/api-contracts";
 import { snapshotTeachingSkill } from "../../lib/teaching-skills";
@@ -336,38 +336,57 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
     const wordParse = wordDocument ? await loadWordParse(documentId) : null;
     if (wordDocument && !wordParse) throw new ModelCallError("Word 解析结果缺失，请重新导入该 Word 文件", "word_parse_missing", false, 409);
     const existingSavedCount = (sqlite.prepare("SELECT COUNT(*) AS count FROM questions WHERE document_id = ?").get(documentId) as { count: number }).count;
-    const isExplicitPairedAnswer = (() => {
-      if (existingSavedCount > 0 || ownedDocument.sourceRole !== "answer") return false;
+    const setSiblings = (() => {
       const setRow = sqlite.prepare("SELECT paper_set_id AS paperSetId FROM documents WHERE id = ? AND owner_id = ?").get(documentId, ownerId) as { paperSetId: string | null } | undefined;
-      if (!setRow?.paperSetId) return false;
-      const siblingCount = (sqlite.prepare(
-        "SELECT COUNT(*) AS count FROM documents WHERE paper_set_id = ? AND owner_id = ? AND id <> ? AND source_removed_at IS NULL",
-      ).get(setRow.paperSetId, ownerId, documentId) as { count: number }).count;
-      return siblingCount > 0;
+      if (!setRow?.paperSetId) return [] as Array<{ id: string; name: string; sourceRole: string }>;
+      return sqlite.prepare(
+        "SELECT id, name, COALESCE(source_role,'paper') AS sourceRole FROM documents WHERE paper_set_id = ? AND owner_id = ? AND id <> ? AND source_removed_at IS NULL",
+      ).all(setRow.paperSetId, ownerId, documentId) as Array<{ id: string; name: string; sourceRole: string }>;
+    })();
+    const isExplicitPairedAnswer = existingSavedCount === 0 && ownedDocument.sourceRole === "answer" && setSiblings.length > 0;
+    const nameKind = classifyDocumentName(ownedDocument.name);
+    // 智能角色拦截（纯参考解答 / 配对合订版）：
+    // 1. 文件名明确是纯参考解答/参考答案，且同套存在非纯解析兄弟文档（即原卷）；
+    // 2. 文件名是合订版（如「试题及参考解答」），且同套已有同场次纯原卷（如「决赛试卷」）。
+    // 跳过重复的整卷出题，直接标为「解析」，由按套识别精准对齐到对应原卷。
+    const isAutoPairedAnswer = (() => {
+      if (existingSavedCount > 0 || !setSiblings.length) return false;
+      const purePaperSiblings = setSiblings.filter((s) => classifyDocumentName(s.name) === "paper");
+      if (nameKind === "pure_answer") {
+        return setSiblings.some((s) => classifyDocumentName(s.name) !== "pure_answer");
+      }
+      if (nameKind === "combined" && purePaperSiblings.length > 0) {
+        return hasPairedPurePaper(ownedDocument.name, purePaperSiblings);
+      }
+      return false;
     })();
     const isPairedWordSolution = (() => {
       if (!wordParse || existingSavedCount > 0) return false;
       if (roleFromName(ownedDocument.name) !== "answer") return false;
-      const setRow = sqlite.prepare("SELECT paper_set_id AS paperSetId FROM documents WHERE id = ? AND owner_id = ?").get(documentId, ownerId) as { paperSetId: string | null } | undefined;
-      if (!setRow?.paperSetId) return false;
-      const siblings = sqlite.prepare(
-        "SELECT id, name FROM documents WHERE paper_set_id = ? AND owner_id = ? AND id <> ? AND source_removed_at IS NULL",
-      ).all(setRow.paperSetId, ownerId, documentId) as Array<{ id: string; name: string }>;
-      return siblings.some(sibling => roleFromName(sibling.name) === "paper") && isWordSolutionDocument(wordParse);
+      return setSiblings.some(sibling => roleFromName(sibling.name) === "paper") && isWordSolutionDocument(wordParse);
     })();
-    if (existingSavedCount === 0 && (isExplicitPairedAnswer || (wordParse && (isWordAnswerOnlyDocument(wordParse) || isPairedWordSolution)))) {
-      // 用户显式标记为解析、纯答案 Word、或同套已配原卷的 Word 全解析文件：跳过重复的整卷出题，直接标为「解析」，由按套识别提取答案。
+    if (existingSavedCount === 0 && (isExplicitPairedAnswer || isAutoPairedAnswer || (wordParse && (isWordAnswerOnlyDocument(wordParse) || isPairedWordSolution)))) {
       const answerOnlyAt = now();
+      const matchedPaper = findBestPaperForAnswer(
+        ownedDocument.name,
+        setSiblings.filter((s) => classifyDocumentName(s.name) === "paper" || s.sourceRole === "paper"),
+      );
       persistWholeDocumentResult({
         documentId,
         workerId: payload.workerId,
-        parsedContent: { answerOnly: true, source: isExplicitPairedAnswer ? "explicit_answer" : isPairedWordSolution ? "word_paired_solution" : "word_parse", streamIssues: [], documentMeta: {} },
+        parsedContent: {
+          answerOnly: true,
+          source: isExplicitPairedAnswer ? "explicit_answer" : isAutoPairedAnswer ? "auto_paired_answer" : isPairedWordSolution ? "word_paired_solution" : "word_parse",
+          streamIssues: [],
+          documentMeta: {},
+        },
         normalized: { questions: [], documentMeta: {}, diagnostics: { acceptedQuestionNumbers: [], discardedQuestionNumbers: [], missingQuestionNumbers: [] } },
         sourcePages,
         profile,
         finishedAt: answerOnlyAt,
       });
-      sqlite.prepare("UPDATE documents SET source_role = 'answer', updated_at = ? WHERE id = ? AND owner_id = ?").run(answerOnlyAt, documentId, ownerId);
+      sqlite.prepare("UPDATE documents SET source_role = 'answer', paired_document_id = COALESCE(?, paired_document_id), updated_at = ? WHERE id = ? AND owner_id = ?")
+        .run(matchedPaper?.id ?? null, answerOnlyAt, documentId, ownerId);
       return result({
         runId: activeRun.id,
         provider: profile.provider,
@@ -573,9 +592,21 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
       },
     });
     for (const record of parser.finish()) await handleRecord(record);
-    if (streamedQuestions.size === 0 && resumedNumbers.size === 0 && isAnswerOnlyExtraction(rawQuestions.values())) {
-      // 纯答案文件：不入题库，标为「解析」，由按套识别把答案对到原卷题目上。
+    if (resumedNumbers.size === 0 && approvedNumbers.size === 0 && isAnswerOnlyExtraction(rawQuestions.values())) {
+      // 纯答案/参考解答文件（包括模型误将「【参考证明】/【参考解答】」写入 stem 的伪题干情形）：
+      // 先等并发 AI 审核队列落停，再清理本次误入的未审伪题干，标为「解析」并配对原卷，由按套识别对齐答案。
+      await reviewQueue.drain();
       const answerOnlyAt = now();
+      const matchedPaper = findBestPaperForAnswer(
+        ownedDocument.name,
+        setSiblings.filter((s) => classifyDocumentName(s.name) === "paper" || s.sourceRole === "paper"),
+      );
+      if (streamedQuestions.size > 0) {
+        sqliteTransaction((transaction) => {
+          if (payload.workerId) assertDocumentLease(transaction, documentId, payload.workerId, answerOnlyAt);
+          transaction.prepare("DELETE FROM questions WHERE document_id = ? AND status <> 'approved'").run(documentId);
+        });
+      }
       persistWholeDocumentResult({
         documentId,
         workerId: payload.workerId,
@@ -585,7 +616,8 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
         profile,
         finishedAt: answerOnlyAt,
       });
-      sqlite.prepare("UPDATE documents SET source_role = 'answer', updated_at = ? WHERE id = ? AND owner_id = ?").run(answerOnlyAt, documentId, ownerId);
+      sqlite.prepare("UPDATE documents SET source_role = 'answer', paired_document_id = COALESCE(?, paired_document_id), updated_at = ? WHERE id = ? AND owner_id = ?")
+        .run(matchedPaper?.id ?? null, answerOnlyAt, documentId, ownerId);
       modelTrace?.validation("complete", { answerOnly: true, answerCount: rawQuestions.size });
       return result({
         runId: activeRun.id,
@@ -611,11 +643,39 @@ export async function extractDocument(ownerId: string, payload: ExtractionInput,
       if (isContiguous) {
         effectiveTotal = maxNum;
         questionTotal = maxNum;
+        const clearedQuestions: Question[] = [];
         for (const q of streamedQuestions.values()) {
-          if (q.extractionIssues?.length) {
+          if (q.extractionIssues?.some(issue => issue.code === "unexpected_number")) {
             q.extractionIssues = q.extractionIssues.filter(issue => issue.code !== "unexpected_number");
+            clearedQuestions.push(q);
           }
         }
+        sqliteTransaction((transaction) => {
+          const ts = now();
+          if (payload.workerId) assertDocumentLease(transaction, documentId, payload.workerId, ts);
+          transaction.prepare("UPDATE document_jobs SET question_total = ?, updated_at = ? WHERE document_id = ?")
+            .run(maxNum, ts, documentId);
+          for (const q of clearedQuestions) {
+            const stillHasIssues = (q.extractionIssues?.length ?? 0) > 0;
+            const rawRecord = rawQuestions.get(q.number);
+            const modelExplicitlyClean = rawRecord?.needsHumanReview === false;
+            const aiPendingOrFlagged = q.aiReview?.status === "pending" || q.aiReview?.status === "issues";
+            if (!stillHasIssues && !q.missingImages?.length && modelExplicitlyClean && !aiPendingOrFlagged) {
+              q.needsHumanReview = false;
+              if (q.status === "needs_attention") q.status = "pending";
+            }
+            transaction.prepare(
+              "UPDATE questions SET extraction_issues_json = ?, needs_human_review = ?, status = ?, updated_at = ? WHERE document_id = ? AND number = ? AND status <> 'approved'",
+            ).run(
+              JSON.stringify(q.extractionIssues ?? []),
+              q.needsHumanReview ? 1 : 0,
+              q.status,
+              ts,
+              documentId,
+              q.number,
+            );
+          }
+        });
       }
     }
     const incomplete = extractionCompletenessError(streamedQuestions.values(), effectiveTotal, receivedDone);

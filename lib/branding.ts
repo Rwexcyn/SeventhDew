@@ -1,4 +1,4 @@
-import { getSqlite } from "../db";
+import { getSqlite, prepareCached } from "../db";
 import { now } from "./server";
 
 /** 品牌区默认文案（用户未自定义时使用）。 */
@@ -16,7 +16,8 @@ function clean(value: unknown, max: number): string {
 
 /** 读取当前用户的品牌文案；空字符串回落到默认值。 */
 export function getBranding(ownerId: string): Branding {
-  const row = getSqlite().prepare(
+  const row = prepareCached(
+    getSqlite(),
     "SELECT brand_title AS title, brand_subtitle AS subtitle, sidebar_footnote AS footnote FROM app_settings WHERE owner_id = ?",
   ).get(ownerId) as { title: string | null; subtitle: string | null; footnote: string | null } | undefined;
   return {

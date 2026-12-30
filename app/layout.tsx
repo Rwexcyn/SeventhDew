@@ -15,7 +15,6 @@ import "./teacher-workflow.css";
 import "./theme-blue.css";
 import "./teacher-polish.css";
 import "./ui-refresh.css";
-import "./math-lab.css";
 import "./boost-features.css";
 import "./motion-fx.css";
 import "./qimo-v2.css";
@@ -44,8 +43,10 @@ export default async function RootLayout({
   const requestHeaders = await headers();
   const anonymousRemote = process.env.JIANTI_DEPLOYMENT_MODE === "remote" && !requestHeaders.get("authorization") && !requestHeaders.get("cookie")?.includes("jianti-session=");
   const ownerId = requestHeaders.get("oai-authenticated-user-id") ?? "local-demo";
-  const initialMode = anonymousRemote ? "personal" : await getTeacherMode(ownerId);
-  await ensureDatabase();
+  const [initialMode] = await Promise.all([
+    anonymousRemote ? Promise.resolve("personal" as const) : getTeacherMode(ownerId),
+    ensureDatabase(),
+  ]);
   const branding = getBranding(ownerId);
   const initialScope = resolveInitialEducationScope(ownerId, requestHeaders.get("cookie"));
   return (

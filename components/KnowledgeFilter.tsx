@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { BookOpen, ChevronDown, Search, X } from "lucide-react";
 
-export function KnowledgeFilter({
+export const KnowledgeFilter = memo(function KnowledgeFilter({
   tags,
   tagCounts,
   totalCount,
@@ -19,7 +19,10 @@ export function KnowledgeFilter({
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const filtersId = useId();
-  const visible = tags.filter(tag => tag.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const visible = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase();
+    return normalized ? tags.filter((tag) => tag.toLocaleLowerCase().includes(normalized)) : tags;
+  }, [tags, query]);
   return <section className="knowledge-navigator" data-open={mobileOpen} aria-label="知识点导航">
     <header><BookOpen size={16} /><strong>知识点</strong><span>{tags.length} 项</span></header>
     <button className="knowledge-mobile-toggle" type="button" aria-expanded={mobileOpen} aria-controls={filtersId} onClick={() => setMobileOpen(!mobileOpen)}>
@@ -38,4 +41,4 @@ export function KnowledgeFilter({
       {!tags.length ? <p>尚无知识点标注。审核题目时可补充，已有标签会显示在这里。</p> : !visible.length ? <p>没有匹配的知识点</p> : null}
     </div>
   </section>;
-}
+});

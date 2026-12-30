@@ -3,16 +3,24 @@ import Link from "next/link";
 import NextImage from "next/image";
 import { ArrowLeft, Check, Plus, RefreshCw } from "lucide-react";
 import { DocumentModelLogsButton } from "./DocumentModelLogsButton";
-import type { ReviewDocument, ReviewPage } from "../../lib/types";
+import { ReviewSetSwitcher } from "./ReviewSetSwitcher";
+import type { ReviewDocument, ReviewPage, ReviewSetContext } from "../../lib/types";
 import type { useReviewProgress } from "./useReviewProgress";
 type Progress = ReturnType<typeof useReviewProgress>;
-export function ReviewPending({ sourceDocument, currentPageInfo, recognition, job, recognitionPhaseLabel, retrying, retryExtraction, addManualQuestion, saveError, processorAvailable, preparePages }: {
+export function ReviewPending({ sourceDocument, currentPageInfo, recognition, job, recognitionPhaseLabel, retrying, retryExtraction, addManualQuestion, saveError, processorAvailable, preparePages, setContext }: {
  sourceDocument: ReviewDocument; currentPageInfo?: ReviewPage; recognition: Progress["recognition"]; job: Progress["job"];
- recognitionPhaseLabel: string; retrying: boolean; retryExtraction: () => Promise<void>; addManualQuestion: (page: number) => Promise<void>; saveError: string; processorAvailable: boolean; preparePages: () => Promise<void>;
+ recognitionPhaseLabel: string; retrying: boolean; retryExtraction: () => Promise<void>; addManualQuestion: (page: number) => Promise<void>; saveError: string; processorAvailable: boolean; preparePages: () => Promise<void>; setContext?: ReviewSetContext | null;
 }) {
     return (
-      <div className="page-shell">
-        <Link href="/" className="btn"><ArrowLeft size={16} /> 返回</Link>
+      <div className="page-shell review-pending-shell">
+        <div className="review-pending-topbar">
+          <Link href="/" className="btn"><ArrowLeft size={16} /> 返回</Link>
+        </div>
+        {setContext && (
+          <div className="review-pending-switcher">
+            <ReviewSetSwitcher setContext={setContext} currentDocumentId={sourceDocument.id} />
+          </div>
+        )}
         <section className="card extraction-empty">
           {currentPageInfo && <div className="empty-page-preview"><NextImage src={currentPageInfo.imageUrl} alt="原始试卷首页" width={currentPageInfo.width} height={currentPageInfo.height} unoptimized priority /></div>}
           <div className="empty-progress-panel">
@@ -39,12 +47,12 @@ export function ReviewPending({ sourceDocument, currentPageInfo, recognition, jo
             </div>
             {currentPageInfo && <p className="stream-timeout-note">模型持续输出文字或思考活动时会一直处理；只有连续 90 秒没有任何活动，或模型明确报错，才会进入退避重试。</p>}
             {job.status === "retry_wait" && job.nextAttemptAt && <p className="queue-notice">网络退避中，将在 {new Date(job.nextAttemptAt).toLocaleString()} 自动继续。</p>}
-            {job.status === "paused" && <p className="queue-notice">全部识别任务已暂停。请在工作台点击“全部开始”，未完成试卷会立即重新排队。</p>}
+            {job.status === "paused" && <p className="queue-notice">全部识别任务已暂停。直接点击下方“恢复并重新识别”即可解除暂停并继续，或回工作台点“全部开始”。</p>}
             {(job.lastError || sourceDocument.error) && <p className="form-error">{job.lastError || sourceDocument.error}</p>}
             <div className="header-actions">
               <DocumentModelLogsButton documentId={sourceDocument.id} documentName={sourceDocument.name} documentError={sourceDocument.error} className="btn" label="查看识别日志" />
               {sourceDocument.status === "awaiting_model" && <Link href="/settings/models" className="btn">配置识题模型</Link>}
-              <button type="button" className="btn btn-primary" disabled={!currentPageInfo || retrying || ["queued", "processing"].includes(job.status ?? "")} onClick={() => void retryExtraction()}><RefreshCw size={15} /> {retrying ? "正在加入队列…" : ["queued", "processing", "retry_wait"].includes(job.status ?? "") ? "可靠队列处理中" : "重新识别整卷"}</button>
+              <button type="button" className="btn btn-primary" disabled={!currentPageInfo || retrying || ["queued", "processing"].includes(job.status ?? "")} onClick={() => void retryExtraction()}><RefreshCw size={15} /> {retrying ? "正在加入队列…" : ["queued", "processing", "retry_wait"].includes(job.status ?? "") ? "可靠队列处理中" : job.status === "paused" ? "恢复并重新识别" : "重新识别整卷"}</button>
               {!currentPageInfo && processorAvailable && <button type="button" className="btn" disabled={retrying} onClick={() => void preparePages()}>重新生成分页图</button>}
               {currentPageInfo && <button type="button" className="btn" onClick={() => void addManualQuestion(currentPageInfo.pageNumber)}><Plus size={15} /> 手动补一道题</button>}
             </div>

@@ -76,17 +76,22 @@ function plausibleMathBody(value: string) {
 }
 
 function findClosingDollar(text: string, from: number, display: boolean) {
-  for (let index = from; index < text.length; index += 1) {
-    if (text[index] !== "$" || isEscapedAt(text, index)) continue;
-    if (!display) return index;
-    if (text[index + 1] === "$" && !isEscapedAt(text, index + 1)) return index;
+  let index = text.indexOf("$", from);
+  while (index >= 0) {
+    if (!isEscapedAt(text, index)) {
+      if (!display) return index;
+      if (text[index + 1] === "$" && !isEscapedAt(text, index + 1)) return index;
+    }
+    index = text.indexOf("$", index + 1);
   }
   return -1;
 }
 
 function findBracketClose(text: string, from: number, close: string) {
-  for (let index = from; index < text.length; index += 1) {
-    if (text.startsWith(close, index) && !isEscapedAt(text, index)) return index;
+  let index = text.indexOf(close, from);
+  while (index >= 0) {
+    if (!isEscapedAt(text, index)) return index;
+    index = text.indexOf(close, index + 1);
   }
   return -1;
 }
@@ -97,6 +102,11 @@ function findBracketClose(text: string, from: number, close: string) {
  * the closing dollar) parse correctly, which the old look-behind regex missed.
  */
 export function scanMathText(text: string): MathToken[] {
+  if (!text) return [];
+  let nextDollar = text.indexOf("$");
+  let nextSlash = text.indexOf("\\");
+  if (nextDollar < 0 && nextSlash < 0) return [{ type: "text", value: text }];
+
   const tokens: MathToken[] = [];
   const pushText = (value: string) => {
     if (value) tokens.push({ type: "text", value });
@@ -107,20 +117,29 @@ export function scanMathText(text: string): MathToken[] {
   let textStart = 0;
   let index = 0;
   while (index < text.length) {
+    if (nextDollar >= 0 && nextDollar < index) nextDollar = text.indexOf("$", index);
+    if (nextSlash >= 0 && nextSlash < index) nextSlash = text.indexOf("\\", index);
+    if (nextDollar < 0 && nextSlash < 0) break;
+    index = nextDollar < 0 ? nextSlash : nextSlash < 0 ? nextDollar : nextDollar < nextSlash ? nextDollar : nextSlash;
     const character = text[index];
-    if (character === "\\" && !isEscapedAt(text, index) && (text[index + 1] === "[" || text[index + 1] === "(")) {
-      const display = text[index + 1] === "[";
-      const close = display ? "\\]" : "\\)";
-      const end = findBracketClose(text, index + 2, close);
-      if (end >= 0) {
-        pushText(text.slice(textStart, index));
-        pushMath(text.slice(index + 2, end), display);
-        index = end + 2;
-        textStart = index;
-        continue;
+    if (character === "\\") {
+      const nextChar = text[index + 1];
+      if ((nextChar === "[" || nextChar === "(") && !isEscapedAt(text, index)) {
+        const display = nextChar === "[";
+        const close = display ? "\\]" : "\\)";
+        const end = findBracketClose(text, index + 2, close);
+        if (end >= 0) {
+          pushText(text.slice(textStart, index));
+          pushMath(text.slice(index + 2, end), display);
+          index = end + 2;
+          textStart = index;
+          continue;
+        }
       }
+      index += 1;
+      continue;
     }
-    if (character === "$" && !isEscapedAt(text, index)) {
+    if (!isEscapedAt(text, index)) {
       const display = text[index + 1] === "$" && !isEscapedAt(text, index + 1);
       const start = index + (display ? 2 : 1);
       const end = findClosingDollar(text, start, display);
@@ -172,17 +191,23 @@ function partsFor(value: string, pattern: RegExp) {
 
 /** Split prose into text/blank pieces. */
 export function splitOutsideBlanks(value: string): BlankPart[] {
+  if (!value.includes("_") && !value.includes("＿") && !value.includes("\\")) {
+    return [{ type: "text", value }];
+  }
   return partsFor(value, OUTSIDE_BLANK);
 }
 
 /** Split math source into text/blank pieces so blanks can use the same CSS. */
 export function splitMathBlanks(value: string): BlankPart[] {
+  if (!value.includes("\\")) return [{ type: "text", value }];
   if (ONLY_SPACING.test(value) && /\\[a-zA-Z]+/.test(value)) return [{ type: "blank" }];
   return partsFor(value, INSIDE_BLANK);
 }
 
-const BREAK_COMMANDS = [...LATEX_COMMANDS, "ne", "ni", "neg", "newline", "nleq", "ngeq", "top", "tilde", "textit", "tanh", "triangleq"]
-  .filter((name) => (name.startsWith("n") || name.startsWith("t")) && name.length > 1);
+const BREAK_COMMANDS = [...new Set([...LATEX_COMMANDS, "ne", "ni", "neg", "newline", "nleq", "ngeq", "top", "tilde", "textit", "tanh", "triangleq"]
+  .filter((name) => (name.startsWith("n") || name.startsWith("t")) && name.length > 1))]
+  .sort((a, b) => b.length - a.length);
+const BREAK_COMMAND_PREFIX = new RegExp(`^(?:${BREAK_COMMANDS.join("|")})`);
 
 /**
  * Literal `\n`/`\t` left by older extractions become real breaks, but never
@@ -190,17 +215,19 @@ const BREAK_COMMANDS = [...LATEX_COMMANDS, "ne", "ni", "neg", "newline", "nleq",
  * nor `\neq` a newline followed by `eq`.
  */
 function normalizeLineBreaks(value: string) {
+  if (!value.includes("\\")) return value;
   return value.replace(/\\r\\n|\\([nt])([a-zA-Z]*)/g, (match, escape: string | undefined, rest: string | undefined, offset: number) => {
     if (isEscapedAt(value, offset)) return match;
     if (!escape) return "\n";
     const name = escape + (rest ?? "");
-    if (BREAK_COMMANDS.some((command) => name.startsWith(command))) return match;
+    if (BREAK_COMMAND_PREFIX.test(name)) return match;
     return (escape === "n" ? "\n" : "\t") + (rest ?? "");
   });
 }
 
 /** Unescape punctuation that only exists to protect it from the math scanner. */
 export function unescapeTextLiterals(value: string) {
+  if (!value.includes("\\")) return value;
   return value.replace(/\\([_%&#$])/g, "$1");
 }
 
@@ -218,11 +245,22 @@ export function normalizeTextForDisplay(value: string) {
 export function repairDisplayText(value: string) {
   // Answer-image markers are placed by AnalysisWithImages before text reaches
   // here; any marker left (for example a page-crop id in a stem) is noise.
-  return normalizeTextForDisplay(value).replace(/[ \t]*\[\[image:[^\]]*\]\][ \t]*/g, "").replace(
-    /\\underline\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g,
-    (match, inner: string) => inner.includes("$") ? inner : match,
-  );
+  let out = normalizeTextForDisplay(value);
+  if (out.includes("[[image:")) {
+    out = out.replace(/[ \t]*\[\[image:[^\]]*\]\][ \t]*/g, "");
+  }
+  if (out.includes("\\underline")) {
+    out = out.replace(
+      /\\underline\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g,
+      (match, inner: string) => inner.includes("$") ? inner : match,
+    );
+  }
+  return out;
 }
+
+const LATEX_CMD_AT = /\\([a-zA-Z]+)/y;
+const ENV_NAME_AT = /\{([^{}]+)\}/y;
+const ESC_DELIM_AT = /\\[{}[\]()|.]/y;
 
 function skipBalancedGroup(value: string, start: number) {
   if (value[start] !== "{") return start;
@@ -241,16 +279,19 @@ function skipBalancedGroup(value: string, start: number) {
 
 function matchLatexRun(value: string, start: number) {
   if (value[start] !== "\\" || isEscapedAt(value, start)) return -1;
-  const nameMatch = /^\\([a-zA-Z]+)/.exec(value.slice(start));
+  LATEX_CMD_AT.lastIndex = start;
+  const nameMatch = LATEX_CMD_AT.exec(value);
   if (!nameMatch) return -1;
   const name = nameMatch[1];
   if (!LATEX_COMMANDS.has(name)) return -1;
   let cursor = start + nameMatch[0].length;
   if (name === "begin") {
-    const environment = /^\{([^{}]+)\}/.exec(value.slice(cursor));
+    ENV_NAME_AT.lastIndex = cursor;
+    const environment = ENV_NAME_AT.exec(value);
     if (!environment) return -1;
-    const end = value.indexOf(`\\end{${environment[1]}}`, cursor);
-    return end < 0 ? -1 : end + `\\end{${environment[1]}}`.length;
+    const endToken = `\\end{${environment[1]}}`;
+    const end = value.indexOf(endToken, cursor);
+    return end < 0 ? -1 : end + endToken.length;
   }
   if (name === "left") {
     const end = value.indexOf("\\right", cursor);
@@ -258,7 +299,8 @@ function matchLatexRun(value: string, start: number) {
     cursor = end + "\\right".length;
     if (value[cursor] === ".") cursor += 1;
     else if (value[cursor] === "\\") {
-      const delimiter = /^\\[{}[\]()|.]/.exec(value.slice(cursor));
+      ESC_DELIM_AT.lastIndex = cursor;
+      const delimiter = ESC_DELIM_AT.exec(value);
       if (delimiter) cursor += delimiter[0].length;
     } else if (cursor < value.length) cursor += 1;
     return cursor;
@@ -300,23 +342,27 @@ export function wrapBareLatex(value: string) {
   // certainly one formula whose delimiters were lost. Wrapping the whole
   // fragment keeps `g（x）_{max}=...` together instead of leaving `_{max}` raw.
   if (!value.includes("$") && !hasCjk(value) && /[\\^_=<>≤≥√]/.test(value)) return `$${value}$`;
+  let slash = value.indexOf("\\");
+  if (slash < 0) return value;
   let output = "";
   let cursor = 0;
-  while (cursor < value.length) {
-    const slash = value.indexOf("\\", cursor);
-    if (slash < 0) { output += value.slice(cursor); break; }
+  while (slash >= 0) {
     output += value.slice(cursor, slash);
     const end = matchLatexRun(value, slash);
-    if (end <= slash) { output += value[slash]; cursor = slash + 1; continue; }
-    const run = value.slice(slash, end);
-    // Never wrap a run that already contains a math delimiter: doing so would
-    // create `$...$...$` and change which part is interpreted as math. Keep the
-    // whole run untouched instead of descending into its inner commands.
-    if (run.includes("$")) { output += run; cursor = end; continue; }
-    output += `$${run}$`;
-    cursor = end;
+    if (end <= slash) {
+      output += value[slash];
+      cursor = slash + 1;
+    } else {
+      const run = value.slice(slash, end);
+      // Never wrap a run that already contains a math delimiter: doing so would
+      // create `$...$...$` and change which part is interpreted as math. Keep the
+      // whole run untouched instead of descending into its inner commands.
+      output += run.includes("$") ? run : `$${run}$`;
+      cursor = end;
+    }
+    slash = value.indexOf("\\", cursor);
   }
-  return output;
+  return cursor < value.length ? output + value.slice(cursor) : output;
 }
 
 /**
@@ -355,7 +401,7 @@ export function normalizeMathText(value: string) {
 /** Normalize one formula without wrapping it in delimiters. */
 export function normalizeLatex(value: string) {
   const trimmed = value.trim();
-  if (!trimmed) return trimmed;
+  if (!trimmed || !trimmed.includes("\\")) return trimmed;
   return trimmed
     .replace(FRACTION_COMMAND, "\\dfrac")
     .replace(/\\tfrac(?![a-zA-Z])/g, "\\dfrac")
@@ -377,8 +423,10 @@ export function prepareLatex(value: string, display: boolean) {
  */
 export function repairTrailingDollar(value: string) {
   let dollars = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    if (value[index] === "$" && !isEscapedAt(value, index)) dollars += 1;
+  let index = value.indexOf("$");
+  while (index >= 0) {
+    if (!isEscapedAt(value, index)) dollars += 1;
+    index = value.indexOf("$", index + 1);
   }
   if (dollars % 2 === 0) return value;
   const tokens = scanMathText(value);
@@ -394,6 +442,9 @@ export type MathFormatProblem =
   | { kind: "raw_latex"; message: string }
   | { kind: "raw_blank"; message: string };
 
+const VALIDATED_KATEX_MAX = 2000;
+const validatedKatexCache = new Set<string>();
+
 /**
  * Report residual formatting problems. The screener uses this both to pick
  * candidates and to reject model patches that would leave broken math.
@@ -402,23 +453,34 @@ export function findMathFormatProblems(value: string): MathFormatProblem[] {
   const problems: MathFormatProblem[] = [];
   for (const token of scanMathText(value)) {
     if (token.type === "math") {
+      const key = `${token.display ? "D" : "I"}:${token.value}`;
+      if (validatedKatexCache.has(key)) continue;
       try {
         katex.renderToString(prepareLatex(token.value, token.display), {
           displayMode: token.display, throwOnError: true, strict: false, output: "html", macros: KATEX_MACROS,
         });
+        if (validatedKatexCache.size >= VALIDATED_KATEX_MAX) {
+          const oldest = validatedKatexCache.values().next().value;
+          if (oldest !== undefined) validatedKatexCache.delete(oldest);
+        }
+        validatedKatexCache.add(key);
       } catch (error) {
         problems.push({ kind: "katex_error", message: error instanceof Error ? error.message : String(error) });
       }
       continue;
     }
-    if (/\\[a-zA-Z]+/.test(token.value.replace(/\\[nrt](?![a-zA-Z])/g, ""))) {
+    if (token.value.includes("\\") && /\\[a-zA-Z]+/.test(token.value.replace(/\\[nrt](?![a-zA-Z])/g, ""))) {
       problems.push({ kind: "raw_latex", message: token.value.slice(0, 160) });
     }
-    if (/_{2,}|＿{2,}|(?:\\_){2,}/.test(token.value)) problems.push({ kind: "raw_blank", message: token.value.slice(0, 160) });
+    if ((token.value.includes("_") || token.value.includes("＿")) && /_{2,}|＿{2,}|(?:\\_){2,}/.test(token.value)) {
+      problems.push({ kind: "raw_blank", message: token.value.slice(0, 160) });
+    }
   }
   let dollars = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    if (value[index] === "$" && !isEscapedAt(value, index)) dollars += 1;
+  let dollarIndex = value.indexOf("$");
+  while (dollarIndex >= 0) {
+    if (!isEscapedAt(value, dollarIndex)) dollars += 1;
+    dollarIndex = value.indexOf("$", dollarIndex + 1);
   }
   if (dollars % 2 === 1) problems.push({ kind: "unbalanced_delimiter", message: "dollar count is odd" });
   return problems;

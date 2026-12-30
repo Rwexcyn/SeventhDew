@@ -92,3 +92,32 @@ export function unresolvedQuestion(number: string, page: number, message: string
   question.extractionIssues = [{ code: "unreadable_question", message, raw }];
   return question;
 }
+
+const RESOLVED_ABSENT_ISSUE_CODES = new Set([
+  "transcription_absent",
+  "unexplained_empty_field",
+  "answer_source",
+]);
+
+/**
+ * 清除已经由解析对齐或人工补全解决的「原卷缺答案/缺解析」陈旧警告，
+ * 同时完整保留真正的疑错、公式残缺、控制字符等实质异常。
+ */
+export function pruneResolvedExtractionIssues(
+  issues: ReadonlyArray<ExtractionIssue> | null | undefined,
+  state: { answer?: string | null; analysis?: string | null },
+): ExtractionIssue[] {
+  if (!Array.isArray(issues) || !issues.length) return [];
+  const hasAnswer = Boolean(state.answer?.trim());
+  const hasAnalysis = Boolean(state.analysis?.trim());
+  if (!hasAnswer && !hasAnalysis) return [...issues];
+  return issues.filter((issue) => {
+    if (!issue) return false;
+    const isAbsentIssue = issue.kind === "absent" || RESOLVED_ABSENT_ISSUE_CODES.has(issue.code);
+    if (!isAbsentIssue) return true;
+    const field = issue.field ?? "";
+    if (hasAnswer && (field === "answer" || field.startsWith("answer."))) return false;
+    if (hasAnalysis && (field === "analysis" || field.startsWith("analysis."))) return false;
+    return true;
+  });
+}

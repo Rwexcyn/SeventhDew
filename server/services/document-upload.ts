@@ -13,7 +13,7 @@ import { uploadMetadataSchema } from "../../lib/api-contracts";
 import { DOC_MIME, DOCX_MIME, MAX_WORD_BYTES } from "../../lib/word-mime";
 import { nameImportedDocument } from "./document-naming";
 import { randomUUID } from "node:crypto";
-import { paperSetName, paperTitleKey, yearFromTitle } from "../../lib/paper-pairing";
+import { classifyDocumentName, paperSetName, paperTitleKey, yearFromTitle } from "../../lib/paper-pairing";
 
 
 const maxOriginalBytes = 100 * 1024 * 1024;
@@ -248,7 +248,15 @@ export async function uploadDocument(ownerId: string, form: FormData, targetScop
   }
 
   const rawExplicitRole = String(form.get("sourceRole") ?? "").trim();
-  const initialSourceRole = rawExplicitRole === "answer" ? "answer" : "paper";
+  // 显式指定优先；自动模式下，明确的纯参考解答/参考答案直接标为「解析」，
+  // 而「全解析 / 试题及参考解答」等合订版仍先按原卷落库（独立上传可出题，同套有配套纯原卷时再自动配对为解析）。
+  const initialSourceRole = rawExplicitRole === "answer"
+    ? "answer"
+    : rawExplicitRole === "paper"
+      ? "paper"
+      : classifyDocumentName(naming.name || file.name) === "pure_answer"
+        ? "answer"
+        : "paper";
   getSqlite().prepare("UPDATE documents SET source_role = ?, paired_document_id = NULL, paper_set_id = COALESCE(?, paper_set_id) WHERE id = ? AND owner_id = ?")
     .run(initialSourceRole, paperSetId, id, ownerId);
 

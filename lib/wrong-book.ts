@@ -1,5 +1,5 @@
 import "server-only";
-import { getSqlite } from "../db";
+import { getSqlite, prepareCached } from "../db";
 import { ensureDatabase } from "../db/bootstrap";
 import { documentScopeSql, type EducationScope } from "./education-scope";
 import { getApprovedQuestions } from "./question-repository";
@@ -43,21 +43,24 @@ const plainSelect = `q.id AS id, q.number AS number, q.type AS type, q.stem AS s
   COALESCE(q.wrong_group, '') AS wrongGroup, q.document_id AS documentId,
   q.page_number AS pageNumber, COALESCE(q.marked_wrong, 0) AS markedWrong, d.name AS documentName`;
 
+const WRONG_TAGS_SQL = `
+  SELECT qt.question_id AS questionId, t.name
+    FROM (SELECT DISTINCT value AS id FROM json_each(?)) ti
+    CROSS JOIN question_tags qt ON qt.question_id = ti.id
+    JOIN tags t ON t.id = qt.tag_id
+   ORDER BY t.name`;
+
 function hydrateWrongRows(rows: RawWrongRow[]): WrongQuestion[] {
   if (!rows.length) return [];
   const sqlite = getSqlite();
-  const ids = rows.map((row) => row.id);
-  const slots = ids.map(() => "?").join(",");
-  const tagRows = sqlite.prepare(
-    `SELECT qt.question_id AS questionId, t.name
-       FROM question_tags qt JOIN tags t ON t.id = qt.tag_id
-      WHERE qt.question_id IN (${slots}) ORDER BY t.name`,
-  ).all(...ids) as Array<{ questionId: string; name: string }>;
+  const tagRows = prepareCached(sqlite, WRONG_TAGS_SQL).all(
+    JSON.stringify(rows.map((row) => row.id)),
+  ) as Array<{ questionId: string; name: string }>;
   const tagsById = new Map<string, string[]>();
   for (const t of tagRows) {
-    const list = tagsById.get(t.questionId) ?? [];
-    list.push(t.name);
-    tagsById.set(t.questionId, list);
+    const list = tagsById.get(t.questionId);
+    if (list) list.push(t.name);
+    else tagsById.set(t.questionId, [t.name]);
   }
   return rows.map((row) => {
     let options: Array<{ key: string; content: string }> = [];
@@ -67,7 +70,8 @@ function hydrateWrongRows(rows: RawWrongRow[]): WrongQuestion[] {
         if (Array.isArray(parsed)) options = parsed;
       } catch {}
     }
-    const { optionsJson: _omit, ...rest } = row;
+    const rest = { ...row };
+    delete rest.optionsJson;
     return {
       ...rest,
       options,
@@ -98,7 +102,8 @@ export async function getSelfMarkedQuestions(
   if (group && group !== "__ungrouped__") params.push(group);
   if (tag) params.push(tag);
   params.push(limit);
-  const rows = sqlite.prepare(
+  const rows = prepareCached(
+    sqlite,
     `SELECT ${plainSelect}
        FROM questions q JOIN documents d ON d.id = q.document_id
       WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}${groupSql}${tagSql}
@@ -123,7 +128,8 @@ export async function getStudentWrongQuestions(
   const params: unknown[] = [ownerId, ...filter.params];
   if (tag) params.push(tag);
   params.push(limit);
-  const rows = sqlite.prepare(
+  const rows = prepareCached(
+    sqlite,
     `SELECT ${plainSelect},
        SUM(CASE WHEN ss.score < ai.max_score THEN 1 ELSE 0 END) AS wrongCount,
        COUNT(ss.submission_id) AS attemptCount
@@ -148,7 +154,8 @@ export async function getWrongBookGroups(ownerId: string, scope?: EducationScope
   await ensureDatabase();
   const sqlite = getSqlite();
   const filter = documentScopeSql(scope);
-  const rows = sqlite.prepare(
+  const rows = prepareCached(
+    sqlite,
     `SELECT COALESCE(NULLIF(TRIM(q.wrong_group), ''), '') AS name, COUNT(*) AS count
        FROM questions q JOIN documents d ON d.id = q.document_id
       WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}
@@ -169,12 +176,14 @@ export async function getWrongBookStats(ownerId: string, scope?: EducationScope)
   await ensureDatabase();
   const sqlite = getSqlite();
   const filter = documentScopeSql(scope);
-  const selfMarked = (sqlite.prepare(
+  const selfMarked = (prepareCached(
+    sqlite,
     `SELECT COUNT(*) AS total FROM questions q JOIN documents d ON d.id = q.document_id
       WHERE d.owner_id = ? AND q.status = 'approved' AND COALESCE(q.marked_wrong, 0) = 1${filter.sql}`,
   ).get(ownerId, ...filter.params) as { total: number }).total;
 
-  const studentWrong = (sqlite.prepare(
+  const studentWrong = (prepareCached(
+    sqlite,
     `SELECT COUNT(DISTINCT ss.question_id) AS total
        FROM submission_scores ss
        JOIN submissions s ON s.id = ss.submission_id
@@ -185,7 +194,8 @@ export async function getWrongBookStats(ownerId: string, scope?: EducationScope)
       WHERE a.owner_id = ? AND s.status = 'graded' AND ss.score < ai.max_score${filter.sql}`,
   ).get(ownerId, ...filter.params) as { total: number }).total;
 
-  const affected = sqlite.prepare(
+  const affected = prepareCached(
+    sqlite,
     `SELECT COUNT(DISTINCT s.student_id) AS total, COUNT(DISTINCT s.id) AS graded
        FROM submission_scores ss
        JOIN submissions s ON s.id = ss.submission_id
@@ -286,11 +296,9 @@ export async function buildRemedialPlan(
   const tagMap = new Map<string, string[]>();
   if (rawCandidates.length) {
     const candIds = rawCandidates.map((c) => c.id);
-    const candTagRows = sqlite.prepare(
-      `SELECT qt.question_id AS questionId, t.name
-         FROM question_tags qt JOIN tags t ON t.id = qt.tag_id
-        WHERE qt.question_id IN (${candIds.map(() => "?").join(",")})`,
-    ).all(...candIds) as Array<{ questionId: string; name: string }>;
+    const candTagRows = prepareCached(sqlite, WRONG_TAGS_SQL).all(
+      JSON.stringify(candIds),
+    ) as Array<{ questionId: string; name: string }>;
     for (const row of candTagRows) {
       const list = tagMap.get(row.questionId);
       if (list) list.push(row.name);

@@ -11,10 +11,19 @@ import {
   wrapBareLatex,
 } from "../lib/math-format";
 
+type ParsedTextPiece =
+  | { kind: "blank" }
+  | { kind: "plain"; value: string }
+  | { kind: "bare"; parts: Array<{ kind: "math"; value: string; display: boolean } | { kind: "plain"; value: string }> };
+
+type ParsedToken =
+  | { type: "math"; display: boolean; parts: Array<{ kind: "blank" } | { kind: "math"; value: string }>; hasBlank: boolean }
+  | { type: "text"; pieces: ParsedTextPiece[] };
+
 const MAX_KATEX_CACHE = 4000;
 const MAX_TOKEN_CACHE = 2000;
 const katexHtmlCache = new Map<string, string | null>();
-const tokenCache = new Map<string, ReturnType<typeof scanMathText>>();
+const parsedTokenCache = new Map<string, ParsedToken[]>();
 
 function lruSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
   if (map.has(key)) map.delete(key);
@@ -51,30 +60,45 @@ export function renderKatexToHtml(latex: string, display: boolean): string | nul
   return html;
 }
 
-function getCachedTokens(text: string) {
-  if (tokenCache.has(text)) {
-    const cached = tokenCache.get(text)!;
-    tokenCache.delete(text);
-    tokenCache.set(text, cached);
-    return cached;
+/** Parse and cache the entire token/blank/bare-LaTeX AST once per distinct input string. */
+function getParsedTokens(text: string): ParsedToken[] {
+  const hit = parsedTokenCache.get(text);
+  if (hit) {
+    parsedTokenCache.delete(text);
+    parsedTokenCache.set(text, hit);
+    return hit;
   }
-  const tokens = scanMathText(repairDisplayText(text));
-  lruSet(tokenCache, text, tokens, MAX_TOKEN_CACHE);
-  return tokens;
-}
-
-function textWithBareLatex(value: string, keyPrefix: string) {
-  const wrapped = wrapBareLatex(value);
-  if (wrapped === value) return <span key={keyPrefix}>{value}</span>;
-  return (
-    <span key={keyPrefix}>
-      {scanMathText(wrapped).map((token, index) =>
-        token.type === "math"
-          ? renderKatex(token.value, token.display, `${keyPrefix}-m${index}`)
-          : <span key={`${keyPrefix}-t${index}`}>{unescapeTextLiterals(token.value)}</span>,
-      )}
-    </span>
-  );
+  const rawTokens = scanMathText(repairDisplayText(text));
+  const parsed: ParsedToken[] = rawTokens.map((token) => {
+    if (token.type === "math") {
+      const blanks = splitMathBlanks(token.value);
+      const hasBlank = blanks.some((part) => part.type === "blank");
+      return {
+        type: "math",
+        display: token.display,
+        hasBlank,
+        parts: hasBlank
+          ? blanks.map((part) => (part.type === "blank" ? { kind: "blank" as const } : { kind: "math" as const, value: part.value }))
+          : [{ kind: "math" as const, value: token.value }],
+      };
+    }
+    const pieces: ParsedTextPiece[] = splitOutsideBlanks(token.value).map((part) => {
+      if (part.type === "blank") return { kind: "blank" as const };
+      const wrapped = wrapBareLatex(part.value);
+      if (wrapped === part.value) return { kind: "plain" as const, value: part.value };
+      return {
+        kind: "bare" as const,
+        parts: scanMathText(wrapped).map((sub) =>
+          sub.type === "math"
+            ? { kind: "math" as const, value: sub.value, display: sub.display }
+            : { kind: "plain" as const, value: unescapeTextLiterals(sub.value) },
+        ),
+      };
+    });
+    return { type: "text", pieces };
+  });
+  lruSet(parsedTokenCache, text, parsed, MAX_TOKEN_CACHE);
+  return parsed;
 }
 
 function renderKatex(latex: string, display: boolean, key: string) {
@@ -94,37 +118,47 @@ function renderKatex(latex: string, display: boolean, key: string) {
   );
 }
 
-function renderText(value: string, keyPrefix: string) {
-  return splitOutsideBlanks(value).map((part, index) =>
-    part.type === "blank"
-      ? <span key={`${keyPrefix}-b${index}`} className="math-blank" role="img" aria-label="填空横线" />
-      : textWithBareLatex(part.value, `${keyPrefix}-p${index}`),
-  );
+function renderTextPieces(pieces: ParsedTextPiece[], keyPrefix: string) {
+  return pieces.map((part, index) => {
+    if (part.kind === "blank") {
+      return <span key={`${keyPrefix}-b${index}`} className="math-blank" role="img" aria-label="填空横线" />;
+    }
+    if (part.kind === "plain") {
+      return <span key={`${keyPrefix}-p${index}`}>{part.value}</span>;
+    }
+    return (
+      <span key={`${keyPrefix}-p${index}`}>
+        {part.parts.map((sub, subIndex) =>
+          sub.kind === "math"
+            ? renderKatex(sub.value, sub.display, `${keyPrefix}-p${index}-m${subIndex}`)
+            : <span key={`${keyPrefix}-p${index}-t${subIndex}`}>{sub.value}</span>,
+        )}
+      </span>
+    );
+  });
 }
 
-function renderMath(latex: string, display: boolean, keyPrefix: string) {
-  const parts = splitMathBlanks(latex);
-  const hasBlank = parts.some((part) => part.type === "blank");
-  if (!hasBlank) return renderKatex(latex, display, keyPrefix);
+function renderParsedMath(token: Extract<ParsedToken, { type: "math" }>, keyPrefix: string) {
+  if (!token.hasBlank) return renderKatex(token.parts[0].kind === "math" ? token.parts[0].value : "", token.display, keyPrefix);
   return (
-    <span key={keyPrefix} className={display ? "math-display" : "math-inline"}>
-      {parts.map((part, index) =>
-        part.type === "blank"
+    <span key={keyPrefix} className={token.display ? "math-display" : "math-inline"}>
+      {token.parts.map((part, index) =>
+        part.kind === "blank"
           ? <span key={`${keyPrefix}-b${index}`} className="math-blank" role="img" aria-label="填空横线" />
-          : renderKatex(part.value, display, `${keyPrefix}-m${index}`),
+          : renderKatex(part.value, token.display, `${keyPrefix}-m${index}`),
       )}
     </span>
   );
 }
 
 export const MathText = memo(function MathText({ text, className = "" }: { text: string; className?: string }) {
-  const tokens = getCachedTokens(text);
+  const tokens = getParsedTokens(text);
   return (
     <span className={`math-text ${className}`.trim()}>
       {tokens.map((token, index) =>
         token.type === "math"
-          ? renderMath(token.value, token.display, `math-${index}`)
-          : <span key={`text-${index}`}>{renderText(token.value, `text-${index}`)}</span>,
+          ? renderParsedMath(token, `math-${index}`)
+          : <span key={`text-${index}`}>{renderTextPieces(token.pieces, `text-${index}`)}</span>,
       )}
     </span>
   );

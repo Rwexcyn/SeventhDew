@@ -207,6 +207,7 @@ export type ReviewDocument = {
   textbook?: string | null;
   school?: string | null;
   status: string;
+  sourceRole?: "paper" | "answer";
   pageCount: number;
   questionCount: number;
   approvedCount: number;
@@ -226,4 +227,25 @@ export type ReviewDocument = {
   modelProvider?: string | null;
   /** Present for papers imported from Word: how faithfully formulas and images were read. */
   wordImport?: WordImportSummary | null;
+};
+
+export type ReviewSetDocument = {
+  id: string;
+  name: string;
+  shortName: string;
+  role: "paper" | "answer";
+  status: string;
+  jobStatus?: string | null;
+  pageCount: number;
+  questionCount: number;
+  approvedCount: number;
+  pairedAnswerCount: number;
+  pairedDocumentId?: string | null;
+};
+
+export type ReviewSetContext = {
+  setId: string;
+  setName: string;
+  papers: ReviewSetDocument[];
+  answers: ReviewSetDocument[];
 };

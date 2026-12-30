@@ -7,6 +7,7 @@ import { getDocumentIntegrity, integrityError } from "../../../../../lib/documen
 import { readJsonPayload } from "../../../../../lib/request-payload";
 import { deleteDocuments, DocumentBulkActionError, type BulkDeleteMode } from "../../../../../lib/document-bulk-actions";
 import { canTransitionDocument, documentStatuses } from "../../../../../lib/document-state";
+import { findBestPaperForAnswer } from "../../../../../lib/paper-pairing";
 
 
 export async function PATCH(request: Request, context: { params: Promise<{ documentId: string }> }) {
@@ -16,6 +17,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ docum
   const parsed = await readJsonPayload<{
     name?: string;
     paperFolderId?: string | null;
+    sourceRole?: "paper" | "answer";
     status?: string;
     subject?: string;
     grade?: string;
@@ -29,8 +31,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ docum
   if (!parsed.ok) return parsed.response;
   const payload = parsed.value;
   if ((payload.name !== undefined && (typeof payload.name !== "string" || !payload.name.trim() || payload.name.length > 180))
-    || (payload.paperFolderId !== undefined && payload.paperFolderId !== null && typeof payload.paperFolderId !== "string")) {
-    return Response.json({ error: "试卷名称或文件夹无效" }, { status: 400 });
+    || (payload.paperFolderId !== undefined && payload.paperFolderId !== null && typeof payload.paperFolderId !== "string")
+    || (payload.sourceRole !== undefined && payload.sourceRole !== "paper" && payload.sourceRole !== "answer")) {
+    return Response.json({ error: "试卷名称、角色或文件夹无效" }, { status: 400 });
   }
   const textFields = [payload.subject, payload.grade, payload.examType, payload.region, payload.textbook, payload.school, payload.error];
   if ((payload.status !== undefined && typeof payload.status !== "string")
@@ -51,8 +54,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ docum
   }
   const outcome = sqliteTransaction((transaction) => {
     const document = transaction.prepare(
-      "SELECT status FROM documents WHERE id = ? AND owner_id = ?",
-    ).get(documentId, ownerId) as { status: string } | undefined;
+      "SELECT name, status, paper_set_id AS paperSetId, page_count AS pageCount FROM documents WHERE id = ? AND owner_id = ?",
+    ).get(documentId, ownerId) as { name: string; status: string; paperSetId: string | null; pageCount: number } | undefined;
     if (!document) return { error: "文档不存在", statusCode: 404 } as const;
     if (payload.status === "failed" && ["reviewing", "complete"].includes(document.status)
       && getDocumentIntegrity(transaction, documentId)?.reviewReady) {
@@ -84,11 +87,43 @@ export async function PATCH(request: Request, context: { params: Promise<{ docum
       if (!integrity.reviewReady) return { error: integrityError(integrity), statusCode: 409 } as const;
     }
 
+    const timestamp = now();
     const assignments = ["updated_at = ?"];
-    const values: unknown[] = [now()];
+    const values: unknown[] = [timestamp];
     const add = (column: string, value: unknown) => { assignments.push(`${column} = ?`); values.push(value); };
     if (payload.name !== undefined) add("name", payload.name.trim());
     if (payload.paperFolderId !== undefined) add("paper_folder_id", payload.paperFolderId || null);
+    let settledAnswerJob = false;
+    if (payload.sourceRole !== undefined) {
+      add("source_role", payload.sourceRole);
+      if (payload.sourceRole === "paper") {
+        add("paired_document_id", null);
+      } else if (document.paperSetId) {
+        const paperSiblings = transaction.prepare(
+          `SELECT id, name FROM documents
+            WHERE paper_set_id = ? AND owner_id = ? AND id <> ?
+              AND COALESCE(source_role, 'paper') = 'paper' AND source_removed_at IS NULL`,
+        ).all(document.paperSetId, ownerId, documentId) as Array<{ id: string; name: string }>;
+        const matched = findBestPaperForAnswer(document.name, paperSiblings);
+        if (matched) add("paired_document_id", matched.id);
+      }
+      // 手动将 0 题纯解析切为「解析」时，若分页图已完整且无运行中的 processing 租约，安全收口为 complete 释放队列
+      if (payload.sourceRole === "answer" && !payload.status && ["extracting", "failed", "awaiting_model"].includes(document.status)) {
+        const activeProcessing = transaction.prepare(
+          "SELECT 1 FROM document_jobs WHERE document_id = ? AND status = 'processing' LIMIT 1",
+        ).get(documentId);
+        const qCount = (transaction.prepare("SELECT COUNT(*) AS count FROM questions WHERE document_id = ?").get(documentId) as { count: number }).count;
+        const storedPages = (transaction.prepare("SELECT COUNT(*) AS count FROM pages WHERE document_id = ?").get(documentId) as { count: number }).count;
+        if (!activeProcessing && qCount === 0 && storedPages > 0 && storedPages === document.pageCount) {
+          transaction.prepare(
+            "UPDATE document_jobs SET status = 'complete', lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL, last_error = NULL, stream_phase = 'complete', stream_message = '已归类为解析文档，等待按套对齐', finished_at = ?, updated_at = ? WHERE document_id = ? AND status IN ('queued','retry_wait','paused','failed')",
+          ).run(timestamp, timestamp, documentId);
+          add("status", "complete");
+          add("error", null);
+          settledAnswerJob = true;
+        }
+      }
+    }
     if (payload.status) add("status", payload.status);
     if (payload.subject !== undefined) add("subject", payload.subject || null);
     if (payload.grade !== undefined) add("grade", payload.grade || null);
@@ -113,7 +148,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ docum
           WHERE f.id = questions.folder_id AND f.owner_id = d.owner_id
             AND f.subject = COALESCE(NULLIF(d.subject, ''), '数学') AND f.stage = (${documentStageSql()}))`).run(documentId);
     }
-    return { saved: true, status: payload.status ?? document.status } as const;
+    return { saved: true, status: payload.status ?? (settledAnswerJob ? "complete" : document.status) } as const;
   });
   if ("error" in outcome) return Response.json({ error: outcome.error }, { status: outcome.statusCode });
   return Response.json(outcome);

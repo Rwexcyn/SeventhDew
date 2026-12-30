@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { PaperDifficultyCurve } from "../lib/paper-master";
+import type { PaperDifficultyCurve } from "../lib/paper-difficulty-curve";
 
 const TIER_Y_LABELS = [
   { val: 4.0, label: "压轴" },

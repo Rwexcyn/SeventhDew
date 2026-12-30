@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { CalendarPlus, ChevronRight, ClipboardList, FilePlus2, FileText, Files, Folder, FolderPlus, Inbox, MoreHorizontal, Pencil, Plus, Search, Sparkles, Trash2, TriangleAlert } from "lucide-react";
+import { CalendarPlus, ChevronRight, ClipboardList, FilePlus2, FileText, Files, Folder, FolderPlus, Inbox, MoreHorizontal, Pencil, Plus, Search, Sparkles, Tag, Trash2, TriangleAlert } from "lucide-react";
 import { isEducationStage, stageLabel } from "../lib/education-taxonomy";
 import { gradeMismatch } from "../lib/grade-from-filename";
 import { paperDisplayFileName, paperDisplaySubtitle, paperDisplayTitle, paperSearchText } from "../lib/paper-display";
@@ -147,6 +147,8 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
     };
   }, [openMenu]);
 
+  const folderById = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders]);
+
   const breadcrumbs = useMemo(() => {
     const path: PaperFolderRecord[] = [];
     let cursor = currentFolder;
@@ -154,23 +156,42 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
     while (cursor && !visited.has(cursor.id)) {
       visited.add(cursor.id);
       path.unshift(cursor);
-      cursor = folders.find((folder) => folder.id === cursor?.parentId);
+      cursor = cursor.parentId ? folderById.get(cursor.parentId) : undefined;
     }
     return path;
-  }, [currentFolder, folders]);
+  }, [currentFolder, folderById]);
 
-  const folderPath = useCallback((folder: PaperFolderRecord) => {
-    const names = [folder.name];
-    let parent = folders.find((item) => item.id === folder.parentId);
-    const visited = new Set([folder.id]);
-    while (parent && !visited.has(parent.id)) {
-      visited.add(parent.id);
-      names.unshift(parent.name);
-      const pid = parent.parentId;
-      parent = folders.find((item) => item.id === pid);
+  const folderPathMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const folder of folders) {
+      const names = [folder.name];
+      let parent = folder.parentId ? folderById.get(folder.parentId) : undefined;
+      const visited = new Set([folder.id]);
+      while (parent && !visited.has(parent.id)) {
+        visited.add(parent.id);
+        names.unshift(parent.name);
+        parent = parent.parentId ? folderById.get(parent.parentId) : undefined;
+      }
+      map.set(folder.id, names.join(" / "));
     }
-    return names.join(" / ");
-  }, [folders]);
+    return map;
+  }, [folders, folderById]);
+
+  const folderPath = useCallback((folder: PaperFolderRecord) => folderPathMap.get(folder.id) ?? folder.name, [folderPathMap]);
+
+  const folderChildCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const folder of folders) {
+      if (folder.parentId) counts.set(folder.parentId, (counts.get(folder.parentId) ?? 0) + 1);
+    }
+    for (const paper of papers) {
+      if (paper.folderId) counts.set(paper.folderId, (counts.get(paper.folderId) ?? 0) + 1);
+    }
+    return counts;
+  }, [folders, papers]);
+
+  const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
+  const expandedKeySet = useMemo(() => new Set(expandedKeys), [expandedKeys]);
 
   const deferredSearch = useDeferredValue(search);
   const normalizedSearch = deferredSearch.trim().toLocaleLowerCase("zh-CN");
@@ -204,7 +225,10 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
       assembledCount: papers.length - uploadedSets.length,
     };
   }, [allPapersView, currentFolderId, folders, papers, normalizedSearch, folderPath, kind, gradeFilter, subjectFilter, yearFilter, sortMode]);
-  const selectedPapers = visiblePapers.filter(paper => selectedKeys.includes(paperKey(paper)));
+  const selectedPapers = useMemo(
+    () => visiblePapers.filter((paper) => selectedKeySet.has(paperKey(paper))),
+    [visiblePapers, selectedKeySet],
+  );
   const allSelected = visiblePapers.length > 0 && selectedPapers.length === visiblePapers.length;
   const canDeleteSelection = selectedPapers.length > 0 && selectedPapers.every(paper => paper.kind === "assembled" || !paper.sourceRemoved);
   const selectedRecognizableSets = selectedPapers.filter(
@@ -563,7 +587,7 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
 
   function treeChildren(parentId: string | null, depth = 0): React.ReactNode {
     return folders.filter((folder) => folder.parentId === parentId).map((folder) => {
-      const itemCount = folders.filter((item) => item.parentId === folder.id).length + papers.filter((paper) => paper.folderId === folder.id).length;
+      const itemCount = folderChildCounts.get(folder.id) ?? 0;
       return <div key={folder.id}><button type="button" className={folder.id === currentFolderId ? "active" : ""} style={{ paddingLeft: `${10 + depth * 13}px` }} onClick={() => openFolder(folder.id)}><Folder size={13} /><span>{folder.name}</span><b>{itemCount}</b></button>{treeChildren(folder.id, depth + 1)}</div>;
     });
   }
@@ -574,17 +598,67 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
       if (menu) {
         const anchor = details.getBoundingClientRect();
         const bounds = menu.getBoundingClientRect();
-        menu.style.left = `${Math.max(12, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - 12))}px`;
-        menu.style.top = `${Math.max(12, Math.min(anchor.bottom + 6, window.innerHeight - bounds.height - 12))}px`;
+        const margin = 12;
+        const gap = 6;
+        const spaceBelow = window.innerHeight - anchor.bottom - margin;
+        const spaceAbove = anchor.top - margin;
+        const top = spaceBelow < bounds.height + gap && spaceAbove > spaceBelow
+          ? Math.max(margin, anchor.top - bounds.height - gap)
+          : Math.max(margin, Math.min(anchor.bottom + gap, window.innerHeight - bounds.height - margin));
+        menu.style.left = `${Math.max(margin, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - margin))}px`;
+        menu.style.top = `${Math.round(top)}px`;
       }
       setOpenMenu(key);
     }
     else setOpenMenu((current) => current === key ? null : current);
   }
 
+  async function toggleFileRole(fileId: string, currentRole: "paper" | "answer") {
+    const nextRole: "paper" | "answer" = currentRole === "answer" ? "paper" : "answer";
+    await run(async () => {
+      const response = await fetch(`/api/documents/${fileId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sourceRole: nextRole }),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "切换文件角色失败");
+      setPapers((items) => items.map((item) => {
+        if (!item.files.some((f) => f.id === fileId)) return item;
+        const files = item.files.map((f) => f.id === fileId ? { ...f, role: nextRole } : f);
+        return {
+          ...item,
+          files,
+          answerFileCount: files.filter((f) => !f.removed && f.role === "answer").length,
+        };
+      }));
+      setNotice(`已切换为「${nextRole === "answer" ? "解析" : "原卷"}」`);
+      router.refresh();
+    });
+  }
+
+  async function reconcileSetRoles(setId: string, title: string) {
+    await run(async () => {
+      const response = await fetch(`/api/paper-sets/${setId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "reconcile_roles" }),
+      });
+      const result = await response.json().catch(() => ({})) as {
+        error?: string;
+        paperCount?: number;
+        answerCount?: number;
+        updatedCount?: number;
+      };
+      if (!response.ok) throw new Error(result.error ?? "智能识别原卷/解析失败");
+      setNotice(`「${title}」已完成角色纠偏：${result.paperCount ?? 0} 份原卷 · ${result.answerCount ?? 0} 份解析`);
+      router.refresh();
+    });
+  }
+
   return <div className="paper-library-page">
     <header className="paper-library-header"><div><h1>试卷库</h1><p>{sets.length} 套原卷 · {fileCount} 份文件 · {assembledCount} 份组卷作品</p></div><div className="resource-actions"><Link href="/?import=1" className="btn"><FileText size={16} />上传原卷</Link><Link href="/papers/new" className="btn btn-primary"><Plus size={17} /> 新建组卷</Link></div></header>
-    <div className="resource-tabs" role="tablist" aria-label="试卷类型">{([['all', '全部试卷'], ['uploaded', '上传原卷'], ['assembled', '组卷作品']] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={kind === value} disabled={busy} onClick={() => { setKind(value); setOpenMenu(null); }}>{label}<span>{papers.filter(p => value === 'all' || p.kind === value).length}</span></button>)}<button className="resource-folder-toggle" aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><Folder size={15} /> 文件夹管理</button></div>
+    <div className="resource-tabs" role="tablist" aria-label="试卷类型">{([['all', '全部试卷', papers.length], ['uploaded', '上传原卷', sets.length], ['assembled', '组卷作品', assembledCount]] as const).map(([value, label, count]) => <button key={value} role="tab" aria-selected={kind === value} disabled={busy} onClick={() => { setKind(value); setOpenMenu(null); }}>{label}<span>{count}</span></button>)}<button className="resource-folder-toggle" aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><Folder size={15} /> 文件夹管理</button></div>
     <div className={`paper-library-shell asset-library${foldersOpen || !allPapersView ? " with-folders" : ""}`}>
       {(foldersOpen || !allPapersView) && <aside className="paper-folder-tree">
         <button type="button" className={allPapersView ? "active" : ""} onClick={openAllPapers}><Files size={14} /><span>所有文件夹</span></button>
@@ -637,7 +711,8 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
             const menuKey = paperKey(paper);
             const uploaded = paper.kind === "uploaded";
             const displayTitle = paperDisplayTitle(paper.title, paper.kind);
-            const expanded = expandedKeys.includes(menuKey);
+            const expanded = expandedKeySet.has(menuKey);
+            const selectedRow = selectedKeySet.has(menuKey);
             const previewUrl = uploaded
               ? paper.primaryDocumentId ? `/papers/uploaded/${paper.primaryDocumentId}` : null
               : `/papers/${paper.id}/preview`;
@@ -656,8 +731,8 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
             // 类型不再单占一列：并进副标题，给试卷名称让出宽度（文件夹展开时尤其明显）。
             const typeLabel = uploaded ? "原卷套" : "组卷作品";
             return <Fragment key={menuKey}>
-              <tr data-kind={paper.kind} aria-selected={selectedKeys.includes(menuKey)}>
-                <td className="asset-selection"><SelectionCheckbox label={`选择试卷 ${displayTitle}`} checked={selectedKeys.includes(menuKey)} disabled={busy} onChange={() => togglePaper(paper)} /></td>
+              <tr data-kind={paper.kind} aria-selected={selectedRow}>
+                <td className="asset-selection"><SelectionCheckbox label={`选择试卷 ${displayTitle}`} checked={selectedRow} disabled={busy} onChange={() => togglePaper(paper)} /></td>
                 <td className="asset-name-column">
                   <div className="asset-identity">
                     {uploaded
@@ -712,7 +787,19 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
                       const state = fileState(file);
                       const displayName = paperDisplayFileName(file.name, file.role);
                       return <li key={file.id} className={file.removed ? "removed" : ""}>
-                        <span className={`file-icon${file.role === "answer" ? " muted" : ""}`}>{file.role === "answer" ? "解析" : "原卷"}</span>
+                        {file.removed ? (
+                          <span className={`file-icon${file.role === "answer" ? " muted" : ""}`}>{file.role === "answer" ? "解析" : "原卷"}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`file-icon wb-file-role-btn ${file.role}${file.role === "answer" ? " muted" : ""}`}
+                            disabled={busy}
+                            title={`当前为「${file.role === "answer" ? "解析" : "原卷"}」，点击切换为「${file.role === "answer" ? "原卷" : "解析"}」`}
+                            onClick={() => void toggleFileRole(file.id, file.role)}
+                          >
+                            {file.role === "answer" ? "解析" : "原卷"}
+                          </button>
+                        )}
                         {file.removed
                           ? <span className="asset-file-name" title={displayName}>{displayName}</span>
                           : <Link href={`/review/${file.id}`} title={displayName}>{displayName}</Link>}
@@ -722,6 +809,7 @@ export function PaperLibrary({ initialFolders, initialPapers, requestedFolderId 
                     }) : <li className="file-empty">这套还没有文件</li>}
                   </ul>
                   {paper.setId ? <div className="asset-expand-actions">
+                    {liveFiles.length > 1 && <button type="button" className="btn btn-small" disabled={busy} onClick={() => void reconcileSetRoles(paper.setId!, displayTitle)}><Tag size={13} /> 智能识别原卷/解析</button>}
                     <RecognizeSetButton setId={paper.setId} hasQuestions={paper.questionCount > 0} missingAnswers={paper.missingAnswerCount} multiFile={liveFiles.length > 1} />
                     {paper.missingAnalysisCount > 0 && <GenerateAnalysisButton setId={paper.setId} count={paper.missingAnalysisCount} />}
                     {editUrl && <Link className="btn btn-small" href={editUrl}>打开审核</Link>}

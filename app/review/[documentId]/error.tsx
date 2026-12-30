@@ -7,7 +7,7 @@ export default function ReviewError({ error, reset }: { error: Error & { digest?
   useEffect(() => { console.error("审核页加载失败", error); }, [error]);
 
   return (
-    <div className="page-shell">
+    <div className="page-shell review-error-shell">
       <section className="card extraction-empty">
         <div className="empty-progress-panel">
           <h1>审核页暂时无法加载</h1>

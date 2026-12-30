@@ -6,6 +6,9 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
 import * as schema from "./schema";
 import { assertSqliteProvider } from "./provider";
+import { prepareCached } from "../lib/sqlite-cache";
+
+export { prepareCached };
 
 type AppDatabase = ReturnType<typeof createDrizzle>;
 
@@ -65,35 +68,8 @@ export function getSqlite() {
   return globalThis.__JIANTI_SQLITE__;
 }
 
-const MAX_STATEMENT_CACHE = 256;
-const statementCaches = new WeakMap<Database.Database, Map<string, Database.Statement>>();
-
-function getCachedStatement(sqlite: Database.Database, sql: string, raw: boolean) {
-  let cache = statementCaches.get(sqlite);
-  if (!cache) {
-    cache = new Map();
-    statementCaches.set(sqlite, cache);
-  }
-  const key = `${raw ? "Q" : "R"}:${sql}`;
-  let statement = cache.get(key);
-  if (statement) {
-    // LRU touch
-    cache.delete(key);
-    cache.set(key, statement);
-    return statement;
-  }
-  statement = sqlite.prepare(sql);
-  if (raw) statement.raw(true);
-  if (cache.size >= MAX_STATEMENT_CACHE) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey !== undefined) cache.delete(oldestKey);
-  }
-  cache.set(key, statement);
-  return statement;
-}
-
 function query(sql: string, params: unknown[], method: "run" | "all" | "values" | "get") {
-  const statement = getCachedStatement(getSqlite(), sql, method !== "run");
+  const statement = prepareCached(getSqlite(), sql, method !== "run");
   if (method === "run") {
     const result = statement.run(...params);
     return Promise.resolve({ rows: [], changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid });
@@ -107,7 +83,7 @@ function batchQuery(batch: Array<{ sql: string; params: unknown[]; method: "run"
   sqlite.exec("BEGIN IMMEDIATE");
   try {
     const results = batch.map(({ sql, params, method }) => {
-      const statement = getCachedStatement(sqlite, sql, method !== "run");
+      const statement = prepareCached(sqlite, sql, method !== "run");
       if (method === "run") {
         const result = statement.run(...params);
         return { rows: [], changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid };

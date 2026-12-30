@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { isVariationQuestion } from "../lib/question-provenance";
 import { flyDewToTarget, triggerCelebration } from "../lib/motion-fx";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   ArrowDown,
@@ -80,13 +80,17 @@ const QuestionImageStudio = dynamic(
   { ssr: false },
 );
 
+const BANK_DATE_FORMATTER = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai" });
+function formatBankDate(value: string) {
+  return BANK_DATE_FORMATTER.format(new Date(value));
+}
+
 type QuestionCardItemProps = {
   question: QuestionWithSource;
   checked: boolean;
   inBasket: boolean;
   expanded: boolean;
   editingNote: boolean;
-  noteDraft: string;
   noteSaving: boolean;
   wrongBusy: boolean;
   selectionBusy: boolean;
@@ -98,9 +102,8 @@ type QuestionCardItemProps = {
   onSelectSource: (documentId: string) => void;
   onSelectTag: (tag: string) => void;
   onStartEditNote: (question: QuestionWithSource, currentlyEditing: boolean) => void;
-  onNoteDraftChange: (value: string) => void;
   onCancelEditNote: () => void;
-  onSaveNote: (questionId: string) => void;
+  onSaveNote: (questionId: string, draft: string) => void;
   onToggleWrong: (question: QuestionWithSource) => void;
   onPresent: (question: QuestionWithSource) => void;
   onIllustrate: (question: QuestionWithSource) => void;
@@ -115,7 +118,6 @@ const QuestionCardItem = memo(function QuestionCardItem({
   inBasket,
   expanded,
   editingNote,
-  noteDraft,
   noteSaving,
   wrongBusy,
   selectionBusy,
@@ -127,7 +129,6 @@ const QuestionCardItem = memo(function QuestionCardItem({
   onSelectSource,
   onSelectTag,
   onStartEditNote,
-  onNoteDraftChange,
   onCancelEditNote,
   onSaveNote,
   onToggleWrong,
@@ -137,19 +138,25 @@ const QuestionCardItem = memo(function QuestionCardItem({
   onEdit,
   onToggleBasket,
 }: QuestionCardItemProps) {
+  const [noteDraft, setNoteDraft] = useState(question.teacherNote ?? "");
+  const [prevEditingNote, setPrevEditingNote] = useState(editingNote);
+  if (prevEditingNote !== editingNote) {
+    setPrevEditingNote(editingNote);
+    if (editingNote) setNoteDraft(question.teacherNote ?? "");
+  }
   const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || friendlyDocName(question.source.documentName);
   const used = question.lastUsed;
   const usageCount = question.usageCount ?? (used ? 1 : 0);
   const usageKindLabel = used?.kind === "presentation" ? "已讲" : used?.kind === "assignment" ? "已布置" : "已用";
   const usageLabel = useMemo(
-    () => (used ? [used.paperTitle, used.className, new Date(used.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })].filter(Boolean).join(" · ") : undefined),
+    () => (used ? [used.paperTitle, used.className, formatBankDate(used.usedAt)].filter(Boolean).join(" · ") : undefined),
     [used],
   );
   const usageTooltip = useMemo(() => {
     if (!question.usageHistory?.length) return usageLabel;
     return question.usageHistory.map((item) => {
       const prefix = item.kind === "presentation" ? "投屏讲评" : item.kind === "assignment" ? "作业" : "组卷";
-      const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+      const date = formatBankDate(item.usedAt);
       return `${prefix}：${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
     }).join("\n");
   }, [question.usageHistory, usageLabel]);
@@ -279,7 +286,7 @@ const QuestionCardItem = memo(function QuestionCardItem({
             <span><History size={12} /> 使用履历（共 {usageCount} 次）：</span>
             {(question.usageHistory?.length ? question.usageHistory : [used]).map((item, idx) => {
               const tag = item.kind === "presentation" ? "课堂讲评" : item.kind === "assignment" ? "作业" : "组卷";
-              const date = new Date(item.usedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+              const date = formatBankDate(item.usedAt);
               const text = `${tag} · ${item.paperTitle}${item.className ? `（${item.className}）` : ""} · ${date}`;
               return item.paperId
                 ? <Link key={idx} href={"/papers/" + encodeURIComponent(item.paperId)}>{text}</Link>
@@ -296,14 +303,14 @@ const QuestionCardItem = memo(function QuestionCardItem({
               rows={2}
               maxLength={4000}
               value={noteDraft}
-              onChange={(event) => onNoteDraftChange(event.target.value)}
+              onChange={(event) => setNoteDraft(event.target.value)}
               placeholder="例：学生易漏讨论 a=0；第(2)问可用数形结合秒杀；讲透约 8 分钟"
               autoFocus
             />
           </label>
           <div className="teacher-note-inline-actions">
             <button type="button" className="btn btn-small" disabled={noteSaving} onClick={onCancelEditNote}>取消</button>
-            <button type="button" className="btn btn-primary btn-small" disabled={noteSaving} onClick={() => onSaveNote(question.id)}>
+            <button type="button" className="btn btn-primary btn-small" disabled={noteSaving} onClick={() => onSaveNote(question.id, noteDraft)}>
               {noteSaving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} 保存批注
             </button>
           </div>
@@ -405,8 +412,9 @@ export function QuestionBank({
   const [excludeRecentDays, setExcludeRecentDays] = useState("");
   const [hasNoteOnly, setHasNoteOnly] = useState(false);
   const [noteEditorId, setNoteEditorId] = useState<string | null>(null);
-  const [noteDraft, setNoteDraft] = useState("");
   const [noteSaving, setNoteSaving] = useState(false);
+  const noteSavingRef = useRef(false);
+  useEffect(() => { noteSavingRef.current = noteSaving; }, [noteSaving]);
   const [gradeFilter, setGradeFilter] = useState("");
   const [difficultyFilter, setDifficultyFilter] = useState<"" | QuestionDifficulty>("");
   const [showOptionsInline, setShowOptionsInline] = useState(true);
@@ -429,9 +437,9 @@ export function QuestionBank({
       : availableTags
   );
   const [bankTagCounts, setBankTagCounts] = useState<Record<string, number>>(tagCounts ?? {});
-  const [source, setSource] = useState(requestedDocumentId ?? "全部");
+  const [source, setSource] = useState(requestedDocumentId?.trim() || "全部");
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [bankStats, setBankStats] = useState(stats);
   const [deleting, setDeleting] = useState(false);
@@ -478,6 +486,12 @@ export function QuestionBank({
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [presenterState, setPresenterState] = useState<{ title: string; questions: PresenterQuestion[]; initialIndex?: number } | null>(null);
   const [wrongBusyId, setWrongBusyId] = useState("");
+  const wrongBusyIdRef = useRef("");
+  const basketRef = useRef(basket);
+  useEffect(() => {
+    wrongBusyIdRef.current = wrongBusyId;
+    basketRef.current = basket;
+  }, [wrongBusyId, basket]);
   const [exportingPptx, setExportingPptx] = useState(false);
 
   // Clear selection on scope changes without forcing an extra synchronous loading flicker during search typing.
@@ -488,18 +502,24 @@ export function QuestionBank({
     setSelectedQuestions([]);
     setDeleteError("");
   }
+  const fetchScope = `${selectionScope}::${refreshKey}`;
+  const initialFetchScopeRef = useRef(fetchScope);
+  const hasFetchedRef = useRef(false);
   const selectionBusy = loading || deleting || moving || Boolean(searchError);
   const selected = selectedQuestions;
   const selectedIds = useMemo(() => new Set(selected.map((question) => question.id)), [selected]);
   const years = useMemo(() => [...new Set(bankSources.map(item => item.year).filter((value): value is number => value !== null))].sort((a, b) => b - a), [bankSources]);
   const schools = useMemo(() => [...new Set(bankSources.flatMap(item => item.school ? [item.school] : []))], [bankSources]);
   const exams = useMemo(() => [...new Set(bankSources.flatMap(item => item.examType ? [item.examType] : []))], [bankSources]);
+  const folderById = useMemo(() => new Map(bankFolders.map((folder) => [folder.id, folder])), [bankFolders]);
   const textbookOptions = useMemo(() => {
     const options = textbookEditions(subject, stage);
     return options.includes(profileDraft.textbook) ? options : [profileDraft.textbook, ...options];
   }, [profileDraft.textbook, stage, subject]);
 
   useEffect(() => {
+    if (!hasFetchedRef.current && fetchScope === initialFetchScopeRef.current) return;
+    hasFetchedRef.current = true;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoading(true);
@@ -539,7 +559,7 @@ export function QuestionBank({
       }
     }, 220);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [excludeRecentDays, hasNoteOnly, activeTag, page, query, refreshKey, selection, source, stage, subject, type, difficultyFilter, requestedDocumentId, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
+  }, [fetchScope, excludeRecentDays, hasNoteOnly, activeTag, page, query, refreshKey, selection, source, stage, subject, type, difficultyFilter, requestedDocumentId, gradeFilter, regionFilter, textbookFilter, originFilter, yearFilter, schoolFilter, examFilter]);
 
   useEffect(() => {
     if (!variationTarget) return;
@@ -565,7 +585,7 @@ export function QuestionBank({
     return () => controller.abort();
   }, [variationTarget, variationProfilesRefresh]);
 
-  function toPresenterQuestion(question: QuestionWithSource): PresenterQuestion {
+  const toPresenterQuestion = useCallback((question: QuestionWithSource): PresenterQuestion => {
     const sourceLabel = [question.source.year, question.source.school || question.source.region, question.source.examType].filter(Boolean).join(" · ") || friendlyDocName(question.source.documentName);
     return {
       id: question.id,
@@ -581,12 +601,16 @@ export function QuestionBank({
       sourceLabel,
       assets: question.assets,
     };
-  }
+  }, []);
 
-  function openPresenter(items: QuestionWithSource[], title: string, initialIndex = 0) {
+  const openPresenter = useCallback((items: QuestionWithSource[], title: string, initialIndex = 0) => {
     if (!items.length) return;
     setPresenterState({ title, questions: items.map(toPresenterQuestion), initialIndex });
-  }
+  }, [toPresenterQuestion]);
+
+  const handlePresentSingle = useCallback((q: QuestionWithSource) => {
+    openPresenter([q], `第 ${q.number} 题 · 课堂讲评`);
+  }, [openPresenter]);
 
   async function exportQuestionsPptx(items: QuestionWithSource[], deckTitle: string, theme: "sky" | "chalkboard" = "sky") {
     if (!items.length || exportingPptx) return;
@@ -680,9 +704,10 @@ export function QuestionBank({
     setRefreshKey((value) => value + 1);
   }
 
-  async function toggleSingleWrong(question: QuestionWithSource) {
-    if (wrongBusyId) return;
+  const toggleSingleWrong = useCallback(async (question: QuestionWithSource) => {
+    if (wrongBusyIdRef.current) return;
     const nextMarked = !question.markedWrong;
+    wrongBusyIdRef.current = question.id;
     setWrongBusyId(question.id);
     setDeleteError("");
     try {
@@ -698,29 +723,50 @@ export function QuestionBank({
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : "错题标记失败");
     } finally {
+      wrongBusyIdRef.current = "";
       setWrongBusyId("");
     }
-  }
+  }, []);
 
   function chooseLocation(next: ExplorerSelection) {
     setSelection(next);
     setPage(1);
   }
 
-  function toggle(question: QuestionWithSource) {
-    if (selectedIds.has(question.id)) {
-      setSelectedQuestions((items) => items.filter((item) => item.id !== question.id));
-    } else setSelectedQuestions((items) => [...items, question]);
-  }
+  const toggle = useCallback((question: QuestionWithSource) => {
+    setSelectedQuestions((items) =>
+      items.some((item) => item.id === question.id)
+        ? items.filter((item) => item.id !== question.id)
+        : [...items, question],
+    );
+  }, []);
 
-  function toggleExpanded(questionId: string) {
+  const toggleExpanded = useCallback((questionId: string) => {
     setExpandedIds((items) => {
       const next = { ...items };
       if (questionId in next) delete next[questionId];
       else next[questionId] = true;
       return next;
     });
-  }
+  }, []);
+
+  const handleSelectSource = useCallback((docId: string) => {
+    setSource(docId);
+    setPage(1);
+  }, []);
+
+  const handleSelectTag = useCallback((tag: string) => {
+    setActiveTag(tag);
+    setPage(1);
+  }, []);
+
+  const handleStartEditNote = useCallback((q: QuestionWithSource, currentlyEditing: boolean) => {
+    setNoteEditorId(currentlyEditing ? null : q.id);
+  }, []);
+
+  const handleCancelEditNote = useCallback(() => {
+    setNoteEditorId(null);
+  }, []);
 
   function togglePage() {
     const allSelected = questions.length > 0 && questions.every((question) => selectedIds.has(question.id));
@@ -729,11 +775,21 @@ export function QuestionBank({
       : [...items, ...questions.filter((question) => !items.some((item) => item.id === question.id))]);
   }
 
-  function addToBasket(incoming: QuestionWithSource[]) {
-    if (basket.add(incoming)) {
+  const addToBasket = useCallback((incoming: QuestionWithSource[]) => {
+    if (basketRef.current.add(incoming)) {
       setNotice(`已加入选题篮，可继续筛选选题`);
     }
-  }
+  }, []);
+
+  const handleToggleBasket = useCallback((q: QuestionWithSource, inBasket: boolean, sourceRect?: DOMRect) => {
+    const curBasket = basketRef.current;
+    if (inBasket) {
+      curBasket.replace(curBasket.items.filter((item) => item.id !== q.id));
+    } else {
+      addToBasket([q]);
+      if (sourceRect) flyDewToTarget(sourceRect, ".bank-open-basket", '.side-nav a[href="/papers/new"]');
+    }
+  }, [addToBasket]);
 
   useEffect(() => {
     if (!basketOpen) return;
@@ -755,31 +811,42 @@ export function QuestionBank({
     };
   }, [basketOpen]);
 
-  async function saveInlineTeacherNote(questionId: string) {
-    if (noteSaving) return;
+  const saveInlineTeacherNote = useCallback(async (questionId: string, draft: string) => {
+    if (noteSavingRef.current) return;
+    noteSavingRef.current = true;
     setNoteSaving(true);
     setDeleteError("");
     try {
       const response = await fetch(`/api/questions/${encodeURIComponent(questionId)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ teacherNote: noteDraft.trim() }),
+        body: JSON.stringify({ teacherNote: draft.trim() }),
       });
       const result = await response.json().catch(() => ({})) as { question?: { teacherNote?: string }; error?: string };
       if (!response.ok) throw new Error(result.error ?? "批注保存失败");
-      const savedNote = result.question?.teacherNote ?? noteDraft.trim();
+      const savedNote = result.question?.teacherNote ?? draft.trim();
       setQuestions((items) => items.map((item) => item.id === questionId ? { ...item, teacherNote: savedNote } : item));
-      if (basketIds.has(questionId)) {
-        basket.replace(basket.items.map((item) => item.id === questionId ? { ...item, teacherNote: savedNote } : item));
+      const curBasket = basketRef.current;
+      if (curBasket.items.some((item) => item.id === questionId)) {
+        curBasket.replace(curBasket.items.map((item) => item.id === questionId ? { ...item, teacherNote: savedNote } : item));
       }
       setNoteEditorId(null);
       setNotice(savedNote ? "教学私房批注已保存" : "已清空教学批注");
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : "批注保存失败");
     } finally {
+      noteSavingRef.current = false;
       setNoteSaving(false);
     }
-  }
+  }, []);
+
+  const handleSaveNote = useCallback((id: string, draft: string) => {
+    void saveInlineTeacherNote(id, draft);
+  }, [saveInlineTeacherNote]);
+
+  const handleToggleWrong = useCallback((q: QuestionWithSource) => {
+    void toggleSingleWrong(q);
+  }, [toggleSingleWrong]);
 
   function clearFilters() {
     setExcludeRecentDays("");
@@ -959,7 +1026,7 @@ export function QuestionBank({
     setVariationError("");
   }
 
-  function openVariation(question: QuestionWithSource) {
+  const openVariation = useCallback((question: QuestionWithSource) => {
     setVariationTarget(question);
     setVariationGeneratorProfileId("");
     setVariationProfilesError("");
@@ -972,7 +1039,7 @@ export function QuestionBank({
     setVariationError("");
     setVariationDiagramMode("auto");
     setVariationRequestKey(crypto.randomUUID());
-  }
+  }, []);
 
   async function generateVariations() {
     if (!variationTarget || variationLoading || !variationGeneratorProfileId || variationProfilesLoading || variationProfilesError) return;
@@ -1088,17 +1155,17 @@ export function QuestionBank({
       : [...ids, candidateId]);
   }
 
-  function folderTrail(folderId: string | undefined) {
+  const folderTrail = useCallback((folderId: string | undefined) => {
     const result: QuestionFolder[] = [];
     const visited = new Set<string>();
-    let current = folderId ? bankFolders.find((folder) => folder.id === folderId) : undefined;
+    let current = folderId ? folderById.get(folderId) : undefined;
     while (current && !visited.has(current.id) && result.length < 8) {
       visited.add(current.id);
       result.unshift(current);
-      current = current.parentId ? bankFolders.find((folder) => folder.id === current!.parentId) : undefined;
+      current = current.parentId ? folderById.get(current.parentId) : undefined;
     }
     return result;
-  }
+  }, [folderById]);
 
   function renderFolders(parentId: string | null, depth = 0): React.ReactNode {
     return bankFolders.filter((folder) => folder.parentId === parentId).map((folder) => {
@@ -1174,7 +1241,7 @@ export function QuestionBank({
 
       <div className="bank-explorer card with-knowledge">
         <div className="bank-browse-pane">
-          <KnowledgeFilter tags={bankTags} tagCounts={bankTagCounts} totalCount={bankStats.approved} value={activeTag} onChange={tag => { setActiveTag(tag); setPage(1); }} />
+          <KnowledgeFilter tags={bankTags} tagCounts={bankTagCounts} totalCount={bankStats.approved} value={activeTag} onChange={handleSelectTag} />
         {foldersOpen && <aside className="bank-folder-pane" aria-label="题库文件夹">
           <div className="folder-pane-heading"><strong>个人文件夹</strong><button type="button" title="新建文件夹" onClick={() => void createFolder()}><FolderPlus size={15} /></button></div>
           <nav className="bank-quick-links">
@@ -1282,8 +1349,7 @@ export function QuestionBank({
                   inBasket={basketIds.has(question.id)}
                   expanded={expandAllAnswers || (question.id in expandedIds)}
                   editingNote={noteEditorId === question.id}
-                  noteDraft={noteEditorId === question.id ? noteDraft : ""}
-                  noteSaving={noteSaving}
+                  noteSaving={noteEditorId === question.id && noteSaving}
                   wrongBusy={wrongBusyId === question.id}
                   selectionBusy={selectionBusy}
                   basketReady={basket.ready}
@@ -1291,31 +1357,17 @@ export function QuestionBank({
                   showOptionsInline={showOptionsInline}
                   onToggleSelect={toggle}
                   onToggleExpanded={toggleExpanded}
-                  onSelectSource={(docId) => { setSource(docId); setPage(1); }}
-                  onSelectTag={(tag) => { setActiveTag(tag); setPage(1); }}
-                  onStartEditNote={(q, currentlyEditing) => {
-                    if (currentlyEditing) setNoteEditorId(null);
-                    else {
-                      setNoteEditorId(q.id);
-                      setNoteDraft(q.teacherNote ?? "");
-                    }
-                  }}
-                  onNoteDraftChange={setNoteDraft}
-                  onCancelEditNote={() => setNoteEditorId(null)}
-                  onSaveNote={(id) => void saveInlineTeacherNote(id)}
-                  onToggleWrong={(q) => void toggleSingleWrong(q)}
-                  onPresent={(q) => openPresenter([q], `第 ${q.number} 题 · 课堂讲评`)}
+                  onSelectSource={handleSelectSource}
+                  onSelectTag={handleSelectTag}
+                  onStartEditNote={handleStartEditNote}
+                  onCancelEditNote={handleCancelEditNote}
+                  onSaveNote={handleSaveNote}
+                  onToggleWrong={handleToggleWrong}
+                  onPresent={handlePresentSingle}
                   onIllustrate={setIllustratingQuestion}
                   onVariation={openVariation}
                   onEdit={setEditingQuestion}
-                  onToggleBasket={(q, inBasket, sourceRect) => {
-                    if (inBasket) {
-                      basket.replace(basket.items.filter((item) => item.id !== q.id));
-                    } else {
-                      addToBasket([q]);
-                      if (sourceRect) flyDewToTarget(sourceRect, ".bank-open-basket", '.side-nav a[href="/papers/new"]');
-                    }
-                  }}
+                  onToggleBasket={handleToggleBasket}
                 />
               ))}
             </div>

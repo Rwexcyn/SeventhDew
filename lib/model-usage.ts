@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { ModelProtocol } from "./model-protocols";
+import { prepareCached } from "./sqlite-cache.ts";
 
 export type ModelTokenUsage = {
   inputTokens: number;
@@ -144,26 +145,54 @@ export function calculateModelUsageCost(usage: ModelTokenUsage, prices: ModelTok
 }
 
 export function repriceModelUsageHistory(sqlite: Database.Database, profile: RepriceProfile) {
-  const rows = sqlite.prepare(
-    `SELECT id, input_tokens AS inputTokens, output_tokens AS outputTokens,
-            cached_input_tokens AS cachedInputTokens, cached_output_tokens AS cachedOutputTokens
-       FROM model_usage_events WHERE owner_id = ? AND model_profile_id = ?`,
-  ).all(profile.ownerId, profile.id) as Array<ModelTokenUsage & { id: string }>;
-  const update = sqlite.prepare(
-    `UPDATE model_usage_events SET input_price_per_million = ?, output_price_per_million = ?,
-       cache_price_per_million = ?, cached_output_price_per_million = ?, cost_cny = ? WHERE id = ?`,
-  );
-  for (const row of rows) {
-    update.run(
-      profile.inputPricePerMillion ?? null,
-      profile.outputPricePerMillion ?? null,
-      profile.cachedInputPricePerMillion ?? null,
-      profile.cachedOutputPricePerMillion ?? null,
-      calculateModelUsageCost(row, profile),
-      row.id,
-    );
+  const inputPrice = profile.inputPricePerMillion ?? null;
+  const outputPrice = profile.outputPricePerMillion ?? null;
+  const cachedInputPrice = profile.cachedInputPricePerMillion ?? inputPrice;
+  const cachedOutputPrice = profile.cachedOutputPricePerMillion ?? outputPrice;
+  const hasPricing = inputPrice !== null || outputPrice !== null
+    || profile.cachedInputPricePerMillion != null || profile.cachedOutputPricePerMillion != null;
+
+  if (!hasPricing) {
+    const info = prepareCached(
+      sqlite,
+      `UPDATE model_usage_events
+          SET input_price_per_million = NULL,
+              output_price_per_million = NULL,
+              cache_price_per_million = NULL,
+              cached_output_price_per_million = NULL,
+              cost_cny = NULL
+        WHERE owner_id = ? AND model_profile_id = ?`,
+    ).run(profile.ownerId, profile.id);
+    return Number(info.changes);
   }
-  return rows.length;
+
+  const info = prepareCached(
+    sqlite,
+    `UPDATE model_usage_events
+        SET input_price_per_million = ?,
+            output_price_per_million = ?,
+            cache_price_per_million = ?,
+            cached_output_price_per_million = ?,
+            cost_cny = (
+              COALESCE(input_tokens, 0) * ?
+              + COALESCE(output_tokens, 0) * ?
+              + COALESCE(cached_input_tokens, 0) * ?
+              + COALESCE(cached_output_tokens, 0) * ?
+            ) / 1000000.0
+      WHERE owner_id = ? AND model_profile_id = ?`,
+  ).run(
+    inputPrice,
+    outputPrice,
+    profile.cachedInputPricePerMillion ?? null,
+    profile.cachedOutputPricePerMillion ?? null,
+    inputPrice ?? 0,
+    outputPrice ?? 0,
+    cachedInputPrice ?? 0,
+    cachedOutputPrice ?? 0,
+    profile.ownerId,
+    profile.id,
+  );
+  return Number(info.changes);
 }
 
 export function recordModelUsage(
@@ -175,7 +204,8 @@ export function recordModelUsage(
 ) {
   const costCny = calculateModelUsageCost(usage, profile);
   const id = crypto.randomUUID();
-  sqlite.prepare(
+  prepareCached(
+    sqlite,
     `INSERT INTO model_usage_events
       (id, owner_id, model_profile_id, document_id, page_number, page_count, purpose, provider, model,
        input_tokens, output_tokens, cached_input_tokens, cached_output_tokens, input_price_per_million,

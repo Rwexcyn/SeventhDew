@@ -3,6 +3,8 @@ import { ensureDatabase } from "../../../../../../../db/bootstrap";
 import { now, requestOwner } from "../../../../../../../lib/server";
 import { getDocumentIntegrity, integrityError } from "../../../../../../../lib/document-integrity";
 import { automaticAiReviewEnabled } from "../../../../../../../lib/ai-review-settings";
+import { pruneResolvedExtractionIssues } from "../../../../../../../lib/question-extraction";
+import type { ExtractionIssue } from "../../../../../../../lib/types";
 
 
 export async function POST(request: Request, context: { params: Promise<{ documentId: string }> }) {
@@ -27,23 +29,41 @@ export async function POST(request: Request, context: { params: Promise<{ docume
       const integrity = getDocumentIntegrity(transaction, documentId)!;
       if (!integrity.reviewReady) return { error: integrityError(integrity), statusCode: 409 } as const;
     }
-    const result = payload.action === "approve_without_review"
-      ? transaction.prepare(
-          `UPDATE questions SET status = 'approved', needs_human_review = 0, updated_at = ?
-            WHERE document_id = ? AND status <> 'approved' AND (? = 1 OR (needs_human_review = 0 AND status = 'pending'))`,
-        ).run(timestamp, documentId, automaticAiReviewEnabled(ownerId) ? 0 : 1)
-      : payload.action === "approve_with_answers"
-        ? transaction.prepare(
-            `UPDATE questions SET status = 'approved', needs_human_review = 0, updated_at = ?
-              WHERE document_id = ? AND status <> 'approved'
-                AND TRIM(COALESCE(answer, '')) <> ''
-                AND (extraction_issues_json IS NULL OR TRIM(extraction_issues_json) IN ('', '[]'))
-                AND (missing_images_json IS NULL OR TRIM(missing_images_json) IN ('', '[]'))`,
-          ).run(timestamp, documentId)
-        : transaction.prepare(
-            `UPDATE questions SET status = 'pending', updated_at = ?
-              WHERE document_id = ? AND status = 'approved'`,
-          ).run(timestamp, documentId);
+    let changed = 0;
+    if (payload.action === "approve_without_review") {
+      changed = transaction.prepare(
+        `UPDATE questions SET status = 'approved', needs_human_review = 0, updated_at = ?
+          WHERE document_id = ? AND status <> 'approved' AND (? = 1 OR (needs_human_review = 0 AND status = 'pending'))`,
+      ).run(timestamp, documentId, automaticAiReviewEnabled(ownerId) ? 0 : 1).changes;
+    } else if (payload.action === "approve_with_answers") {
+      const candidates = transaction.prepare(
+        `SELECT id, COALESCE(answer, '') AS answer, COALESCE(analysis, '') AS analysis,
+                extraction_issues_json AS extractionIssuesJson, missing_images_json AS missingImagesJson
+           FROM questions
+          WHERE document_id = ? AND status <> 'approved' AND TRIM(COALESCE(answer, '')) <> ''`,
+      ).all(documentId) as Array<{
+        id: string; answer: string; analysis: string; extractionIssuesJson: string | null; missingImagesJson: string | null;
+      }>;
+      const approveStmt = transaction.prepare(
+        "UPDATE questions SET status = 'approved', needs_human_review = 0, extraction_issues_json = '[]', updated_at = ? WHERE id = ?",
+      );
+      for (const candidate of candidates) {
+        let issues: ExtractionIssue[] = [];
+        try { issues = JSON.parse(candidate.extractionIssuesJson || "[]") as ExtractionIssue[]; } catch { issues = []; }
+        const effectiveIssues = pruneResolvedExtractionIssues(issues, { answer: candidate.answer, analysis: candidate.analysis });
+        let missingImages: unknown[] = [];
+        try { missingImages = JSON.parse(candidate.missingImagesJson || "[]") as unknown[]; } catch { missingImages = []; }
+        if (effectiveIssues.length === 0 && missingImages.length === 0) {
+          changed += approveStmt.run(timestamp, candidate.id).changes;
+        }
+      }
+    } else {
+      changed = transaction.prepare(
+        `UPDATE questions SET status = 'pending', updated_at = ?
+          WHERE document_id = ? AND status = 'approved'`,
+      ).run(timestamp, documentId).changes;
+    }
+    const result = { changes: changed };
     transaction.prepare(
       `UPDATE documents SET status = CASE
          WHEN ? = 1

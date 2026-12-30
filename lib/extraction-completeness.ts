@@ -26,14 +26,26 @@ export function extractionCompletenessError(
   return null;
 }
 
+const SOLUTION_ONLY_STEM_RE = /^(?:【\s*(?:参考)?(?:解答|证明|答案|解析|解|证|答)\s*】|(?:参考)?(?:解答|证明|答案|解析|解|证|答)\s*[:：])/;
+
 /**
- * 纯答案文件（如「【答案】xxx.docx」）：模型能逐题读出答案，但整份文件没有任何题干。
+ * 纯答案/参考解答文件（如「【答案】xxx.docx」「参考解答.pdf」）：
+ * 模型读出的只有答案/证明过程，没有真正的题干。
  * 这类文件不是识别失败，而是「解析」：不入题库，只负责把答案对齐到原卷题目上。
  */
-export function isAnswerOnlyExtraction(rows: Iterable<{ stem?: unknown; answer?: unknown }>) {
+export function isAnswerOnlyExtraction(rows: Iterable<{ stem?: unknown; answer?: unknown; analysis?: unknown }>) {
   const list = Array.from(rows);
   if (list.length < 3) return false;
-  if (list.some(row => String(row.stem ?? "").trim())) return false;
-  const answered = list.filter(row => String(row.answer ?? "").trim()).length;
+  const hasRealStem = list.some((row) => {
+    const stem = String(row.stem ?? "").trim();
+    return stem.length > 0 && !SOLUTION_ONLY_STEM_RE.test(stem);
+  });
+  if (hasRealStem) return false;
+  const answered = list.filter((row) => {
+    const stem = String(row.stem ?? "").trim();
+    return String(row.answer ?? "").trim().length > 0
+      || String(row.analysis ?? "").trim().length > 0
+      || SOLUTION_ONLY_STEM_RE.test(stem);
+  }).length;
   return answered / list.length >= 0.8;
 }

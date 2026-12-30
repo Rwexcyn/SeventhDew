@@ -116,6 +116,11 @@ export function Workbench({ initialPage, importOpen = false }: { importOpen?: bo
       const result = await response.json().catch(() => ({})) as QueueControlState & { changed?: number; error?: string };
       if (!response.ok) throw new Error(result.error ?? (action === "pause" ? "暂停队列失败" : "启动队列失败"));
       setQueueState(result);
+      try {
+        const detail = { paused: Boolean(result.paused), pauseReason: result.pauseReason ?? null, ts: Date.now() };
+        window.localStorage.setItem("qimo-extraction-queue-sync", JSON.stringify(detail));
+        window.dispatchEvent(new CustomEvent("qimo:extraction-queue-change", { detail }));
+      } catch {}
       setDocuments((items) => items.map((item) => {
         if (documentGroup(item) !== "preprocessing") return item;
         if (action === "pause" && item.jobStatus && item.jobStatus !== "processing") {

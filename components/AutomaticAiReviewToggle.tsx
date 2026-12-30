@@ -2,24 +2,44 @@
 
 import { useEffect, useState } from "react";
 
-export function AutomaticAiReviewToggle() {
-  const [enabled, setEnabled] = useState(false);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
+export type SyncedAiReviewState = {
+  loaded: boolean;
+  enabled: boolean;
+  error?: string;
+};
+
+export function AutomaticAiReviewToggle({
+  syncedState,
+  onEnabledChange,
+}: {
+  syncedState?: SyncedAiReviewState;
+  onEnabledChange?: (enabled: boolean) => void;
+} = {}) {
+  const isControlled = syncedState !== undefined;
+  const [localEnabled, setLocalEnabled] = useState(false);
+  const [localLoading, setLocalLoading] = useState(!isControlled);
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState("");
+
   useEffect(() => {
+    if (isControlled) return;
     let cancelled = false;
-    void fetch("/api/extraction-queue", { cache: "no-store" }).then(async response => {
+    void fetch("/api/extraction-queue?summary=1", { cache: "no-store" }).then(async response => {
       if (!response.ok) throw new Error("无法读取 AI 复核设置，请刷新重试");
       const data = await response.json();
-      if (!cancelled) setEnabled(data.automaticAiReviewEnabled === true);
-    }).catch(caught => { if (!cancelled) setError(caught.message); })
-      .finally(() => { if (!cancelled) setBusy(false); });
+      if (!cancelled) setLocalEnabled(data.automaticAiReviewEnabled === true);
+    }).catch(caught => { if (!cancelled) setLocalError(caught.message); })
+      .finally(() => { if (!cancelled) setLocalLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [isControlled]);
+
+  const enabled = isControlled ? syncedState.enabled : localEnabled;
+  const busy = saving || (isControlled ? !syncedState.loaded : localLoading);
+  const error = localError || (isControlled ? syncedState.error ?? "" : "");
 
   async function toggle() {
-    setBusy(true);
-    setError("");
+    setSaving(true);
+    setLocalError("");
     try {
       const response = await fetch("/api/extraction-queue", {
         method: "PATCH", headers: { "content-type": "application/json" },
@@ -27,9 +47,11 @@ export function AutomaticAiReviewToggle() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "AI 复核设置保存失败");
-      setEnabled(data.automaticAiReviewEnabled === true);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "AI 复核设置保存失败"); }
-    finally { setBusy(false); }
+      const next = data.automaticAiReviewEnabled === true;
+      if (isControlled) onEnabledChange?.(next);
+      else setLocalEnabled(next);
+    } catch (caught) { setLocalError(caught instanceof Error ? caught.message : "AI 复核设置保存失败"); }
+    finally { setSaving(false); }
   }
 
   return <div className="wb-ai-review-setting">

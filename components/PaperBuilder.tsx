@@ -1,10 +1,8 @@
 "use client";
 
-import { TeachingDraft } from "./TeachingDraft";
 import { analyzePaperBlueprint } from "../lib/paper-blueprint";
-import { computePaperDifficultyCurve } from "../lib/paper-master";
+import { computePaperDifficultyCurve } from "../lib/paper-difficulty-curve";
 import { DifficultyCurveChart } from "./DifficultyCurveChart";
-import { ExamPaperMasterModal } from "./ExamPaperMasterModal";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -22,6 +20,14 @@ import type { PresenterQuestion } from "./ClassroomPresenter";
 
 const ClassroomPresenter = dynamic(
   () => import("./ClassroomPresenter").then((m) => m.ClassroomPresenter),
+  { ssr: false },
+);
+const ExamPaperMasterModal = dynamic(
+  () => import("./ExamPaperMasterModal").then((m) => m.ExamPaperMasterModal),
+  { ssr: false },
+);
+const TeachingDraft = dynamic(
+  () => import("./TeachingDraft").then((m) => m.TeachingDraft),
   { ssr: false },
 );
 
@@ -52,7 +58,8 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const paperSubject = initialPaper?.settings.subject ?? scope.subject;
   const paperStage = initialPaper?.settings.stage ?? scope.stage;
   const [draftQuestions, setDraftQuestions] = useState<QuestionWithSource[]>([]);
-  const questions = useMemo(() => [...new Map([...initialPool, ...draftQuestions].map(q => [q.id, q])).values()], [initialPool, draftQuestions]);
+  const questionById = useMemo(() => new Map([...initialPool, ...draftQuestions].map((q) => [q.id, q])), [initialPool, draftQuestions]);
+  const questions = useMemo(() => Array.from(questionById.values()), [questionById]);
   const inScope = useMemo(() => questions.filter((question) => question.source.subject === paperSubject && stageFromGrade(question.source.grade) === paperStage), [paperStage, paperSubject, questions]);
   const tags = useMemo(() => [...new Set(inScope.flatMap(q => q.tags))].sort(), [inScope]);
   const [openRowId, setOpenRowId] = useState("");
@@ -87,7 +94,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const [customName, setCustomName] = useState("");
   const [templateMessage, setTemplateMessage] = useState("");
   const ids = useMemo(() => orderedIds(sections), [sections]);
-  const selected = useMemo(() => ids.map((id) => questions.find((question) => question.id === id)).filter(Boolean) as QuestionWithSource[], [ids, questions]);
+  const selected = useMemo(() => ids.map((id) => questionById.get(id)).filter((q): q is QuestionWithSource => Boolean(q)), [ids, questionById]);
   const settings: PaperSettings = useMemo(() => ({ templateId, subject: paperSubject, stage: paperStage, showAnswers, layoutMode, handout, answerSpaces, assetLayouts, sections, notice, infoFields, compact, style: paperStyle }), [answerSpaces, assetLayouts, compact, handout, infoFields, layoutMode, notice, paperStage, paperStyle, paperSubject, sections, showAnswers, templateId]);
   const deferredTitle = useDeferredValue(title);
   const deferredSubtitle = useDeferredValue(subtitle);
@@ -97,6 +104,7 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
   const currentFingerprint = useRef(draftFingerprint);
   const saveInFlight = useRef(false);
   const blueprint = useMemo(() => analyzePaperBlueprint(selected, sections, { currentPaperId: paperId }), [paperId, sections, selected]);
+  const blueprintRowById = useMemo(() => new Map(blueprint.rows.map((row) => [row.questionId, row])), [blueprint.rows]);
   const difficultyCurve = useMemo(() => computePaperDifficultyCurve({ questions: selected, sections }), [sections, selected]);
   const [blueprintTableOpen, setBlueprintTableOpen] = useState(false);
   const [masterOpen, setMasterOpen] = useState(false);
@@ -543,10 +551,10 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
           <div className="paper-order-title"><span>题目与题图</span><b>可换板块、排序和调整题图</b></div>
           <div className="paper-order">
             {sections.flatMap((section) => section.questionIds.map((id, index) => {
-              const question = questions.find((item) => item.id === id); if (!question) return null; const questionNumber = ++rowNumber;
+              const question = questionById.get(id); if (!question) return null; const questionNumber = ++rowNumber;
               const adjustable = question.type === "answer" || question.assets.some(asset => asset.role === "question");
               const open = openRowId === question.id;
-              const blueprintRow = blueprint.rows.find((row) => row.questionId === question.id);
+              const blueprintRow = blueprintRowById.get(question.id);
               return <div className="paper-order-item" key={question.id}><div className="paper-order-main"><GripVertical size={14} /><span>{questionNumber}</span><p><strong>{typeLabels[question.type]}</strong><small>{question.tags[0] || "未标注知识点"}</small>{blueprintRow?.recentlyUsedLabel && <em className="paper-recent-warn" title={blueprintRow.recentlyUsedLabel}><History size={11} /> 近期用过</em>}{question.teacherNote?.trim() && <em className="paper-note-chip" title={question.teacherNote}><StickyNote size={11} /> 批注</em>}{adjustable && <button type="button" className="paper-adjust-toggle" aria-expanded={open} onClick={() => setOpenRowId(open ? "" : question.id)}>{open ? "收起调整" : "调整留白与题图"}</button>}</p><select aria-label={`第 ${questionNumber} 题板块`} value={section.id} onChange={(event) => moveToSection(question.id, event.target.value)}>{sections.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select><button type="button" onClick={() => move(section.id, index, -1)}><ArrowUp size={12} /></button><button type="button" onClick={() => move(section.id, index, 1)}><ArrowDown size={12} /></button><button type="button" onClick={() => setSections((items) => items.map((item) => ({ ...item, questionIds: item.questionIds.filter((itemId) => itemId !== question.id) })))}><Trash2 size={12} /></button></div>
                 {open && question.type === "answer" && <label className="paper-space-control"><span>最少留白</span><input aria-label={`第 ${index + 1} 题最少留白`} type="range" min="0" max="600" step="10" value={answerSpaces[question.id] ?? 0} onChange={(event) => setAnswerSpaces((items) => ({ ...items, [question.id]: Number(event.target.value) }))} /><i>{answerSpaces[question.id] ? `${answerSpaces[question.id]}px` : "自动 · 至少半页作答"}</i></label>}
                 {open && question.assets.filter((asset) => asset.role === "question").map((asset) => { const layout = assetLayouts[asset.id] ?? defaultAssetLayout(questionNumber); return <div className="paper-image-controls" key={asset.id}><span><ImageIcon size={12} /> {layout.caption}</span><label>缩放 <input type="range" min="40" max="200" value={layout.scale} onChange={(event) => patchAsset(asset.id, { scale: Number(event.target.value) }, questionNumber)} /><i>{layout.scale}%</i></label><label>水平 <input type="range" min="-240" max="240" value={layout.x} onChange={(event) => patchAsset(asset.id, { x: Number(event.target.value) }, questionNumber)} /></label><label>垂直 <input type="range" min="-160" max="160" value={layout.y} onChange={(event) => patchAsset(asset.id, { y: Number(event.target.value) }, questionNumber)} /></label><input aria-label="题图说明" value={layout.caption} onChange={(event) => patchAsset(asset.id, { caption: event.target.value }, questionNumber)} /><select value={layout.placement} onChange={(event) => patchAsset(asset.id, { placement: event.target.value as PaperAssetLayout["placement"] }, questionNumber)}><option value="after-stem">题干后</option><option value="before-answer">选项后</option></select></div>; })}
@@ -555,34 +563,36 @@ export function PaperBuilder({ questions: initialPool, initialIds, templates: in
           </div>
           <Link href="/bank" className="btn add-from-bank">＋ 从题库继续选题</Link>
         </aside>
-        <main className={`paper-preview-wrap${selected.length ? "" : " empty"}`}>{selected.length ? <PaperPrintable title={deferredTitle} subtitle={deferredSubtitle} questions={selected} settings={deferredSettings} includeAnswers={showAnswers} /> : <section className="paper-empty-state no-print"><div><ListPlus size={28} /></div><h2>还没有选择题目</h2><p>先去题库勾选需要的题目，或直接启动「整卷智能命题大师（8+3+3+5）」按考点范围自动优选好题 + 缺口 AI 补题一键成套。</p><div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}><button type="button" className="btn btn-primary" onClick={() => setMasterOpen(true)}><Compass size={15} /> 启动整卷智能命题大师 (8+3+3+5)</button><Link className="btn" href="/bank">去题库选题</Link></div></section>}</main>
+        <main className={`paper-preview-wrap${selected.length ? "" : " empty"}`}>{selected.length ? <PaperPrintable title={deferredTitle} subtitle={deferredSubtitle} questions={selected} settings={deferredSettings} includeAnswers={showAnswers} /> : <section className="paper-empty-state no-print"><div><ListPlus size={28} /></div><h2>还没有选择题目</h2><p>先去题库勾选需要的题目，或直接启动「整卷智能命题大师（8+3+3+5）」按考点范围自动优选好题 + 缺口 AI 补题一键成套。</p><div className="paper-empty-actions"><button type="button" className="btn btn-primary" onClick={() => setMasterOpen(true)}><Compass size={15} /> 启动整卷智能命题大师 (8+3+3+5)</button><Link className="btn" href="/bank">去题库选题</Link></div></section>}</main>
       </div>
-      <ExamPaperMasterModal
-        open={masterOpen}
-        onClose={() => setMasterOpen(false)}
-        pool={inScope}
-        availableTags={tags}
-        subject={paperSubject}
-        stage={paperStage}
-        onApplyMasterPaper={({ title: nextTitle, subtitle: nextSubtitle, templateId: nextTplId, sections: nextSections, newQuestions, summaryMessage }) => {
-          if (newQuestions.length) {
-            setDraftQuestions((prev) => [...prev, ...newQuestions]);
-          }
-          const matchedTpl = templates.find((t) => t.id === nextTplId);
-          if (matchedTpl) {
-            setTemplateId(matchedTpl.id);
-            setNotice(matchedTpl.config.notice);
-            setInfoFields(matchedTpl.config.infoFields);
-            setCompact(matchedTpl.config.compact);
-            setPaperStyle(paperStyleFromTemplate(matchedTpl));
-          }
-          setLayoutMode("exam");
-          setTitle(nextTitle);
-          setSubtitle(nextSubtitle);
-          setSections(nextSections);
-          setDraftNotice(summaryMessage);
-        }}
-      />
+      {masterOpen && (
+        <ExamPaperMasterModal
+          open={masterOpen}
+          onClose={() => setMasterOpen(false)}
+          pool={inScope}
+          availableTags={tags}
+          subject={paperSubject}
+          stage={paperStage}
+          onApplyMasterPaper={({ title: nextTitle, subtitle: nextSubtitle, templateId: nextTplId, sections: nextSections, newQuestions, summaryMessage }) => {
+            if (newQuestions.length) {
+              setDraftQuestions((prev) => [...prev, ...newQuestions]);
+            }
+            const matchedTpl = templates.find((t) => t.id === nextTplId);
+            if (matchedTpl) {
+              setTemplateId(matchedTpl.id);
+              setNotice(matchedTpl.config.notice);
+              setInfoFields(matchedTpl.config.infoFields);
+              setCompact(matchedTpl.config.compact);
+              setPaperStyle(paperStyleFromTemplate(matchedTpl));
+            }
+            setLayoutMode("exam");
+            setTitle(nextTitle);
+            setSubtitle(nextSubtitle);
+            setSections(nextSections);
+            setDraftNotice(summaryMessage);
+          }}
+        />
+      )}
       {presenterOpen && selected.length > 0 && (
         <ClassroomPresenter
           title={title || "试卷课堂讲评"}
